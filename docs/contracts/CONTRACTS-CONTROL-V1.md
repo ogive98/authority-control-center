@@ -1,0 +1,115 @@
+# CONTRATS `/control/v1` — proposition Gate 1
+
+- **Date** : 2026-12-17
+- **Spec machine** : `control-v1.openapi.yaml` (OpenAPI 3.1, versionnée dans le dépôt, test de dérive en CI au lot L3.3/L4.1).
+- **Base** : `/control/v1`. Compatibilité **N/N-1** (ajouts additifs uniquement, dépréciation annoncée). Aucun legacy (CC-ADR-009).
+
+## 1. Conventions
+
+- **Erreurs** : RFC 9457 `application/problem+json`, `type` = `urn:authority-cc:problem:<kind>`, `code` stable (`CC.SESSION_REQUIRED`, `CC.STEP_UP_REQUIRED`, `CC.ENROLLMENT_TOKEN_INVALID`, `CC.INSTALLATION_REVOKED`, `CC.SIGNATURE_INVALID`, `CC.SIGNATURE_TIMESTAMP_SKEW`, `CC.INSTALLATION_UNKNOWN`, `CC.NOT_FOUND`, `CC.CONFLICT`, `CC.VALIDATION_FAILED`, `CC.RATE_LIMITED`…), `traceId`, `instance`, `status`, `title`, `detail` (sans secret).
+- **Corrélation** : en-tête `X-Request-Id` accepté ou généré ; renvoyé dans la réponse et inscrit dans l'audit (`correlation_id`).
+- **Idempotence** : `Idempotency-Key` obligatoire sur les POST opérateur sensibles ; rejeu d'une clé connue → même résultat sans double effet.
+- **Pagination** : curseur `?cursor=…&limit=…` (défaut 25, max 100), réponse `{ items, nextCursor }`. Jamais de liste non bornée.
+- **Horodatage** : ISO 8601 UTC. Fenêtre de décalage tolérée ±5 min pour les requêtes agent ; l'horloge serveur fait foi.
+- **Auth opérateur** : session cookie `cc_session` (HttpOnly, SameSite=Lax, Secure en prod) + en-tête CSRF ; step-up TOTP (`X-Step-Up-Code` ou champ `stepUpCode` selon route) pour `create`/`revoke`.
+- **Auth agent** : mTLS (certificat d'installation émis à l'enrôlement) + signature de requête Ed25519 : message = `METHOD\npathWithQuery\ntimestampMs\nsha256hex(rawBody)`, en-têtes `X-Installation-Id`, `X-Request-Timestamp`, `X-Request-Signature` ; clé publique enregistrée à l'enrôlement. (Au tout premier pas L4.1, l'enrôlement est authentifié par le seul jeton à usage unique + clé publique fournie ; mTLS complet en L6.1.)
+
+## 2. Endpoints du pilote
+
+### Public / clé publique
+
+| Méthode | Chemin | Auth | Objet |
+|---|---|---|---|
+| GET | `/control/v1/keys/license` | aucune | `{ algorithm: "ed25519", keyId, publicKey (SPKI base64) }` pour vérifier les documents |
+
+### Agent (instance → CC, sortant)
+
+| Méthode | Chemin | Auth | Objet |
+|---|---|---|---|
+| POST | `/control/v1/installations/enroll` | jeton d'enrôlement à usage unique + clé publique | Crée l'installation liée à l'instance/jeton ; retourne `installationId`, `instanceId`, `client`, certificat si mTLS activé |
+| POST | `/control/v1/installations/heartbeat` | signature requête (+ mTLS L6.1) | Met à jour `last_seen_at`, version, santé, décalage ; retourne l'état courant (statut licence) |
+| GET | `/control/v1/installations/current/license` | signature requête | Licence signée courante `{ state, document | null }` (`state` ∈ `ACTIVE|GRACE|EXPIRED|REVOKED|NONE`) |
+| GET | `/control/v1/installations/current/entitlements` | signature requête | Affectation d'entitlement signée courante `{ assignment | null }` (contrat présent dès Gate 1, données pilotées en L5.3) |
+
+### Opérateur (interne, `/control/v1/operator/**`)
+
+| Méthode | Chemin | Auth | Objet |
+|---|---|---|---|
+| POST | `/control/v1/operator/auth/login` | — | Mot de passe → `{ mfaRequired, mfaToken }` |
+| POST | `/control/v1/operator/auth/mfa/verify` | défi MFA | Code TOTP → session cookie + CSRF |
+| POST | `/control/v1/operator/auth/recovery` | — | Clé de secours → session + nouveau lot de 3 clés (affiché une fois) |
+| POST | `/control/v1/operator/auth/logout` | session | Révoque la session |
+| GET | `/control/v1/operator/me` | session | Opérateur courant + permissions |
+| POST | `/control/v1/operator/customers` | session + step-up | Crée un client |
+| GET | `/control/v1/operator/customers` | session | Liste paginée |
+| POST | `/control/v1/operator/instances` | session + step-up | Crée une instance (`PENDING`) |
+| GET | `/control/v1/operator/instances` | session | Liste paginée |
+| POST | `/control/v1/operator/instances/{id}/enrollment-tokens` | session + step-up | Jeton à usage unique (réponse : `token` en clair **une fois**, jamais de hash) |
+| POST | `/control/v1/operator/enrollment-tokens/{id}/revoke` | session + step-up | Révoque un jeton |
+| POST | `/control/v1/operator/licenses` | session + step-up + `Idempotency-Key` | Émet une licence signée (droit seul) |
+| GET | `/control/v1/operator/licenses` / `/{id}` | session | Liste paginée / détail + événements + document signé |
+| POST | `/control/v1/operator/licenses/{id}/revoke` | session + step-up + `Idempotency-Key` | Révoque la licence |
+| POST | `/control/v1/operator/installations/{id}/revoke` | session + step-up + `Idempotency-Key` | Révoque l'installation |
+| GET | `/control/v1/operator/audit` | session (`read`) | Liste paginée de l'audit corrélé |
+| GET | `/control/v1/operator/operations/{id}` | session | Suivi d'une opération (états, résultat) |
+
+*(Les entrées/sorties détaillées sont dans `control-v1.openapi.yaml` ; les routes L5/L6 complètent par ajout.)*
+
+## 3. Documents signés
+
+### 3.1 Licence (droit contractuel — CC-ADR-004)
+
+```json
+{
+  "v": 1,
+  "alg": "ed25519",
+  "keyId": "<id de clé>",
+  "payload": {
+    "licenseId": "uuid",
+    "customerId": "uuid",
+    "customerName": "…",
+    "plan": "…",
+    "issuedAt": "2026-…Z",
+    "expiresAt": "2027-…Z",
+    "graceDays": 7,
+    "licenseVersion": 1
+  },
+  "signature": "<base64url>"
+}
+```
+
+- Signature Ed25519 sur `canonical_json(payload)` (clés triées, UTF-8, sans espaces) — algorithme exact à confirmer en Gate 1.
+- **Aucun** module, quota ou limite dans la licence : ils relèvent de l'entitlement.
+
+### 3.2 Entitlement (capacité — CC-ADR-004)
+
+```json
+{
+  "v": 1,
+  "alg": "ed25519",
+  "keyId": "<id de clé>",
+  "payload": {
+    "assignmentId": "uuid",
+    "customerId": "uuid",
+    "instanceId": "uuid",
+    "modules": ["inventory", "sales"],
+    "limits": { "maxUsers": 50, "maxSites": 3 },
+    "effectiveFrom": "2026-…Z",
+    "expiresAt": "2027-…Z",
+    "assignmentVersion": 1
+  },
+  "signature": "<base64url>"
+}
+```
+
+Le Runtime reste décideur final (Access) ; l'entitlement ne contient jamais de permission.
+
+## 4. Événements (contrats documentés, livraison différée — DEC-007)
+
+`InstanceRegistered`, `InstanceHeartbeatReceived`, `InstanceHealthChanged`, `LicenseIssued`, `LicenseStatusChanged`, `EntitlementAssignmentChanged`, `OperationApproved`, `OperationSucceeded`, `OperationFailed`, `InstallationRevoked`. Enveloppe prévue : `{ eventId, type, schemaVersion, occurredAt, correlationId, aggregateId, payload }`. Livraison fiable (outbox/inbox) seulement si un besoin est prouvé et un ADR accepté.
+
+## 5. Compatibilité et dérive
+
+- Version majeure dans le chemin (`/v1`) ; évolutions mineures additives ; champs inconnus rejetés côté serveur (strict), tolérés côté client.
+- `control-v1.openapi.yaml` est la référence ; un test de dérive CI compare l'API générée au fichier versionné (patron authority-pro `OpenApiContractDriftTest`).
+- Toute rupture exige `/v2` et une période de coexistence N/N-1.

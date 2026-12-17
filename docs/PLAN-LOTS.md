@@ -1,0 +1,46 @@
+# PLAN D'IMPLÉMENTATION PAR LOTS — Control Center (périmètre AUTHORITY PRO)
+
+- **Date** : 2026-12-17
+- **Statut** : proposition soumise à autorisation (Gate 0 → Gate 1). Aucun lot de code ne démarre sans autorisation explicite.
+- **Périmètre** : **AUTHORITY PRO uniquement** (CC-ADR-009). Le legacy AUTHORITY est hors périmètre.
+- **Règle** : une phase = un jalon ; un lot = une tranche verticale complète avec rapport au format imposé (`QODER-INSTRUCTIONS.md` §Format). Un lot ne démarre qu'après acceptation du gate précédent.
+
+## Vue d'ensemble
+
+| Phase | Lots | Sortie | Gate |
+|---|---|---|---|
+| **0 — Audit** | — | `AUDIT-AUTHORITY-PRO.md`, `CAPABILITY-INVENTORY.md`, `INTEGRATION-GAP-ANALYSIS.md`, `RISK-REGISTER.md`, ADR, ce plan | **Gate 0** (acceptation) |
+| **1 — Blueprint** | L1.1 Architecture + bounded contexts + modèle de données ; L1.2 Modèle de menace ; L1.3 Contrats `/control/v1` + événements ; L1.4 ADR finalisés (005–008) + ADR d'impact séparé côté authority-pro (non appliqué) | `docs/blueprint/*`, `docs/contracts/*`, ADR | **Gate 1** |
+| **2 — UX** | L2.1 Design system graphite/lime/cyan + sombre/clair ; L2.2 Prototype des parcours (login+MFA, dashboard, clients/tenants, instances, licences, entitlements, audit) + états erreur/hors-ligne + FR/EN/IT/AR RTL | Prototype + parcours validés | **Gate 2** |
+| **3 — Squelette** | L3.1 Projet Spring Boot + Angular + CI (5 jobs) + Flyway ; L3.2 Auth opérateur (mot de passe + TOTP + clés de secours + step-up) + CLI d'amorçage ; L3.3 Audit administratif corrélé + health + opérations (squelette) ; L3.4 Déploiement test Compose | Squelette déployé sur environnement de test | **Gate 3** |
+| **4 — Vertical slice** | L4.1 Opérateur → tenant/client de référence → instance AUTHORITY PRO → licence signée → agent passif (enrôlement, heartbeat, pull licence) → révocation → audit corrélé (E2E + contrôle d'accès négatif) | Première tranche complète de bout en bout | **Gate 4** |
+| **5 — Tenants / instances / licences / entitlements** | L5.1 Référentiel tenants/clients + instances ; L5.2 Licence signée versionnée (droit) ; L5.3 Entitlements séparés + contrat d'application Runtime ; L5.4 Jetons d'enrôlement, révocation ; L5.5 Rôles/permissions/politiques (activation progressive) | Contrats de cycle de vie complets | Gate 4/5 partiel |
+| **6 — Observabilité / Agent** | L6.1 Télémétrie passive (santé, version, métriques, horodatage) ; L6.2 Commandes allowlistées signées (enveloppe, nonce, expiration, idempotence) + test hors-ligne/reconnexion | Agent passif puis commandes limitées | **Gate 5** |
+| **7 — Registry / releases** | L7.1 Lecture/gouvernance registry par contrat (sans doubler le read model Runtime) ; L7.2 Manifestes de release signés | Gouvernance composants | Gate 5→6 |
+| **8 — Commander / IA** | L8.1 Supervision des connexions/opérations ; L8.2 AI Gateway (évaluation DEC-013) | Hors pilote | — |
+| **9 — Commercial / support** | L9.1 Billing (DEC-014) ; L9.2 Marketplace ; L9.3 Support | Hors pilote | — |
+| **10 — Hardening** | Revue sécurité, charge, restauration, runbooks, SLO/SLI, incident, rollback | Production acceptée | **Gate 6** |
+
+## Détail du lot vertical pilote (L4.1)
+
+- **Objectif** : prouver de bout en bout, en Angular + Spring Boot, sur AUTHORITY PRO : opérateur → tenant/client de référence → instance → licence → agent passif → révocation → audit corrélé.
+- **Périmètre** : authentification opérateur avec MFA + step-up ; création tenant/client de référence et instance AUTHORITY PRO ; génération de jeton d'enrôlement ; émission de licence signée (droit seul) ; endpoint clé publique ; enrôlement agent (jeton + clé/certificat d'installation) ; heartbeat signé ; pull de licence ; révocation licence ; révocation installation ; audit + corrélation ; contrôle d'accès négatif (sans session, mauvais step-up, jeton rejoué).
+- **Hors périmètre de ce lot** : entitlements (L5.3), mTLS complet (entrée en matière en L6.1 selon phasage retenu), UI complète (minimale), agent actif, toute compatibilité legacy (CC-ADR-009).
+- **Fichiers pressentis (indicatif, confirmé lot par lot)** : nouveau projet `backend/` + `frontend/` (emplacement à valider en Gate 1), migrations Flyway (`V1__admin_foundation.sql`…), modules `identity`, `access`, `audit`, `tenants`, `instances`, `licenses`, `agent`, `operations`, `frontend` pages + tests + CI.
+- **Critères d'acceptation** : Gate 4 du pack (`docs/pack-control-center/docs/ROADMAP-ET-CRITERES.md`) + critères de `docs/blueprint/FEATURE-SPEC-PILOTE.md`.
+- **Tests** : unitaires, intégration (PostgreSQL réel), architecture (ArchUnit), contrat OpenAPI dérive, E2E.
+- **Dépendances** : Gate 3 acceptée ; ADR-004 à 008 acceptés.
+
+## Séquencement recommandé
+
+1. **Gate 0** : acceptation du dossier de phase 0.
+2. **Phase 1** : blueprint adapté + menace + contrats + modèle de données + ADR ; **aucun code**.
+3. **Gate 1** accepté → **Phase 2** UX → **Gate 2**.
+4. **Gate 2** acceptée → **Lot L3.1** (squelette) sur autorisation explicite, lot par lot.
+
+## Points de vigilance de planification
+
+- Aucun lot ne dépend d'une migration de la base principale authority-pro (figée V1, ADR-0015) pendant le pilote.
+- Le contrat d'application de l'entitlement côté Runtime AUTHORITY PRO (ADR-0032 non implémenté, pas d'API admin HTTP) doit faire l'objet d'un **ADR d'impact séparé côté authority-pro**, présenté et non appliqué ici.
+- Aucun accès DB direct aux données AUTHORITY PRO ; aucun `platform_scope` / bypass RLS (ADR-0003).
+- Le dépôt/l'emplacement du projet cible (Angular+Spring) sera créé uniquement après Gate 2, sur autorisation.

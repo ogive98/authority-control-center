@@ -1,0 +1,86 @@
+# ARCHITECTURE CIBLE — Control Center AUTHORITY PRO
+
+- **Date** : 2026-12-17 — Phase 1 (Blueprint)
+- **Périmètre** : AUTHORITY PRO uniquement (CC-ADR-009) ; legacy AUTHORITY hors périmètre.
+- **Statut** : proposition Gate 1.
+
+## 1. Contexte et positionnement
+
+Le Control Center (CC) est le **Control Plane** de la plateforme **AUTHORITY PRO**. Le **Data Plane** reste le Runtime AUTHORITY PRO (dépôt `C:\Users\admin\Documents\authority-pro`). Le CC est une application indépendante (CC-ADR-001) à qui il est interdit :
+
+- d'accéder en SQL aux bases métier ou aux bases d'identité d'AUTHORITY PRO ;
+- d'utiliser un privilège SQL global ou un `platform_scope` / bypass RLS (ADR-0003 du socle) ;
+- d'exposer des données d'un client à un autre ;
+- d'exécuter des shell ou scripts arbitraires sur une instance ;
+- de réimplémenter les moteurs du Runtime (Commander ADR-0031, registry ADR-0029, catalogue ADR-0030, entitlement/flags ADR-0032, AI Gateway ADR-0033) : il les gouverne par contrat.
+
+```mermaid
+flowchart LR
+  OP[Opérateur plateforme<br/>navigateur] -->|HTTPS session + CSRF + step-up| EDGE[Caddy / TLS]
+  EDGE --> WEB[Console Angular 22]
+  EDGE --> API[CC API Spring Boot]
+  WEB -->|/control/v1| API
+  subgraph CC["Control Center (application indépendante)"]
+    API
+    DB[(PostgreSQL admin<br/>dédiée)]
+    API --> DB
+  end
+  INST[Instance AUTHORITY PRO<br/>agent sortant] -->|HTTPS/mTLS + requête signée<br/>enroll, heartbeat, pull| EDGE
+  API -.->|plus tard : commandes<br/>allowlistées signées (Gate 5)| INST
+  INST -. "contrat d'application<br/>(ADR d'impact séparé, non appliqué)" .-> RT[Runtime AUTHORITY PRO<br/>Data Plane]
+  RT --- BIZ[(données métier<br/>jamais vues par le CC)]
+```
+
+## 2. Bounded contexts du CC (modular monolith)
+
+Un seul déployable Spring Boot, packages fermés par module (ArchUnit), layout par module : `domain/`, `application/`, `infrastructure/`, `presentation/`, `contracts/` (aligné sur le pack et le socle). Communication inter-modules : ports/applications publiés uniquement ; aucune requête croisée directe entre repositories.
+
+| Contexte | Responsabilité | Entités principales | Priorité pilote |
+|---|---|---|---|
+| `identity` | Opérateurs, sessions, MFA TOTP, clés de secours, step-up, amorçage CLI | `operator`, `operator_session`, `operator_recovery_code`, `operator_login_attempt` | oui |
+| `access` | RBAC/ABAC : rôles, permissions, politiques, décisions d'accès (`read/create/update/approve/execute/revoke/export`) | `role`, `permission`, `role_permission`, `operator_role_assignment`, `policy` | squelette (activation progressive) |
+| `audit` | Journal d'administration append-only, corrélation, preuve d'intégrité | `audit_record` | oui |
+| `customers` | Références clients/tenants de la plateforme (pas de provisioning de tenants) | `platform_customer`, `tenant_reference` | oui |
+| `instances` | Instances gérées, installations/agents, jetons d'enrôlement, heartbeat | `managed_instance`, `installation`, `enrollment_token` | oui |
+| `licensing` | Droit contractuel signé (émission, révocation, états, clés de signature) | `license`, `license_event`, `signing_key` | oui |
+| `entitlements` | Affectation séparée des capacités (modules, quotas, limites) | `entitlement_assignment`, `entitlement_limit` | oui (contrat) |
+| `operations` | Modèle d'opération administrative (états, approbation, idempotence, corrélation) | `operation`, `approval` | squelette |
+| `agent-gateway` | Surface `/control/v1` consommée par les agents (enrôlement, heartbeat, pulls) | — (contrats) | oui (passif) |
+| `notifications`, `alerts`, `registry`, `releases`, `billing`, `support`, `ai` | Capacités du pack hors pilote | — | différé |
+
+### Flux principaux (pilote)
+
+1. **Opérateur** : login mot de passe → défi MFA → session cookie (HttpOnly, SameSite=Lax, Secure en prod) + CSRF ; actions sensibles = step-up TOTP + raison ; toute mutation sensible crée une `operation` corrélée (`correlation_id`, `idempotency_key`) et un `audit_record`.
+2. **Émission** : opérateur → `license` (droit seul, document signé) ; affectation d'entitlements séparée.
+3. **Enrôlement** : opérateur génère un jeton à usage unique à durée limitée → l'agent de l'instance (connexion sortante) le présente avec sa clé/certificat → `installation` créée et liée à `managed_instance`.
+4. **Cœur** : l'agent envoie un heartbeat signé (version, santé, horloge) et pull la licence courante et ses entitlements ; l'instance vérifie la signature avec la clé publique.
+5. **Révocation** : opérateur révoque licence ou installation → l'agent reçoit un refus explicite (`403`, code stable) au prochain appel.
+6. **Audit** : chaque étape produit des `audit_record` reliés par `correlation_id`.
+
+## 3. Frontières et propriété des données
+
+| Donnée | Propriétaire | Le CC y accède |
+|---|---|---|
+| Clients/tenants référencés, instances gérées, licences, entitlements, opérations, approbations, alertes, identités opérateurs, politiques, audit admin | **CC** (base admin dédiée) | lecture/écriture via ses modules |
+| Tenants, sociétés, utilisateurs, sessions, rôles, données métier, flags/permissions effectifs, audit tenant/control-plane d'AUTHORITY PRO | **Runtime AUTHORITY PRO** | **jamais** (ni SQL, ni API d'admin) |
+| Clés privées de signature, secrets MFA, clés de secours | CC | chiffrés/en coffre ; jamais en logs/exports |
+| Données commerciales / facturation | hors périmètre pilote | non |
+
+## 4. Stack et exigences techniques
+
+- Backend : **Java 21**, **Spring Boot 4.1.x** (aligné socle), Maven Wrapper, Spring Security, Spring Session JDBC, Flyway, springdoc (OpenAPI versionné dans le dépôt + test de dérive), Micrometer/Prometheus, ArchUnit, Spotless, JaCoCo.
+- Base : **PostgreSQL 16 dédiée** (`authority_control_center`), migrations Flyway expand/contract.
+- Frontend : **Angular 22** (signaux/zoneless, comme le socle), i18n FR/EN/IT/AR + RTL, thème sombre/clair, design tokens graphite/noir + lime + cyan (phase 2), CSP stricte.
+- Déploiement : **VPS + Docker Compose** (api, db, Caddy TLS), indépendant du déploiement AUTHORITY PRO ; secrets par variables/coffre (références opaques uniquement).
+- Non-fonctionnel : listes paginées (curseur), pas de polling agressif (SSE/WS seulement si justifié), tâches longues asynchrones, timeout/retry/backoff, `Idempotency-Key`, outbox/inbox seulement sur besoin prouvé (DEC-007), tests unitaires/intégration/architecture/contrat/E2E, CI à gates, SBOM/scans.
+
+## 5. Sécurité (résumé — détail `THREAT-MODEL.md`)
+
+- Opérateur : MFA TOTP obligatoire, clés de secours hachées argon2id à usage unique, sessions révocables à TTL court, step-up pour actions sensibles, CLI d'amorçage gardée, pas de compte par défaut (CC-ADR-005).
+- Agent : TLS + mTLS avec certificat par installation émis à l'enrôlement (CA du CC), requêtes signées, jeton d'enrôlement à usage unique, aucun shell, phase active seulement Gate 5 (CC-ADR-006).
+- API : validation stricte, RFC 9457, codes stables, contrôle d'accès serveur systématique, tests d'IDOR/BOLA, rate limiting, CSRF, en-têtes de sécurité, secrets jamais exposés.
+- Audit : append-only, corrélation, champs obligatoires (qui/quoi/quand/cible/pourquoi/résultat/approbateur/correlation_id/source/contexte de politique), preuve d'intégrité par chaînage + ancrage (à figer en L3.3).
+
+## 6. Intégration avec AUTHORITY PRO (non appliquée dans ce dépôt)
+
+Aucun changement du socle n'est proposé comme acquis. Les évolutions nécessaires côté authority-pro (surface de contrôle/entitlement) sont décrites dans `ADR-IMPACT-AUTHORITY-PRO-PROPOSITION.md` (document séparé, à présenter au propriétaire du socle ; rappel : ADR-0032 non implémenté, ADR-0019–0021 pas d'API admin HTTP, ADR-0015 base principale figée en V1).

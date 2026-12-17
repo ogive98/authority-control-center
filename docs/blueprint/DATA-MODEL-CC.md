@@ -1,0 +1,85 @@
+# MODÈLE DE DONNÉES — Base administrative du Control Center
+
+- **Date** : 2026-12-17 — Phase 1 (Blueprint), proposition Gate 1
+- **Base** : PostgreSQL 16 dédiée, schéma `cc` (ou préfixe `cc_`), migrations Flyway expand/contract. UUID v7/v4 pour les identifiants ; `timestamptz` en UTC.
+- **Périmètre** : pilote AUTHORITY PRO + tables minimales pour évolutions (rôles, politiques). Aucune donnée métier, aucune donnée d'identité client.
+
+## 1. Principes
+
+- Le CC n'est propriétaire que de ses données d'administration (`platform_customer`, `tenant_reference`, `managed_instance`, `license`, `entitlement_assignment`, `operation`, `approval`, `alert`, `admin_identity`→`operator`, `policy`, `audit_record`, `remote_agent`→`installation`).
+- Pas de clé étrangère vers une base AUTHORITY PRO. Les références vers le Runtime/les tenants sont des **identifiants opaques** (`external_ref`) fournis à l'enrôlement ou saisis par l'opérateur.
+- Immutabilité des documents émis : une licence révoquée/expirée garde son enregistrement ; les changements d'état sont des événements (`license_event`).
+- Toute mutation sensible s'appuie sur une `operation` (CC-ADR-007) et un `audit_record` corrélé.
+- Hachage des secrets uniquement (mots de passe, codes de secours, jetons d'enrôlement) ; les secrets MFA sont chiffrés au repos (AES-GCM, clé hors base).
+
+## 2. Tables (pilot)
+
+### 2.1 Identité opérateur (`identity`)
+
+| Table | Colonnes clés | Contraintes / notes |
+|---|---|---|
+| `cc_operator` | `id`, `email` (unique, minuscule), `display_name`, `status` (`ACTIVE|DISABLED`), `password_hash`, `mfa_status` (`PENDING|ACTIVE`), `mfa_secret_ciphertext`, `created_at`, `updated_at`, `last_login_at` | amorçage par CLI uniquement ; aucun opérateur par défaut |
+| `cc_operator_recovery_code` | `id`, `operator_id`, `batch_id`, `code_hash`, `used_at`, `created_at` | 3 codes par lot, vérification d'ensemble, rotation à chaque usage |
+| `cc_operator_session` | `id` (hash du jeton), `operator_id`, `created_at`, `expires_at`, `revoked_at`, `revocation_reason`, `last_seen_at`, `ip_hash`, `user_agent_hash` | TTL court (~30 min), renouvellement contrôlé, plafond de sessions |
+| `cc_operator_login_attempt` | `id`, `email`, `outcome`, `ip_hash`, `created_at` | base de throttle (ex. 10/min, 5/15 min récupération) |
+| `cc_role`, `cc_permission`, `cc_role_permission` | `code`, `description` ; `code` (`read/create/update/approve/execute/revoke/export`) | catalogue fixe en migration |
+| `cc_operator_role_assignment` | `operator_id`, `role_id`, `scope_type` (`GLOBAL`), `assigned_at`, `assigned_by` | pilote : un seul opérateur `PLATFORM_OWNER` |
+| `cc_policy` | `id`, `effect`, `action`, `subject_condition`, `resource_condition`, `priority`, `active`, `created_at` | ABAC, vide au pilote ; structure prête |
+
+### 2.2 Clients / tenants référencés (`customers`)
+
+| Table | Colonnes clés | Notes |
+|---|---|---|
+| `cc_platform_customer` | `id`, `name`, `slug` (unique), `status` (`ACTIVE|SUSPENDED|ARCHIVED`), `created_at`, `updated_at`, `created_by` | « client » du pack |
+| `cc_tenant_reference` | `id`, `customer_id`, `external_ref` (nullable, opaque), `name`, `status`, `created_at` | référence d'un tenant AUTHORITY PRO ; unique(`customer_id`,`external_ref`) |
+
+### 2.3 Instances et agents (`instances`)
+
+| Table | Colonnes clés | Notes |
+|---|---|---|
+| `cc_managed_instance` | `id`, `customer_id`, `tenant_id` (nullable), `name`, `environment` (`PROD|STAGING|DEV|OTHER`), `status` (`PENDING|ACTIVE|REVOKED|DISABLED`), `app_version`, `platform`, `created_at`, `activated_at`, `last_seen_at`, `revoked_at`, `revocation_reason` | l'instance existe avant l'agent (état `PENDING`) |
+| `cc_installation` | `id`, `instance_id`, `public_key_spki`, `key_algorithm` (`ed25519`), `certificate_fingerprint` (si mTLS), `status` (`ACTIVE|REVOKED`), `enrolled_at`, `revoked_at`, `revocation_reason` | identité d'agent par installation ; secret de signature unique |
+| `cc_enrollment_token` | `id`, `customer_id`, `instance_id` (nullable), `label`, `kind`, `token_hash` (SHA-256), `expires_at`, `consumed_at`, `revoked_at`, `created_by`, `created_at` | jeton montré une seule fois ; hash jamais exposé |
+| `cc_instance_heartbeat` (optionnel, rétention courte) | `id`, `instance_id`, `received_at`, `app_version`, `health`, `clock_skew_ms` | peut se réduire à la mise à jour de `last_seen_at` en V1 |
+
+États : `managed_instance.status` — `PENDING → ACTIVE → REVOKED|DISABLED` ; `installation.status` — `ACTIVE → REVOKED` ; jeton — `ACTIVE → USED|EXPIRED|REVOKED`.
+
+### 2.4 Licences (`licensing`)
+
+| Table | Colonnes clés | Notes |
+|---|---|---|
+| `cc_license` | `id`, `customer_id`, `plan`, `status` (`ISSUED|REVOKED`), `issued_at`, `expires_at`, `grace_days`, `document_version`, `key_id`, `payload_json`, `signature`, `document_hash`, `revoked_at`, `revocation_reason`, `created_by`, `operation_id`, `idempotency_key` (unique) | **droit contractuel seul** : ni modules ni quotas (CC-ADR-004) |
+| `cc_license_event` | `id`, `license_id`, `type` (`ISSUED|ACTIVATED|REVALIDATED|REVOKED|EXPIRED`), `occurred_at`, `metadata`, `correlation_id` | une ligne par transition significative |
+| `cc_signing_key` | `key_id`, `algorithm` (`ed25519`), `public_key`, `status` (`ACTIVE|RETIRED`), `created_at`, `retired_at` | clé privée hors base (env/coffre) ; clé publique publiée au contrat |
+
+États dérivés de la licence : `ISSUED` + date → `ACTIVE` / `EXPIRED` ; `GRACE` selon `grace_days` ; `REVOKED` prioritaire.
+
+### 2.5 Entitlements (`entitlements`)
+
+| Table | Colonnes clés | Notes |
+|---|---|---|
+| `cc_entitlement_assignment` | `id`, `customer_id`, `instance_id`, `status` (`ASSIGNED|REVOKED`), `effective_from`, `expires_at`, `document_version`, `key_id`, `payload_json`, `signature`, `assigned_at`, `assigned_by`, `revoked_at`, `revocation_reason`, `operation_id`, `idempotency_key` (unique) | capacité accordée, séparée de la licence |
+| `cc_entitlement_module` | `assignment_id`, `module_key` | ex. `inventory`, `sales`… (clé à aligner sur le catalogue AUTHORITY PRO) |
+| `cc_entitlement_limit` | `assignment_id`, `limit_key`, `limit_value` | ex. `max_users`, `max_sites` ; le Runtime applique, le CC ne décide pas des permissions |
+
+### 2.6 Opérations, approbations, audit (`operations`, `audit`)
+
+| Table | Colonnes clés | Notes |
+|---|---|---|
+| `cc_operation` | `id`, `operation_type`, `target_type`, `target_id`, `requested_by`, `requested_at`, `reason`, `risk_level` (`L0|L1|L2|L3`), `approval_state`, `execution_state`, `idempotency_key` (unique), `expires_at`, `result_reference`, `correlation_id`, `created_at`, `updated_at` | états : `DRAFT → PENDING_APPROVAL → APPROVED → DISPATCHED → ACKNOWLEDGED → RUNNING → SUCCEEDED|FAILED|EXPIRED|CANCELLED` |
+| `cc_approval` | `id`, `operation_id`, `approver_id`, `decision` (`APPROVED|REJECTED`), `decided_at`, `comment` | pilote mono-opérateur : approbation = step-up TOTP + raison, tracée ici ; double contrôle dès 2e opérateur |
+| `cc_audit_record` | `id`, `sequence` (bigint), `occurred_at`, `actor_type` (`OPERATOR|AGENT|SYSTEM`), `actor_id`, `action`, `target_type`, `target_id`, `outcome` (`SUCCESS|DENIED|FAILURE`), `reason`, `correlation_id`, `source` (`UI|API|AGENT|CLI`), `policy_context` (jsonb), `metadata` (jsonb), `prev_hash`, `hash` | append-only ; `hash = SHA-256(canonical_json(prev_hash, …))` ; ancrage périodique à figer en L3.3 |
+| `cc_alert` (différé) | `id`, `type`, `severity`, `status`, `instance_id`, `created_at` | phase 6+ |
+
+## 3. Règles d'intégrité et d'accès
+
+- Aucune suppression physique des licences, entitlements, opérations, audit ; `ARCHIVED`/`REVOKED` uniquement (sauf purge de rétention documentée pour `cc_instance_heartbeat`/`cc_operator_login_attempt`).
+- Un seul `entitlement_assignment` `ASSIGNED` actif par `instance_id` à un instant donné (contrainte d'exclusion ou index partiel + transaction).
+- Un seul jeton `consumed_at IS NULL` utilisable : consommation atomique par `UPDATE … WHERE consumed_at IS NULL`.
+- `document_hash` = SHA-256 du document signé canonique ; les documents sont relisibles à l'identique pour audit.
+- Contrôles d'accès applicatifs : chaque requête opérateur passe par le module `access` (permission requise par route) ; les endpoints agents sont scopés par `installation_id` issu de la session mTLS/signature, jamais d'un paramètre client.
+- Rétention : audit ≥ 1 an (à confirmer), secrets jamais stockés en clair.
+
+## 4. Évolution (hors pilote)
+
+`remote_agent` (identité d'agent étendue), `deployment`, `command` (enveloppes signées, nonce, idempotency_key), `registry_component`, `release_manifest`, `notification` — tables ajoutées par lots, jamais par refonte (expand/contract).

@@ -1,0 +1,235 @@
+openapi: 3.1.0
+info:
+  title: AUTHORITY PRO Control Center — Control API (draft Gate 1)
+  version: 0.1.0-draft
+  description: >
+    Contrat brouillon de la verticale pilote (gate 1). Endpoints agent et opérateur
+    autour de la licence, de l'enrôlement et du heartbeat. Erreurs RFC 9457.
+servers:
+  - url: /control/v1
+paths:
+  /keys/license:
+    get:
+      summary: Clé publique de vérification des documents signés
+      operationId: getLicensePublicKey
+      security: []
+      responses:
+        '200':
+          description: Clé publique courante
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/KeyInfo' }
+  /installations/enroll:
+    post:
+      summary: Enrôle une installation avec un jeton à usage unique
+      operationId: enrollInstallation
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/EnrollRequest' }
+      responses:
+        '201':
+          description: Installation créée
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/EnrollResponse' }
+        '400': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/Problem' }
+  /installations/heartbeat:
+    post:
+      summary: Heartbeat signé d'une installation
+      operationId: installationHeartbeat
+      security:
+        - installationSignature: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/HeartbeatRequest' }
+      responses:
+        '200':
+          description: État de l'installation et de la licence
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/HeartbeatResponse' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+  /installations/current/license:
+    get:
+      summary: Licence signée courante de l'installation
+      operationId: getCurrentLicense
+      security:
+        - installationSignature: []
+      responses:
+        '200':
+          description: Licence courante ou absence
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/CurrentLicenseResponse' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+  /installations/current/entitlements:
+    get:
+      summary: Affectation d'entitlement signée courante
+      operationId: getCurrentEntitlement
+      security:
+        - installationSignature: []
+      responses:
+        '200':
+          description: Affectation courante ou absence
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/CurrentEntitlementResponse' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+  /operator/operations/{id}:
+    get:
+      summary: Suivi d'une opération administrative
+      operationId: getOperation
+      security:
+        - operatorSession: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        '200':
+          description: Opération
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Operation' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+components:
+  securitySchemes:
+    operatorSession:
+      type: apiKey
+      in: cookie
+      name: cc_session
+      description: Session opérateur + jeton CSRF (en-tête) ; step-up TOTP pour actions sensibles
+    installationSignature:
+      type: apiKey
+      in: header
+      name: X-Request-Signature
+      description: >
+        Signature Ed25519 de METHOD\npathWithQuery\ntimestampMs\nsha256hex(rawBody)
+        avec X-Installation-Id et X-Request-Timestamp (±5 min) ; mTLS en complément (L6.1)
+  responses:
+    Problem:
+      description: Erreur RFC 9457
+      content:
+        application/problem+json:
+          schema: { $ref: '#/components/schemas/Problem' }
+  schemas:
+    Problem:
+      type: object
+      required: [type, title, status, code]
+      properties:
+        type: { type: string, format: uri }
+        title: { type: string }
+        status: { type: integer }
+        detail: { type: string }
+        code: { type: string }
+        traceId: { type: string }
+        instance: { type: string, format: uri }
+    KeyInfo:
+      type: object
+      required: [algorithm, keyId, publicKey]
+      properties:
+        algorithm: { type: string, enum: [ed25519] }
+        keyId: { type: string }
+        publicKey: { type: string, description: SPKI base64 }
+    EnrollRequest:
+      type: object
+      required: [token, machineFingerprint, publicKey, appVersion, platform]
+      properties:
+        token: { type: string, pattern: '^CCENR-[A-Z0-9-]+$' }
+        machineFingerprint: { type: string, maxLength: 255 }
+        publicKey: { type: string, description: Ed25519 SPKI base64 }
+        appVersion: { type: string, maxLength: 64 }
+        platform: { type: string, maxLength: 64 }
+        hostname: { type: string, maxLength: 255 }
+    EnrollResponse:
+      type: object
+      required: [installationId, instanceId, client]
+      properties:
+        installationId: { type: string, format: uuid }
+        instanceId: { type: string, format: uuid }
+        client: { type: object, properties: { id: { type: string, format: uuid }, name: { type: string } } }
+    HeartbeatRequest:
+      type: object
+      required: [appVersion, health, clockSkewMs]
+      properties:
+        appVersion: { type: string }
+        health: { type: string, enum: [OK, DEGRADED, FAILING] }
+        clockSkewMs: { type: integer }
+    HeartbeatResponse:
+      type: object
+      required: [installationStatus, licenseState, serverTime]
+      properties:
+        installationStatus: { type: string, enum: [ACTIVE] }
+        licenseState: { type: string, enum: [ACTIVE, GRACE, EXPIRED, REVOKED, NONE] }
+        serverTime: { type: string, format: date-time }
+    SignedDocument:
+      type: object
+      required: [v, alg, keyId, payload, signature]
+      properties:
+        v: { type: integer, enum: [1] }
+        alg: { type: string, enum: [ed25519] }
+        keyId: { type: string }
+        payload: { type: object }
+        signature: { type: string }
+    LicensePayload:
+      type: object
+      required: [licenseId, customerId, customerName, plan, issuedAt, expiresAt, graceDays, licenseVersion]
+      properties:
+        licenseId: { type: string, format: uuid }
+        customerId: { type: string, format: uuid }
+        customerName: { type: string }
+        plan: { type: string }
+        issuedAt: { type: string, format: date-time }
+        expiresAt: { type: string, format: date-time }
+        graceDays: { type: integer, minimum: 0 }
+        licenseVersion: { type: integer, minimum: 1 }
+    CurrentLicenseResponse:
+      type: object
+      required: [state]
+      properties:
+        state: { type: string, enum: [ACTIVE, GRACE, EXPIRED, REVOKED, NONE] }
+        document:
+          oneOf:
+            - { $ref: '#/components/schemas/SignedDocument' }
+            - { type: 'null' }
+    CurrentEntitlementResponse:
+      type: object
+      properties:
+        assignment:
+          oneOf:
+            - { $ref: '#/components/schemas/SignedDocument' }
+            - { type: 'null' }
+    Operation:
+      type: object
+      required: [id, operationType, targetType, targetId, requestedBy, requestedAt, riskLevel, approvalState, executionState, correlationId]
+      properties:
+        id: { type: string, format: uuid }
+        operationType: { type: string }
+        targetType: { type: string }
+        targetId: { type: string }
+        requestedBy: { type: string, format: uuid }
+        requestedAt: { type: string, format: date-time }
+        reason: { type: string }
+        riskLevel: { type: string, enum: [L0, L1, L2, L3] }
+        approvalState: { type: string, enum: [NOT_REQUIRED, PENDING_APPROVAL, APPROVED, REJECTED] }
+        executionState:
+          type: string
+          enum: [DRAFT, PENDING_APPROVAL, APPROVED, DISPATCHED, ACKNOWLEDGED, RUNNING, SUCCEEDED, FAILED, EXPIRED, CANCELLED]
+        idempotencyKey: { type: string }
+        expiresAt: { type: string, format: date-time }
+        resultReference: { type: string }
+        correlationId: { type: string }

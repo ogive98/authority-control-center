@@ -1,0 +1,72 @@
+# MODÈLE DE MENACE — Control Center AUTHORITY PRO
+
+- **Date** : 2026-12-17 — Phase 1 (Blueprint), proposition Gate 1
+- **Périmètre** : Control Center (console opérateur, API `/control/v1`, agent/instance) ; hors périmètre : Runtime AUTHORITY PRO (socle), legacy AUTHORITY.
+- **Méthode** : actifs → zones de confiance → menaces (STRIDE adapté) → mesures → risques résiduels. À revoir à chaque lot et avant Gate 6.
+
+## 1. Actifs
+
+| Actif | Pourquoi il compte |
+|---|---|
+| Clé privée de signature des licences/entitlements | Forger des droits = compromission commerciale |
+| Identité opérateur (mot de passe, secret TOTP, clés de secours, session) | Prendre le contrôle du Control Plane |
+| Données d'administration (clients, instances, licences, entitlements, opérations) | Cible de modification/fuite |
+| Journal d'audit | Traçabilité, preuve ; cible d'altération |
+| Jetons d'enrôlement et identités d'installation (clés/certificats) | Enrôler une instance factice ou usurper une instance |
+| Secrets techniques (connexion DB, clés de chiffrement MFA, clés API) | Accès complet |
+| Disponibilité du contrôle (heartbeat, pulls) | Continuité de service des instances |
+
+## 2. Zones de confiance et hypothèses
+
+```mermaid
+flowchart TB
+  Z1["Zone 1 — Navigateur opérateur<br/>(non fiable)"] -->|HTTPS| Z2["Zone 2 — Edge CC<br/>Caddy TLS"]
+  Z4["Zone 4 — Instance AUTHORITY PRO<br/>(semi-fiable, agent sortant)"] -->|HTTPS/mTLS + signature| Z2
+  Z2 --> Z3["Zone 3 — CC API + PostgreSQL admin<br/>(fiable, réseau privé)"]
+  Z5["Zone 5 — Runtime AUTHORITY PRO / données métier<br/>(hors accès CC)"] -. "ADR d'impact séparé" .- Z3
+  Z6["Zone 6 — Dépôt de secrets<br/>(coffre/ESM, futur)"] --- Z3
+```
+
+Hypothèses : le poste opérateur n'est pas de confiance ; l'instance cliente peut être compromise ; le CC n'a aucun accès réseau direct aux bases AUTHORITY PRO ; les dépôts/sources CI sont protégés ; pas de secret dans les documents du dépôt.
+
+## 3. Menaces et mesures
+
+| ID | Menace (catégorie) | Vecteur | Mesures prévues (contrat / lot) | Risque résiduel |
+|---|---|---|---|---|
+| T-01 | Vol de session opérateur (Spoofing) | XSS, fixation, vol de cookie | Cookie HttpOnly/Secure/SameSite, TTL court, rotation, CSP stricte, révocation de session, plafond de sessions, audit des logins | faible |
+| T-02 | Cassage/credential stuffing/phishing (Spoofing) | Mots de passe faibles, réutilisation | argon2id, MFA TOTP obligatoire, throttle login/MFA, clés de secours hachées à usage unique, pas de compte par défaut | moyen |
+| T-03 | Détournement de session MFA (Spoofing) | Défi MFA rejoué | Jeton de défi signé, courte durée, à usage unique, liaison opérateur | faible |
+| T-04 | Accès horizontal/IDOR/BOLA (Elevation) | Modifier un `instanceId`/`licenseId` | Autorisation serveur par permission + portée, identifiants non devinables, tests négatifs systématiques sur chaque route | faible |
+| T-05 | Escalade via rôles/politiques (Elevation) | Erreur d'autorisation, règle ABAC trop large | Catalogue de permissions fixe, deny par défaut, revue des routes, tests d'architecture et d'accès, ABAC inactif au pilote | faible-moyen |
+| T-06 | Rejeu de jeton d'enrôlement (Spoofing) | Jeton intercepté/fuité | Jeton à usage unique (hash SHA-256 en base), durée limitée, consommation atomique, révocation possible, un seul affichage | faible |
+| T-07 | Enrôlement d'une instance factice (Spoofing) | Jeton volé + clé attaquante | Jeton lié à un client/instance, mTLS/certificat émis à l'enrôlement, révocation immédiate, journalisation | moyen |
+| T-08 | Usurpation d'une instance / rejeu de requête (Spoofing/Tampering) | Rejeu d'un heartbeat/pull | Signature de requête (méthode, chemin, horodatage, hash du corps), fenêtre de décalage horloge, mTLS, anti-rejeu des écritures | faible |
+| T-09 | Falsification de licence (Tampering) | Forger/modifier un document | Signature asymétrique Ed25519 + `keyId`, canonicalisation stricte, clé privée hors dépôt, vérification côté instance avec clé publique du contrat | faible |
+| T-10 | Fuite de la clé de signature (Information disclosure) | Logs, export, dépôt, build | Clé en env/coffre jamais dans le dépôt/logs/exports ; rotation `keyId` ; gitleaks CI ; moindre privilège | moyen |
+| T-11 | Fuite de secrets via erreurs/logs/exports (Information disclosure) | Stack traces, champs sensibles | Erreurs RFC 9457 sans détail sensible ; redaction ; jamais de token/secret en réponse/log ; revue Gate 6 | faible |
+| T-12 | Altération de l'audit (Tampering) | Accès DB, suppression de ligne | Append-only, chaînage de hash, ancrages périodiques, rétention gardée ; accès DB restreint | moyen |
+| T-13 | Injection SQL (Tampering) | Filtres/recherche/ordre | Requêtes paramétrées, pas de SQL dynamique non contrôlé, validation stricte, tests | faible |
+| T-14 | XSS / CSRF / clickjacking (Tampering/Spoofing) | Contenus, requêtes croisées | CSP `default-src 'none'`, CSRF token, en-têtes de sécurité, échappement Angular, validation serveur | faible |
+| T-15 | SSRF / accès réseau non maîtrisé (Information disclosure) | Champs URL/host saisis | Au pilote : aucun appel sortant du CC vers une URL fournie ; allowlist si ajouté plus tard | faible |
+| T-16 | Déni de service / bourrage (Denial of service) | Rafale login, enroll, heartbeat | Rate limiting par route (login, MFA, récupération, enrôlement, heartbeat), backoff, quotas | moyen |
+| T-17 | Décalage d'horloge exploité (Tampering) | Fenêtre de validité | Tolérance bornée + détection, horodatage serveur faisant foi pour les décisions | faible |
+| T-18 | Abus opérateur / action L3 sans double contrôle (Repudiation/Elevation) | Opérateur unique, erreur | Step-up TOTP + raison obligatoire, audit corrélé, résidu accepté au pilote (R-05) ; séparation des rôles dès 2e opérateur | **moyen accepté** |
+| T-19 | Accès indu aux données clients (Information disclosure) | Tentative d'ouverture SQL/API admin | Interdiction ADR-0003/0019–0021, aucun lien DB, contrats `/control/v1` seulement, revue Gate 1/6 | faible |
+| T-20 | Compromission d'une instance → commandes abusées (phase 6+) | Agent compromis | Gate 5 obligatoire : allowlist, enveloppe signée, nonce, expiration, idempotence, aucun shell ; hors pilote | élevé si activé trop tôt → bloqué par Gate 5 |
+| T-21 | Chaîne d'approvisionnement (Tampering) | Dépendances, CI, artefacts | Versions épinglées, gitleaks/Trivy/SBOM, revue de dépendances, pas de secret en CI | moyen |
+| T-22 | Sauvegardes compromises ou non restaurables (Information disclosure/Denial) | Backup non chiffré, restauration non testée | Sauvegarde chiffrée, accès restreint, test de restauration Gate 6 | moyen |
+| T-23 | Secrets en clair dans la configuration (Information disclosure) | `.env` mal protégé | Gitignore, jamais affiché, coffre/références opaques avant prod, rotation | faible |
+| T-24 | Confusion de périmètre legacy (Elevation) | Réutilisation de formats/routes legacy | CC-ADR-009 : aucune route/format/secret legacy ; revue Gate 1 | faible |
+
+## 4. Contrôles transverses (synthèse)
+
+- **Authentification** : opérateur mot de passe + TOTP ; agent mTLS + signature de requête ; jeton d'enrôlement à usage unique.
+- **Autorisation** : permissions par route (`read/create/update/approve/execute/revoke/export`), portée client/instance, deny par défaut ; test négatif obligatoire par lot.
+- **Validation** : DTO stricts, refus des champs inconnus, tailles bornées, pagination curseur.
+- **Journalisation** : audit append-only corrélé + logs applicatifs sans secrets.
+- **Chiffrement** : TLS en transit (HTTPS/mTLS), MFA secrets chiffrés au repos, clés privées hors base ; sauvegardes chiffrées.
+- **Réponse à incident** : révocation immédiate d'installation/session/licence, rotation de clé (`keyId`), runbook Gate 6.
+
+## 5. Hors périmètre / différé
+
+Impersonation, OIDC, multi-opérateurs, commandes distantes actives, marketplace/billing, IA — traités dans les phases dédiées. Toute activation de commande active exige la validation complète du Gate 5.
