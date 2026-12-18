@@ -20,4 +20,9 @@ public class KeyController {
     public PublicKeyInfo licenseKey() {
         return signingKeys.publicKeyInfo();
     }
+
+    @GetMapping("/release")
+    public PublicKeyInfo releaseKey() {
+        return signingKeys.publicKeyInfo();
+    }
 }

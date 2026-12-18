@@ -16,6 +16,7 @@
 | [CC-ADR-010](CC-ADR-010-plateforme-unique-toutes-editions.md) | Plateforme unique : toutes les éditions AUTHORITY (catalogue extensible, `edition` sur instance/licence, navigation par édition + vue consolidée) | Accepted (2026-12-17) |
 | [CC-ADR-011](CC-ADR-011-entitlements-separes-affectation-versionnee.md) | Entitlements séparés : affectation versionnée signée, pull agent, cycle de vie, RBAC progressif (owner-delegated) | Accepted (2026-12-18) |
 | [CC-ADR-012](CC-ADR-012-telemetrie-commandes-allowlistees.md) | Télémétrie passive et commandes allowlistées signées (enveloppe, nonce, expiration, idempotence) (owner-delegated) | Accepted (2026-12-18) |
+| [CC-ADR-013](CC-ADR-013-registry-gouvernance-manifestes-release.md) | Gouvernance registry par contrat et manifestes de release signés (artéfacts, empreinte, provenance) (owner-delegated) | Accepted (2026-12-18) |
 
 Série « scope legacy AUTHORITY » (ADR-0001…0005, audit Control Center pour AUTHORITY legacy, pilote Fattorie Covelli) : **archivée** dans [`docs/archive/scope-legacy-authority/`](../archive/scope-legacy-authority/) — hors périmètre de ce projet, conservée pour historique uniquement.
 

@@ -43,14 +43,17 @@ public class SecurityConfig {
                                 "/control/v1/installations/enroll",
                                 "/control/v1/installations/heartbeat",
                                 "/control/v1/installations/telemetry",
+                                "/control/v1/installations/registry",
                                 "/control/v1/installations/current/commands/*/result")
                         .permitAll()
                         .requestMatchers(
                                 HttpMethod.GET,
                                 "/control/v1/keys/license",
+                                "/control/v1/keys/release",
                                 "/control/v1/installations/current/license",
                                 "/control/v1/installations/current/entitlements",
-                                "/control/v1/installations/current/commands")
+                                "/control/v1/installations/current/commands",
+                                "/control/v1/installations/current/release")
                         .permitAll()
                         .anyRequest()
                         .authenticated())

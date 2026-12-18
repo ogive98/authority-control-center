@@ -213,6 +213,93 @@ export interface CommandView {
   events?: CommandEvent[];
 }
 
+export interface RegistryComponentVersion {
+  version: string;
+  installations: number;
+}
+
+export interface RegistryComponentSummary {
+  key: string;
+  lifecycle?: string | null;
+  note?: string | null;
+  installationCount: number;
+  lastReceivedAt: string;
+  versions: RegistryComponentVersion[];
+}
+
+export interface RegistryComponentsView {
+  generatedAt: string;
+  items: RegistryComponentSummary[];
+  nextCursor?: string | null;
+}
+
+export interface RegistryComponentEntry {
+  key: string;
+  version: string;
+  lifecycle?: string | null;
+  note?: string | null;
+}
+
+export interface InstallationRegistryView {
+  installationId: string;
+  installationStatus: string;
+  declared: boolean;
+  collectedAt?: string | null;
+  receivedAt?: string | null;
+  components: RegistryComponentEntry[];
+}
+
+export interface InstanceRegistryView {
+  instanceId: string;
+  generatedAt: string;
+  installations: InstallationRegistryView[];
+}
+
+export interface ComponentGovernanceView {
+  key: string;
+  lifecycle: string;
+  note?: string | null;
+  updatedAt: string;
+  updatedBy: string;
+}
+
+export interface ReleaseArtifact {
+  name: string;
+  sha256: string;
+  sizeBytes?: number | null;
+  platform: string;
+  url?: string | null;
+}
+
+export interface ReleaseEvent {
+  id: number;
+  type: string;
+  actorId?: string | null;
+  occurredAt: string;
+  metadata: Record<string, unknown>;
+}
+
+export interface ReleaseView {
+  id: string;
+  operationId: string;
+  editionCode?: string | null;
+  version: string;
+  channel: string;
+  minSupportedVersion?: string | null;
+  notes?: string | null;
+  artifacts: ReleaseArtifact[];
+  manifestVersion: number;
+  keyId: string;
+  documentHash: string;
+  document: SignedDocument;
+  status: string;
+  publishedAt: string;
+  publishedBy: string;
+  revokedAt?: string | null;
+  revokedReason?: string | null;
+  events?: ReleaseEvent[];
+}
+
 export interface AuditEvent {
   sequence: number;
   id: string;
@@ -447,6 +534,81 @@ export class ControlApi {
 
   listAudit(cursor?: string | null, limit = 50): Observable<Page<AuditEvent>> {
     return this.get<Page<AuditEvent>>('/audit', { cursor, limit });
+  }
+
+  listRegistryComponents(
+    edition: string | null,
+    filters: { instanceId?: string | null } = {},
+    cursor?: string | null,
+    limit = 50,
+  ): Observable<RegistryComponentsView> {
+    return this.get<RegistryComponentsView>('/registry/components', {
+      edition,
+      instanceId: filters.instanceId ?? null,
+      cursor,
+      limit,
+    });
+  }
+
+  getInstanceRegistry(instanceId: string): Observable<InstanceRegistryView> {
+    return this.get<InstanceRegistryView>(`/instances/${instanceId}/registry`);
+  }
+
+  setComponentLifecycle(
+    key: string,
+    body: { lifecycle: string; note?: string; reason: string },
+    stepUp: string,
+  ): Observable<ComponentGovernanceView> {
+    return this.post<ComponentGovernanceView>(
+      `/registry/components/${encodeURIComponent(key)}/lifecycle`,
+      body,
+      { stepUp },
+    );
+  }
+
+  listReleases(
+    edition: string | null,
+    filters: { version?: string | null; channel?: string | null; status?: string | null } = {},
+    cursor?: string | null,
+    limit = 50,
+  ): Observable<Page<ReleaseView>> {
+    return this.get<Page<ReleaseView>>('/releases', {
+      edition,
+      version: filters.version ?? null,
+      channel: filters.channel ?? null,
+      status: filters.status ?? null,
+      cursor,
+      limit,
+    });
+  }
+
+  getRelease(id: string): Observable<ReleaseView> {
+    return this.get<ReleaseView>(`/releases/${id}`);
+  }
+
+  publishRelease(
+    body: {
+      editionCode?: string;
+      version: string;
+      channel?: string;
+      minSupportedVersion?: string;
+      notes?: string;
+      artifacts: {
+        name: string;
+        sha256: string;
+        platform?: string;
+        url?: string;
+      }[];
+      reason: string;
+    },
+    stepUp: string,
+    idempotencyKey: string,
+  ): Observable<ReleaseView> {
+    return this.post<ReleaseView>('/releases', body, { stepUp, idempotencyKey });
+  }
+
+  revokeRelease(id: string, reason: string, stepUp: string, idempotencyKey: string): Observable<ReleaseView> {
+    return this.post<ReleaseView>(`/releases/${id}/revoke`, { reason }, { stepUp, idempotencyKey });
   }
 }
 

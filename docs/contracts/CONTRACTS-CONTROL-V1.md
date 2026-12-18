@@ -1,6 +1,6 @@
 # CONTRATS `/control/v1` — proposition Gate 1
 
-- **Date** : 2026-12-18 (v0.4.0-draft — télémétrie passive, commandes allowlistées signées)
+- **Date** : 2026-12-18 (v0.5.0-draft — registry par contrat, manifestes de release signés)
 - **Spec machine** : `control-v1.openapi.yaml` (OpenAPI 3.1, versionnée dans le dépôt, test de dérive en CI au lot L3.3/L4.1).
 - **Base** : `/control/v1`. Compatibilité **N/N-1** (ajouts additifs uniquement, dépréciation annoncée). Aucun legacy (CC-ADR-009).
 
@@ -21,6 +21,7 @@
 | Méthode | Chemin | Auth | Objet |
 |---|---|---|---|
 | GET | `/control/v1/keys/license` | aucune | `{ algorithm: "ed25519", keyId, publicKey (SPKI base64) }` pour vérifier les documents |
+| GET | `/control/v1/keys/release` | aucune | Alias de `/keys/license` pour vérifier les manifestes de release (même clé, même réponse) |
 
 ### Agent (instance → CC, sortant)
 
@@ -33,6 +34,8 @@
 | POST | `/control/v1/installations/telemetry` | signature requête | Télémétrie passive fermée `{ appVersion, health, collectedAt, components?, metrics?, clockSkewMs? }` → `{ status, receivedAt, health }` ; champs inconnus, composants/métriques invalides ou `collectedAt` hors fenêtre ±5 min → 400 |
 | GET | `/control/v1/installations/current/commands` | signature requête | Tire les commandes de l'installation : `{ commands: [{ commandId, commandType, issuedAt, expiresAt, document }] }` (≤ 20, `ISSUED → DELIVERED`, redélivrance jusqu'à expiration) |
 | POST | `/control/v1/installations/current/commands/{commandId}/result` | signature requête | Rend le résultat fermé `{ status: SUCCEEDED|FAILED, summary?, data? }` → `{ commandId, status, completedAt, replayed, result }` ; identique rejoué = 200, différent = 409, expirée = 409 `CC.COMMAND_EXPIRED`, non livrée = 409 |
+| POST | `/control/v1/installations/registry` | signature requête | Déclaration **fermée** du registre de composants : `{ collectedAt, components: [{ key, version }] }` (1..100, clés uniques, version semver) → `{ status: "RECORDED", receivedAt, components }` ; remplace l'instantané de l'installation ; champs inconnus/dupliqués/hors fenêtre ±5 min → 400 |
+| GET | `/control/v1/installations/current/release` | signature requête | Manifeste de release signé applicable à l'édition de l'instance, paramètre `channel` ∈ `STABLE|BETA` (défaut `STABLE`) → `{ channel, edition, release: { manifestId, version, channel, edition, releasedAt, documentHash, document } | null }` ; jamais de manifeste révoqué |
 
 ### Opérateur (interne, `/control/v1/operator/**`)
 
@@ -67,10 +70,17 @@
 | POST | `/control/v1/operator/commands` | session + step-up + `Idempotency-Key` | Émet une commande allowlistée signée (`HEALTH_CHECK`, `SYNC_NOW`, `COLLECT_TELEMETRY`) ; L2, opération `COMMAND_ISSUE` ; expiration défaut +10 min, plafond +1 h |
 | GET | `/control/v1/operator/commands/{id}` | session (`read`) | Détail + événements + document signé |
 | POST | `/control/v1/operator/commands/{id}/cancel` | session + step-up + `Idempotency-Key` | Annule une commande `ISSUED` (L2, opération `COMMAND_CANCEL`) |
+| GET | `/control/v1/operator/registry/components` | session (`read`) | Vue agrégée paginée par clé (curseur de clé, `limit` 1..100 défaut 50 ; filtres `edition`, `instanceId`) ; installations `ACTIVE` seulement ; `{ generatedAt, items[{ key, lifecycle?, note?, installationCount, lastReceivedAt, versions[{ version, installations }] }], nextCursor }` |
+| POST | `/control/v1/operator/registry/components/{key}/lifecycle` | session + step-up | Qualifie un composant (`SUPPORTED|DEPRECATED|RETIRED`, note ≤ 500, motif ≥ 8) : L1, opération `COMPONENT_LIFECYCLE_SET`, non propagée au Runtime |
+| GET | `/control/v1/operator/instances/{instanceId}/registry` | session (`read`) | Registre déclaré par installation de l'instance (déclaration, composants avec cycle de vie qualifié) |
+| GET | `/control/v1/operator/releases` | session (`read`) | Liste paginée des manifestes (`publishedAt` décroissant ; filtres `edition`, `version`, `channel`, `status`) |
+| POST | `/control/v1/operator/releases` | session + step-up + `Idempotency-Key` | Publie un manifeste de release signé Ed25519 : L2, opération `RELEASE_PUBLISH` ; 409 si `(édition ou all, version, canal)` déjà publié |
+| GET | `/control/v1/operator/releases/{id}` | session (`read`) | Détail + événements + document signé |
+| POST | `/control/v1/operator/releases/{id}/revoke` | session + step-up + `Idempotency-Key` | Révoque un manifeste `PUBLISHED` (L2, opération `RELEASE_REVOKE` ; 409 si déjà révoqué) |
 | GET | `/control/v1/operator/audit` | session (`read`) | Liste paginée de l'audit corrélé |
 | GET | `/control/v1/operator/operations/{id}` | session | Suivi d'une opération (états, résultat) |
 
-*(Les entrées/sorties détaillées sont dans `control-v1.openapi.yaml` ; les routes L5/L6 complètent par ajout.)*
+*(Les entrées/sorties détaillées sont dans `control-v1.openapi.yaml` ; les routes L5/L6/L7 complètent par ajout.)*
 
 ## 3. Documents signés
 
@@ -156,6 +166,43 @@ Le Runtime reste décideur final (Access) ; l'entitlement ne contient jamais de 
 - **Signature** : mêmes clés Ed25519 que licence/entitlements (`keyId` `lic-…`, clé publique `GET /control/v1/keys/license`), sur `canonical_json(payload)` ; `document_hash` = SHA-256 du payload canonique.
 - **Anti-rejeu / expiration** : `nonce` et `idempotencyKey` uniques ; seules les commandes `ISSUED|DELIVERED` non expirées sont livrées, et seulement à leur installation ; une commande échue passe `EXPIRED` (événement `EXPIRED`, audit `COMMAND_EXPIRED`) et n'est plus livrée ni acceptée.
 - **États** : `ISSUED → DELIVERED → SUCCEEDED|FAILED`, ou `EXPIRED`, `CANCELLED` (uniquement depuis `ISSUED`). Événements `ISSUED`, `DELIVERED`, `SUCCEEDED`, `FAILED`, `EXPIRED`, `CANCELLED` dans `cc_command_event` (exposés sur le détail opérateur).
+
+### 3.4 Manifeste de release (gouvernance des versions — CC-ADR-013)
+
+```json
+{
+  "v": 1,
+  "alg": "ed25519",
+  "keyId": "<id de clé>",
+  "payload": {
+    "manifestId": "uuid",
+    "edition": "pro",
+    "version": "1.0.15-beta.1",
+    "channel": "BETA",
+    "minSupportedVersion": "1.0.0",
+    "notes": "…",
+    "releasedAt": "2026-…Z",
+    "artifacts": [
+      {
+        "name": "authority-setup-1.0.15-beta.1.exe",
+        "sha256": "<64 hex minuscules>",
+        "platform": "WINDOWS",
+        "sizeBytes": 123456789,
+        "url": "https://…"
+      }
+    ],
+    "manifestVersion": 1
+  },
+  "signature": "<base64url>"
+}
+```
+
+- **Portée** : un seul manifeste par `(édition ou all, version, canal)` (index unique) ; `edition` = `"all"` pour un manifeste toutes éditions (stocké `NULL`). Édition spécifiée : doit exister et être active (sinon 400/404).
+- **Champs** : `version` semver `x.y.z[-préversion]` ≤ 40 ; `channel` ∈ `STABLE|BETA` (défaut `STABLE`) ; `minSupportedVersion` optionnel, triple ≤ `version` ; `notes` ≤ 1000 ; 1..20 artéfacts, noms uniques (insensible à la casse) `^[A-Za-z0-9][A-Za-z0-9._+-]{0,119}$`, `sha256` normalisé minuscule (64 hex), `platform` ∈ `WINDOWS|LINUX|MACOS|ANY` (défaut `ANY`), `sizeBytes` 0…10¹² optionnel, `url` optionnelle `https://` ≤ 500.
+- **Signature** : mêmes clés Ed25519 (`keyId` `lic-…`, clé publique `GET /control/v1/keys/release` ou `/keys/license`) sur `canonical_json(payload)` ; `document_hash` = SHA-256 du payload canonique.
+- **Cycle de vie** : `PUBLISHED` (événement `PUBLISHED`, audit `RELEASE_PUBLISHED`) → `REVOKED` (événement `REVOKED`, audit `RELEASE_REVOKED`) ; un révoqué n'est jamais servi à l'agent.
+- **Pull agent** : le manifeste `PUBLISHED` le plus récent (`publishedAt`) parmi ceux applicables à l'édition de l'instance (spécifique ou `all`) pour le canal demandé ; audit `RELEASE_PULLED`.
+- **Aucune exécution de déploiement ou de mise à jour distante** : le CC gouverne et signe, l'agent tire et applique selon sa propre politique (hors périmètre CC-ADR-006).
 
 ## 4. Événements (contrats documentés, livraison différée — DEC-007)
 

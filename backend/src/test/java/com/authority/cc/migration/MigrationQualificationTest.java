@@ -55,7 +55,12 @@ class MigrationQualificationTest {
                 "cc_policy",
                 "cc_installation_telemetry",
                 "cc_command",
-                "cc_command_event"
+                "cc_command_event",
+                "cc_installation_registry",
+                "cc_installation_component",
+                "cc_component_governance",
+                "cc_release_manifest",
+                "cc_release_event"
             }) {
                 try (ResultSet rs = statement.executeQuery(
                         "SELECT count(*) FROM information_schema.tables WHERE table_name = '" + table + "'")) {

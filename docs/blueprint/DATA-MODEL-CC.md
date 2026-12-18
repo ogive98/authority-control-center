@@ -52,6 +52,14 @@
 
 États : `managed_instance.status` — `PENDING → ACTIVE → REVOKED|DISABLED` ; `installation.status` — `ACTIVE → REVOKED` ; jeton — `ACTIVE → USED|EXPIRED|REVOKED`.
 
+### 2.3 ter Registre par contrat (`registry`, V6)
+
+| Table | Colonnes clés | Contraintes / notes |
+|---|---|---|
+| `cc_installation_registry` | `installation_id` (PK, ref `cc_installation`), `instance_id` (ref `cc_managed_instance`), `collected_at`, `received_at` | un instantané par installation (upsert à chaque déclaration) ; index `(instance_id)` ; aucune donnée métier ni chemin (CC-ADR-013) |
+| `cc_installation_component` | `installation_id` (ref `cc_installation_registry ON DELETE CASCADE`), `component_key`, `version` | PK `(installation_id, component_key)` ; remplacés à chaque déclaration ; index `(component_key, version)` |
+| `cc_component_governance` | `component_key` (PK), `lifecycle` (`SUPPORTED|DEPRECATED|RETIRED`), `note`, `updated_at`, `updated_by` | qualification opérateur (L1), pré-qualification possible, non propagée au Runtime ; audit `COMPONENT_LIFECYCLE_CHANGED` |
+
 ### 2.4 Licences (`licensing`)
 
 | Table | Colonnes clés | Notes |
@@ -75,7 +83,14 @@
 
 `cc_role` (OPERATOR, ADMIN, AUDITOR), `cc_permission` (`read`, `create`, `update`, `approve`, `execute`, `revoke`, `export`), `cc_role_permission` (OPERATOR 5, ADMIN 7, AUDITOR 2), `cc_policy` (vide au pilote). Le runtime opérateur reste sur `cc_operator.roles` (activation progressive, CC-ADR-011 D-L5-09).
 
-### 2.6 Opérations, approbations, audit (`operations`, `audit`)
+### 2.6 bis Manifestes de release (`releases`, V6)
+
+| Table | Colonnes clés | Contraintes / notes |
+|---|---|---|
+| `cc_release_manifest` | `id` (PK), `operation_id` (ref `cc_operation`), `edition_code` (nullable, ref `cc_edition(code)` ; null = toutes éditions), `version`, `channel` (`STABLE|BETA`), `min_supported_version`, `notes`, `artifacts` (jsonb), `manifest_version` (=1), `key_id` (ref `cc_signing_key`), `document` (jsonb), `document_hash`, `status` (`PUBLISHED|REVOKED`), `published_at`, `published_by`, `revoked_at`, `revoked_reason` | enveloppe signée Ed25519 sur `canonical_json(payload)` ; index unique `(coalesce(edition_code,'*'), version, channel)` ; index `(published_at DESC, id DESC)` ; index partiel `(edition_code, channel, published_at DESC) WHERE status='PUBLISHED'` (CC-ADR-013) |
+| `cc_release_event` | `id` (identity), `manifest_id` (ref `cc_release_manifest`), `event_type` (`PUBLISHED|REVOKED`), `actor_id`, `occurred_at`, `metadata` (jsonb) | journal par manifeste, exposé sur le détail opérateur |
+
+### 2.7 Opérations, approbations, audit (`operations`, `audit`)
 
 | Table | Colonnes clés | Notes |
 |---|---|---|
@@ -95,4 +110,4 @@
 
 ## 4. Évolution (hors pilote)
 
-`remote_agent` (identité d'agent étendue), `deployment`, `registry_component`, `release_manifest`, `notification` — tables ajoutées par lots, jamais par refonte (expand/contract). (`command` est livré en V5 via `cc_command`/`cc_command_event`, CC-ADR-012.)
+`remote_agent` (identité d'agent étendue), `deployment`, `notification` — tables ajoutées par lots, jamais par refonte (expand/contract). (`command` est livré en V5 via `cc_command`/`cc_command_event`, CC-ADR-012 ; `registry` et `releases` sont livrés en V6 via `cc_installation_registry`, `cc_installation_component`, `cc_component_governance`, `cc_release_manifest`, `cc_release_event`, CC-ADR-013.)

@@ -6,6 +6,7 @@ import {
   Customer,
   Edition,
   InstallationTelemetry,
+  InstanceRegistryView,
   InstanceTelemetryView,
   InstanceView,
   IssuedTokenView,
@@ -21,6 +22,7 @@ import {
   installationTone,
   instanceTone,
   isUnauthorized,
+  lifecycleTone,
   shortId,
   syncAgeLabel,
   tokenTone,
@@ -251,6 +253,9 @@ const EMPTY_SECURE: SecureForm = { reason: '', stepUp: '' };
           <div class="ops-actions">
             <a class="btn ghost small" [routerLink]="['/commands']" [queryParams]="{ instanceId: d.id }">
               Commandes
+            </a>
+            <a class="btn ghost small" [routerLink]="['/registry']" [queryParams]="{ instanceId: d.id }">
+              Registre
             </a>
             <button class="btn ghost small" type="button" (click)="close()">Fermer</button>
           </div>
@@ -630,6 +635,64 @@ const EMPTY_SECURE: SecureForm = { reason: '', stepUp: '' };
         } @else {
           <p class="empty">{{ telemetryLoading() ? 'Chargement…' : 'Aucune télémétrie chargée.' }}</p>
         }
+
+        <h3>Registre déclaré ({{ registry()?.installations?.length ?? 0 }})</h3>
+        @if (registry(); as reg) {
+          @if (reg.installations.length === 0) {
+            <p class="empty">Aucune installation enrôlée.</p>
+          } @else {
+            <div class="table-wrap">
+              <table class="ops-table">
+                <thead>
+                  <tr>
+                    <th>Installation</th>
+                    <th>Déclaration</th>
+                    <th>Composants déclarés</th>
+                    <th>Collecté le</th>
+                    <th>Reçu le</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  @for (row of reg.installations; track row.installationId) {
+                    <tr>
+                      <td>
+                        <strong>{{ hostnameOf(row.installationId) }}</strong>
+                        <div class="mono muted small">{{ shortId(row.installationId) }}</div>
+                      </td>
+                      <td>
+                        @if (row.declared) {
+                          <span class="badge ok">DÉCLARÉ</span>
+                        } @else {
+                          <span class="muted">Jamais déclaré</span>
+                        }
+                      </td>
+                      <td>
+                        @if (row.components.length > 0) {
+                          <div class="chips">
+                            @for (comp of row.components; track comp.key) {
+                              <span
+                                [class]="badgeClass(lifecycleTone(comp.lifecycle))"
+                                [attr.title]="comp.note || ''"
+                              >
+                                {{ comp.key }} · {{ comp.version }}{{ comp.lifecycle ? ' · ' + comp.lifecycle : '' }}
+                              </span>
+                            }
+                          </div>
+                        } @else {
+                          <span class="muted">—</span>
+                        }
+                      </td>
+                      <td>{{ fmtDateTime(row.collectedAt) }}</td>
+                      <td>{{ fmtDateTime(row.receivedAt) }}</td>
+                    </tr>
+                  }
+                </tbody>
+              </table>
+            </div>
+          }
+        } @else {
+          <p class="empty">{{ registryLoading() ? 'Chargement…' : 'Aucun registre chargé.' }}</p>
+        }
       </section>
     }
   `,
@@ -651,6 +714,8 @@ export class InstancesPage {
   readonly issuedToken = signal<IssuedTokenView | null>(null);
   readonly telemetry = signal<InstanceTelemetryView | null>(null);
   readonly telemetryLoading = signal(false);
+  readonly registry = signal<InstanceRegistryView | null>(null);
+  readonly registryLoading = signal(false);
 
   readonly createForm = signal<CreateForm>({ ...EMPTY_CREATE });
   readonly tokenForm = signal<SecureForm>({ ...EMPTY_SECURE });
@@ -675,6 +740,7 @@ export class InstancesPage {
   protected readonly installationTone = installationTone;
   protected readonly freshnessTone = freshnessTone;
   protected readonly componentTone = componentTone;
+  protected readonly lifecycleTone = lifecycleTone;
   protected readonly syncAgeLabel = syncAgeLabel;
 
   constructor() {
@@ -881,10 +947,12 @@ export class InstancesPage {
     this.statusAction.set(null);
     this.issuedToken.set(null);
     this.telemetry.set(null);
+    this.registry.set(null);
     this.api.getInstance(id).subscribe({
       next: (instance) => {
         this.detail.set(instance);
         this.loadTelemetry(id);
+        this.loadRegistry(id);
       },
       error: (err) => this.fail(err),
     });
@@ -893,6 +961,7 @@ export class InstancesPage {
   close(): void {
     this.detail.set(null);
     this.telemetry.set(null);
+    this.registry.set(null);
     this.issuedToken.set(null);
     this.tokenTarget.set(null);
     this.installationTarget.set(null);
@@ -909,6 +978,7 @@ export class InstancesPage {
       error: (err) => this.fail(err),
     });
     this.loadTelemetry(d.id);
+    this.loadRegistry(d.id);
   }
 
   loadTelemetry(instanceId: string): void {
@@ -920,6 +990,20 @@ export class InstancesPage {
       },
       error: (err) => {
         this.telemetryLoading.set(false);
+        this.fail(err);
+      },
+    });
+  }
+
+  loadRegistry(instanceId: string): void {
+    this.registryLoading.set(true);
+    this.api.getInstanceRegistry(instanceId).subscribe({
+      next: (view) => {
+        this.registry.set(view);
+        this.registryLoading.set(false);
+      },
+      error: (err) => {
+        this.registryLoading.set(false);
         this.fail(err);
       },
     });

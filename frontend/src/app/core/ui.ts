@@ -142,6 +142,30 @@ export function commandTone(status: string): string {
   }
 }
 
+export function lifecycleTone(lifecycle: string | null | undefined): string {
+  switch (lifecycle) {
+    case 'SUPPORTED':
+      return 'ok';
+    case 'DEPRECATED':
+      return 'warn';
+    case 'RETIRED':
+      return 'danger';
+    default:
+      return '';
+  }
+}
+
+export function releaseTone(status: string): string {
+  switch (status) {
+    case 'PUBLISHED':
+      return 'ok';
+    case 'REVOKED':
+      return 'danger';
+    default:
+      return '';
+  }
+}
+
 export function syncAgeLabel(lastContactAt: string | null | undefined, now = Date.now()): string {
   if (!lastContactAt) {
     return 'Aucune donnée synchronisée';

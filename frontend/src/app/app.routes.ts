@@ -9,6 +9,8 @@ import { InstancesPage } from './pages/instances-page';
 import { LicensesPage } from './pages/licenses-page';
 import { LoginPage } from './pages/login-page';
 import { MfaPage } from './pages/mfa-page';
+import { RegistryPage } from './pages/registry-page';
+import { ReleasesPage } from './pages/releases-page';
 import { ShellPage } from './pages/shell-page';
 
 export const routes: Routes = [
@@ -25,6 +27,8 @@ export const routes: Routes = [
       { path: 'licences', component: LicensesPage },
       { path: 'entitlements', component: EntitlementsPage },
       { path: 'commands', component: CommandsPage },
+      { path: 'registry', component: RegistryPage },
+      { path: 'releases', component: ReleasesPage },
       { path: 'audit', component: AuditPage },
       { path: 'editions', component: EditionsPage },
     ],

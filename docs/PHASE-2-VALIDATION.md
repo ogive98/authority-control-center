@@ -34,7 +34,7 @@
 ## 4. Ce qui n'est pas fait (volontairement)
 
 - Aucun projet Angular/Spring créé, aucun `package.json`, aucun build, aucune dépendance ajoutée.
-- Aucun écran des domaines différés (registry, releases, commander, billing, marketplace, IA, support).
+- Aucun écran des domaines différés (commander, billing, marketplace, IA, support).
 - Aucun écran agent (contrat machine uniquement).
 
 ## 5. Vérifications effectuées

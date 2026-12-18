@@ -46,7 +46,8 @@ Un seul déployable Spring Boot, packages fermés par module (ArchUnit), layout 
 | `entitlements` | Affectation séparée des capacités (modules, quotas, limites) | `entitlement_assignment`, `entitlement_limit` | oui (contrat) |
 | `operations` | Modèle d'opération administrative (états, approbation, idempotence, corrélation) | `operation`, `approval` | squelette |
 | `agent-gateway` | Surface `/control/v1` consommée par les agents (enrôlement, heartbeat, pulls) | — (contrats) | oui (passif) |
-| `notifications`, `alerts`, `registry`, `releases`, `billing`, `support`, `ai` | Capacités du pack hors pilote | — | différé |
+| `registry`, `releases` | Gouvernance par contrat (déclaration agent fermée, qualification de cycle de vie, manifestes de release signés, pull agent) — sans exécution de déploiement distant | livré en L7 (CC-ADR-013) | livré |
+| `notifications`, `alerts`, `billing`, `support`, `ai` | Capacités du pack hors pilote | — | différé |
 
 ### Flux principaux (pilote)
 

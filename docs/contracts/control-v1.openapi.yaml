@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: AUTHORITY PRO Control Center — Control API (draft Gate 1)
-  version: 0.4.0-draft
+  version: 0.5.0-draft
   description: >
     Contrat brouillon de la verticale pilote (gate 1). Endpoints agent et opérateur
     autour de la licence, des entitlements séparés, de l'enrôlement et du heartbeat.
@@ -10,7 +10,11 @@ info:
     affectations d'entitlement. Entitlements : affectation versionnée signée Ed25519,
     une seule affectation vivante par instance (CC-ADR-011). L6 : télémétrie passive
     fermée, fraîcheur dérivée, commandes allowlistées signées (enveloppe v1, nonce,
-    expiration, idempotence) (CC-ADR-012).
+    expiration, idempotence) (CC-ADR-012). L7 : gouvernance du registry par contrat
+    (déclaration agent fermée, vue agrégée, qualification de cycle de vie) et
+    manifestes de release signés Ed25519 (édition/canal, artéfacts avec empreinte
+    SHA-256, provenance, pull agent STABLE/BETA), sans exécution de déploiement
+    distant (CC-ADR-013).
 servers:
   - url: /control/v1
 paths:
@@ -29,6 +33,17 @@ paths:
     get:
       summary: Clé publique de vérification des documents signés
       operationId: getLicensePublicKey
+      security: []
+      responses:
+        '200':
+          description: Clé publique courante
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/KeyInfo' }
+  /keys/release:
+    get:
+      summary: Clé publique de vérification des manifestes de release (alias de /keys/license)
+      operationId: getReleasePublicKey
       security: []
       responses:
         '200':
@@ -164,6 +179,46 @@ paths:
         '403': { $ref: '#/components/responses/Problem' }
         '404': { $ref: '#/components/responses/Problem' }
         '409': { $ref: '#/components/responses/Problem' }
+  /installations/registry:
+    post:
+      summary: Déclare le registre de composants d'une installation (charge utile fermée, instantané)
+      operationId: declareRegistry
+      security:
+        - installationSignature: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/RegistryDeclarationRequest' }
+      responses:
+        '200':
+          description: Déclaration enregistrée (remplace l'instantané de l'installation)
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/RegistryDeclarationReceipt' }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+  /installations/current/release:
+    get:
+      summary: Tire le manifeste de release signé applicable à l'édition de l'installation
+      operationId: pullCurrentRelease
+      security:
+        - installationSignature: []
+      parameters:
+        - name: channel
+          in: query
+          description: Canal demandé (défaut STABLE)
+          schema: { type: string, enum: [STABLE, BETA], default: STABLE }
+      responses:
+        '200':
+          description: Manifeste publié applicable (ou absence)
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/CurrentReleaseResponse' }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
   /operator/auth/login:
     post:
       summary: Mot de passe opérateur → défi MFA
@@ -1069,6 +1124,210 @@ paths:
         '403': { $ref: '#/components/responses/Problem' }
         '404': { $ref: '#/components/responses/Problem' }
         '409': { $ref: '#/components/responses/Problem' }
+  /operator/registry/components:
+    get:
+      summary: Vue agrégée des composants déclarés par les installations actives
+      operationId: listRegistryComponents
+      security:
+        - operatorSession: []
+      parameters:
+        - name: cursor
+          in: query
+          description: Dernière clé de composant de la page précédente
+          schema: { type: string, pattern: '^[a-z][a-z0-9_.-]{0,39}$' }
+        - name: edition
+          in: query
+          description: Filtre par code d'édition ; absent = vue consolidée toutes éditions
+          schema: { type: string, pattern: '^[a-z][a-z0-9-]{1,29}$' }
+        - name: instanceId
+          in: query
+          schema: { type: string, format: uuid }
+        - name: limit
+          in: query
+          schema: { type: integer, minimum: 1, maximum: 100, default: 50 }
+      responses:
+        '200':
+          description: Composants agrégés
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/RegistryComponents' }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+  /operator/registry/components/{key}/lifecycle:
+    post:
+      summary: Qualifie le cycle de vie d'un composant (L1, step-up + CSRF)
+      operationId: setComponentLifecycle
+      security:
+        - operatorSession: []
+      parameters:
+        - name: key
+          in: path
+          required: true
+          schema: { type: string, pattern: '^[a-z][a-z0-9_.-]{0,39}$' }
+        - name: X-Step-Up-Code
+          in: header
+          required: true
+          schema: { type: string, pattern: '^\d{6}$' }
+        - name: X-CSRF-Token
+          in: header
+          required: true
+          schema: { type: string }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ComponentLifecycleRequest' }
+      responses:
+        '200':
+          description: Cycle de vie qualifié (opération COMPONENT_LIFECYCLE_SET)
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ComponentGovernance' }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+  /operator/instances/{instanceId}/registry:
+    get:
+      summary: Registre déclaré par installation de l'instance (composants qualifiés)
+      operationId: getInstanceRegistry
+      security:
+        - operatorSession: []
+      parameters:
+        - name: instanceId
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        '200':
+          description: Registre de l'instance
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/InstanceRegistry' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+  /operator/releases:
+    get:
+      summary: Liste paginée des manifestes de release (publishedAt décroissant)
+      operationId: listReleases
+      security:
+        - operatorSession: []
+      parameters:
+        - name: cursor
+          in: query
+          schema: { type: string }
+        - name: edition
+          in: query
+          description: Filtre par code d'édition (manifestes applicables à l'édition, y compris toutes éditions)
+          schema: { type: string, pattern: '^[a-z][a-z0-9-]{1,29}$' }
+        - name: version
+          in: query
+          schema: { type: string }
+        - name: channel
+          in: query
+          schema: { type: string, enum: [STABLE, BETA] }
+        - name: status
+          in: query
+          schema: { type: string, enum: [PUBLISHED, REVOKED] }
+        - name: limit
+          in: query
+          schema: { type: integer, minimum: 1, maximum: 100, default: 25 }
+      responses:
+        '200':
+          description: Manifestes de release
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ReleaseList' }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+    post:
+      summary: Publie un manifeste de release signé Ed25519 (L2, step-up + Idempotency-Key)
+      operationId: publishRelease
+      security:
+        - operatorSession: []
+      parameters:
+        - name: Idempotency-Key
+          in: header
+          required: true
+          schema: { type: string }
+        - name: X-Step-Up-Code
+          in: header
+          required: true
+          schema: { type: string, pattern: '^\d{6}$' }
+        - name: X-CSRF-Token
+          in: header
+          required: true
+          schema: { type: string }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/PublishReleaseRequest' }
+      responses:
+        '200':
+          description: Manifeste publié (ou existant si rejeu du même Idempotency-Key)
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ReleaseManifest' }
+        '400': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
+  /operator/releases/{id}:
+    get:
+      summary: Détail d'un manifeste de release (artéfacts, événements, document signé)
+      operationId: getRelease
+      security:
+        - operatorSession: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        '200':
+          description: Manifeste de release
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ReleaseManifest' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+  /operator/releases/{id}/revoke:
+    post:
+      summary: Révoque un manifeste de release publié (L2, step-up + Idempotency-Key)
+      operationId: revokeRelease
+      security:
+        - operatorSession: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+        - name: Idempotency-Key
+          in: header
+          required: true
+          schema: { type: string }
+        - name: X-Step-Up-Code
+          in: header
+          required: true
+          schema: { type: string, pattern: '^\d{6}$' }
+        - name: X-CSRF-Token
+          in: header
+          required: true
+          schema: { type: string }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ReasonRequest' }
+      responses:
+        '200':
+          description: Manifeste révoqué
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ReleaseManifest' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
   /operator/audit:
     get:
       summary: Journal d'audit chaîné (pagination par séquence décroissante)
@@ -1701,3 +1960,177 @@ components:
       properties:
         items: { type: array, items: { $ref: '#/components/schemas/Command' } }
         nextCursor: { type: string, nullable: true }
+    RegistryDeclarationRequest:
+      type: object
+      additionalProperties: false
+      required: [collectedAt, components]
+      properties:
+        collectedAt: { type: string, format: date-time, description: Fenêtre ±5 min autour de l'horloge serveur }
+        components:
+          type: array
+          minItems: 1
+          maxItems: 100
+          items:
+            type: object
+            additionalProperties: false
+            required: [key, version]
+            properties:
+              key: { type: string, pattern: '^[a-z][a-z0-9_.-]{0,39}$' }
+              version: { type: string, maxLength: 40, pattern: '^[0-9]{1,6}\.[0-9]{1,6}\.[0-9]{1,6}(?:-[0-9A-Za-z][0-9A-Za-z.-]{0,23})?$' }
+    RegistryDeclarationReceipt:
+      type: object
+      required: [status, receivedAt, components]
+      properties:
+        status: { type: string, enum: [RECORDED] }
+        receivedAt: { type: string, format: date-time }
+        components: { type: integer, description: Nombre de composants enregistrés }
+    RegistryVersionCount:
+      type: object
+      required: [version, installations]
+      properties:
+        version: { type: string }
+        installations: { type: integer }
+    RegistryComponentSummary:
+      type: object
+      required: [key, installationCount, lastReceivedAt, versions]
+      properties:
+        key: { type: string }
+        lifecycle: { type: string, enum: [SUPPORTED, DEPRECATED, RETIRED], nullable: true }
+        note: { type: string, nullable: true }
+        installationCount: { type: integer }
+        lastReceivedAt: { type: string, format: date-time }
+        versions: { type: array, items: { $ref: '#/components/schemas/RegistryVersionCount' } }
+    RegistryComponents:
+      type: object
+      required: [generatedAt, items]
+      properties:
+        generatedAt: { type: string, format: date-time }
+        items: { type: array, items: { $ref: '#/components/schemas/RegistryComponentSummary' } }
+        nextCursor: { type: string, nullable: true }
+    RegistryComponentView:
+      type: object
+      required: [key, version]
+      properties:
+        key: { type: string }
+        version: { type: string }
+        lifecycle: { type: string, enum: [SUPPORTED, DEPRECATED, RETIRED], nullable: true }
+        note: { type: string, nullable: true }
+    InstallationRegistryEntry:
+      type: object
+      required: [installationId, installationStatus, declared, components]
+      properties:
+        installationId: { type: string, format: uuid }
+        installationStatus: { type: string, enum: [ACTIVE, REVOKED] }
+        declared: { type: boolean }
+        collectedAt: { type: string, format: date-time, nullable: true }
+        receivedAt: { type: string, format: date-time, nullable: true }
+        components: { type: array, items: { $ref: '#/components/schemas/RegistryComponentView' } }
+    InstanceRegistry:
+      type: object
+      required: [instanceId, generatedAt, installations]
+      properties:
+        instanceId: { type: string, format: uuid }
+        generatedAt: { type: string, format: date-time }
+        installations: { type: array, items: { $ref: '#/components/schemas/InstallationRegistryEntry' } }
+    ComponentLifecycleRequest:
+      type: object
+      required: [lifecycle, reason]
+      properties:
+        lifecycle: { type: string, enum: [SUPPORTED, DEPRECATED, RETIRED] }
+        note: { type: string, maxLength: 500 }
+        reason: { type: string, minLength: 8, maxLength: 500 }
+    ComponentGovernance:
+      type: object
+      required: [key, lifecycle, updatedAt, updatedBy]
+      properties:
+        key: { type: string }
+        lifecycle: { type: string, enum: [SUPPORTED, DEPRECATED, RETIRED] }
+        note: { type: string, nullable: true }
+        updatedAt: { type: string, format: date-time }
+        updatedBy: { type: string, format: uuid }
+    ReleaseArtifact:
+      type: object
+      required: [name, sha256, platform]
+      properties:
+        name: { type: string, maxLength: 120 }
+        sha256: { type: string, pattern: '^[0-9a-f]{64}$' }
+        platform: { type: string, enum: [WINDOWS, LINUX, MACOS, ANY] }
+        sizeBytes: { type: integer, format: int64, minimum: 0, maximum: 1000000000000, nullable: true }
+        url: { type: string, maxLength: 500, nullable: true }
+    PublishReleaseRequest:
+      type: object
+      required: [version, artifacts, reason]
+      properties:
+        editionCode: { type: string, maxLength: 30, description: Code d'édition ; absent = manifeste toutes éditions (all) }
+        version: { type: string, maxLength: 40 }
+        channel: { type: string, enum: [STABLE, BETA], default: STABLE }
+        minSupportedVersion: { type: string, maxLength: 40 }
+        notes: { type: string, maxLength: 1000 }
+        artifacts:
+          type: array
+          minItems: 1
+          maxItems: 20
+          items: { $ref: '#/components/schemas/ReleaseArtifact' }
+        reason: { type: string, minLength: 8, maxLength: 500 }
+    ReleaseEvent:
+      type: object
+      required: [id, type, occurredAt, metadata]
+      properties:
+        id: { type: integer, format: int64 }
+        type: { type: string, enum: [PUBLISHED, REVOKED] }
+        actorId: { type: string, nullable: true }
+        occurredAt: { type: string, format: date-time }
+        metadata: { type: object, additionalProperties: true }
+    ReleaseManifest:
+      type: object
+      required: [id, operationId, version, channel, artifacts, manifestVersion, keyId, documentHash, document, status, publishedAt, publishedBy]
+      properties:
+        id: { type: string, format: uuid }
+        operationId: { type: string, format: uuid }
+        editionCode: { type: string, nullable: true, description: null = toutes éditions }
+        version: { type: string }
+        channel: { type: string, enum: [STABLE, BETA] }
+        minSupportedVersion: { type: string, nullable: true }
+        notes: { type: string, nullable: true }
+        artifacts: { type: array, items: { $ref: '#/components/schemas/ReleaseArtifact' } }
+        manifestVersion: { type: integer, enum: [1] }
+        keyId: { type: string }
+        documentHash: { type: string }
+        document: { $ref: '#/components/schemas/SignedDocument' }
+        status: { type: string, enum: [PUBLISHED, REVOKED] }
+        publishedAt: { type: string, format: date-time }
+        publishedBy: { type: string, format: uuid }
+        revokedAt: { type: string, format: date-time, nullable: true }
+        revokedReason: { type: string, nullable: true }
+        events:
+          type: array
+          description: Présent uniquement sur le détail GET /operator/releases/{id}
+          items: { $ref: '#/components/schemas/ReleaseEvent' }
+    ReleaseList:
+      type: object
+      required: [items]
+      properties:
+        items: { type: array, items: { $ref: '#/components/schemas/ReleaseManifest' } }
+        nextCursor: { type: string, nullable: true }
+    ReleaseRef:
+      type: object
+      required: [manifestId, version, channel, edition, releasedAt, documentHash, document]
+      properties:
+        manifestId: { type: string, format: uuid }
+        version: { type: string }
+        channel: { type: string, enum: [STABLE, BETA] }
+        edition: { type: string, description: Code d'édition ou "all" }
+        releasedAt: { type: string, format: date-time }
+        documentHash: { type: string }
+        document: { $ref: '#/components/schemas/SignedDocument' }
+    CurrentReleaseResponse:
+      type: object
+      required: [channel, edition, release]
+      properties:
+        channel: { type: string, enum: [STABLE, BETA] }
+        edition: { type: string, description: Édition de l'instance }
+        release:
+          allOf:
+            - { $ref: '#/components/schemas/ReleaseRef' }
+          nullable: true
+          description: null si aucun manifeste publié applicable

@@ -25,7 +25,7 @@
 /settings                → langue, thème, session
 ```
 
-Les domaines différés (registry, releases, commander, billing, IA, etc.) restent absents de la navigation du pilote — aucun lien mort.
+Les domaines différés (commander, billing, marketplace, IA, etc.) restent absents de la navigation du pilote — aucun lien mort.
 
 ## 2. Navigation et disposition
 
@@ -154,4 +154,4 @@ Mappage erreurs → messages (extrait) : `CC.SESSION_REQUIRED` (session expirée
 
 ## 8. Hors périmètre UX de cette phase
 
-Design détaillé des domaines différés (registry, releases, commander, billing, marketplace, IA, support, notifications) ; écrans agent (pas d'interface) ; personnalisation avancée.
+Design détaillé des domaines différés (commander, billing, marketplace, IA, support, notifications) ; écrans agent (pas d'interface) ; personnalisation avancée.
