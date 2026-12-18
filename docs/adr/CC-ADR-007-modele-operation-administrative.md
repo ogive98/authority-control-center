@@ -1,8 +1,8 @@
 # CC-ADR-007 — Modèle d'opération administrative, approbation et idempotence
 
-- Statut : Proposed
+- Statut : Accepted (Gate 1 validé le 2026-12-17)
 - Date : 2026-12-17
-- Décideurs : propriétaire + architecture (à valider Gate 1)
+- Décideurs : propriétaire + architecture
 - Domaines concernés : opérations, gouvernance, audit
 
 ## Contexte

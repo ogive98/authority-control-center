@@ -1,6 +1,6 @@
 # CONTRATS `/control/v1` — proposition Gate 1
 
-- **Date** : 2026-12-17
+- **Date** : 2026-12-18 (v0.3.0-draft — entitlements séparés, cycle de vie clients/instances)
 - **Spec machine** : `control-v1.openapi.yaml` (OpenAPI 3.1, versionnée dans le dépôt, test de dérive en CI au lot L3.3/L4.1).
 - **Base** : `/control/v1`. Compatibilité **N/N-1** (ajouts additifs uniquement, dépréciation annoncée). Aucun legacy (CC-ADR-009).
 
@@ -29,7 +29,7 @@
 | POST | `/control/v1/installations/enroll` | jeton d'enrôlement à usage unique + clé publique | Crée l'installation liée à l'instance/jeton ; retourne `installationId`, `instanceId`, `client`, certificat si mTLS activé |
 | POST | `/control/v1/installations/heartbeat` | signature requête (+ mTLS L6.1) | Met à jour `last_seen_at`, version, santé, décalage ; retourne l'état courant (statut licence) |
 | GET | `/control/v1/installations/current/license` | signature requête | Licence signée courante `{ state, document | null }` (`state` ∈ `ACTIVE|GRACE|EXPIRED|REVOKED|NONE`) |
-| GET | `/control/v1/installations/current/entitlements` | signature requête | Affectation d'entitlement signée courante `{ assignment | null }` (contrat présent dès Gate 1, données pilotées en L5.3) |
+| GET | `/control/v1/installations/current/entitlements` | signature requête | Affectation d'entitlement signée courante `{ assignment | null }` — document servi uniquement quand l'état dérivé est `ACTIVE` (`ASSIGNED`, `effectiveFrom ≤ now < expiresAt`), sinon `null` |
 
 ### Opérateur (interne, `/control/v1/operator/**`)
 
@@ -42,13 +42,22 @@
 | GET | `/control/v1/operator/me` | session | Opérateur courant + permissions |
 | POST | `/control/v1/operator/customers` | session + step-up | Crée un client |
 | GET | `/control/v1/operator/customers` | session | Liste paginée |
+| GET | `/control/v1/operator/customers/{id}` | session | Détail client + tenants |
+| POST | `/control/v1/operator/customers/{id}/tenants` | session + step-up | Ajoute un tenant de référence (opération L1) |
+| POST | `/control/v1/operator/customers/{id}/status` | session + step-up | Change le statut du client `ACTIVE ↔ DISABLED` (opération L2 ; 409 si statut identique) |
 | POST | `/control/v1/operator/instances` | session + step-up | Crée une instance (`PENDING`) |
 | GET | `/control/v1/operator/instances` | session | Liste paginée |
+| GET | `/control/v1/operator/instances/{id}` | session | Détail instance + installations + jetons (statut `EXPIRED` dérivé) |
+| POST | `/control/v1/operator/instances/{id}/status` | session + step-up | Change le statut de l'instance `ACTIVE ↔ DISABLED` (opération L2 ; `REVOKED` terminal, `ACTIVE` refusé depuis `PENDING`) |
 | POST | `/control/v1/operator/instances/{id}/enrollment-tokens` | session + step-up | Jeton à usage unique (réponse : `token` en clair **une fois**, jamais de hash) |
-| POST | `/control/v1/operator/enrollment-tokens/{id}/revoke` | session + step-up | Révoque un jeton |
+| POST | `/control/v1/operator/instances/{id}/enrollment-tokens/{tokenId}/revoke` | session + step-up | Révoque un jeton actif non expiré |
 | POST | `/control/v1/operator/licenses` | session + step-up + `Idempotency-Key` | Émet une licence signée (droit seul) |
 | GET | `/control/v1/operator/licenses` / `/{id}` | session | Liste paginée / détail + événements + document signé |
 | POST | `/control/v1/operator/licenses/{id}/revoke` | session + step-up + `Idempotency-Key` | Révoque la licence |
+| GET | `/control/v1/operator/entitlements` | session | Liste paginée des affectations (filtres `edition`, `instanceId`) |
+| POST | `/control/v1/operator/entitlements` | session + step-up + `Idempotency-Key` | Affecte un entitlement signé (remplace l'affectation vivante précédente, version suivante) |
+| GET | `/control/v1/operator/entitlements/{id}` | session | Détail + modules, limites, événements, document signé |
+| POST | `/control/v1/operator/entitlements/{id}/revoke` | session + step-up + `Idempotency-Key` | Révoque l'affectation |
 | POST | `/control/v1/operator/installations/{id}/revoke` | session + step-up + `Idempotency-Key` | Révoque l'installation |
 | GET | `/control/v1/operator/audit` | session (`read`) | Liste paginée de l'audit corrélé |
 | GET | `/control/v1/operator/operations/{id}` | session | Suivi d'une opération (états, résultat) |
@@ -93,7 +102,7 @@
     "customerId": "uuid",
     "instanceId": "uuid",
     "modules": ["inventory", "sales"],
-    "limits": { "maxUsers": 50, "maxSites": 3 },
+    "limits": { "maxsites": 3, "maxusers": 50 },
     "effectiveFrom": "2026-…Z",
     "expiresAt": "2027-…Z",
     "assignmentVersion": 1
@@ -103,6 +112,12 @@
 ```
 
 Le Runtime reste décideur final (Access) ; l'entitlement ne contient jamais de permission.
+
+- **Clés** : mêmes clés Ed25519 que la licence (`keyId` `lic-…`, clé publique publiée par `GET /control/v1/keys/license`).
+- **Normalisation** : modules et clés de limites en minuscules `^[a-z][a-z0-9_.-]{0,39}$`, ≤ 50 entrées, triés ; valeurs de limites entières 0…1 000 000 000 ; au moins un module ou une limite. `effectiveFrom` par défaut = immédiat (doit être dans le futur s'il est fourni) ; `expiresAt` strictement après `effectiveFrom` et après now.
+- **Version unique vivante** : un seul enregistrement `ASSIGNED` par instance (index unique partiel) ; une nouvelle affectation révoque la précédente dans la même transaction (événement `SUPERSEDED`, motif « Remplacée par l'affectation vN ») et incrémente `assignmentVersion`.
+- **États dérivés** : `ACTIVE` (`ASSIGNED`, `effectiveFrom ≤ now < expiresAt`), `SCHEDULED`, `EXPIRED`, `REVOKED`, `NONE`. Seul `ACTIVE` sert le document signé à l'agent.
+- **Événements** : `ASSIGNED`, `SUPERSEDED`, `REVOKED` dans `cc_entitlement_event` (exposés sur le détail opérateur).
 
 ## 4. Événements (contrats documentés, livraison différée — DEC-007)
 

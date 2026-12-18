@@ -1,8 +1,8 @@
 # CC-ADR-006 — Agent d'instance et canal distant (mTLS, enveloppe signée, phase passive d'abord)
 
-- Statut : Proposed
+- Statut : Accepted (Gate 1 validé le 2026-12-17)
 - Date : 2026-12-17
-- Décideurs : propriétaire + sécurité (à valider Gate 1)
+- Décideurs : propriétaire + sécurité
 - Domaines concernés : agent, connectivité, sécurité, mise à jour
 
 ## Contexte

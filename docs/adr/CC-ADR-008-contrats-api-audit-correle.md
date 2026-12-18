@@ -1,8 +1,8 @@
 # CC-ADR-008 — Contrats versionnés, API `/control/v1`, erreurs normalisées et audit corrélé
 
-- Statut : Proposed
+- Statut : Accepted (Gate 1 validé le 2026-12-17)
 - Date : 2026-12-17
-- Décideurs : propriétaire + architecture (à valider Gate 1)
+- Décideurs : propriétaire + architecture
 - Domaines concernés : contrats, API, audit, compatibilité
 
 ## Contexte

@@ -1,0 +1,31 @@
+import { Routes } from '@angular/router';
+import { authGuard, guestGuard } from './core/auth.guard';
+import { AuditPage } from './pages/audit-page';
+import { ClientsPage } from './pages/clients-page';
+import { EditionsPage } from './pages/editions-page';
+import { EntitlementsPage } from './pages/entitlements-page';
+import { InstancesPage } from './pages/instances-page';
+import { LicensesPage } from './pages/licenses-page';
+import { LoginPage } from './pages/login-page';
+import { MfaPage } from './pages/mfa-page';
+import { ShellPage } from './pages/shell-page';
+
+export const routes: Routes = [
+  { path: 'login', component: LoginPage, canActivate: [guestGuard] },
+  { path: 'mfa', component: MfaPage, canActivate: [guestGuard] },
+  {
+    path: '',
+    component: ShellPage,
+    canActivate: [authGuard],
+    children: [
+      { path: '', pathMatch: 'full', redirectTo: 'clients' },
+      { path: 'clients', component: ClientsPage },
+      { path: 'instances', component: InstancesPage },
+      { path: 'licences', component: LicensesPage },
+      { path: 'entitlements', component: EntitlementsPage },
+      { path: 'audit', component: AuditPage },
+      { path: 'editions', component: EditionsPage },
+    ],
+  },
+  { path: '**', redirectTo: '' },
+];

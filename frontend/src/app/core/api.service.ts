@@ -1,0 +1,343 @@
+import { HttpClient, HttpParams } from '@angular/common/http';
+import { Injectable, inject } from '@angular/core';
+import { Observable } from 'rxjs';
+import { AuthService } from './auth.service';
+
+const BASE = '/control/v1/operator';
+
+export interface Edition {
+  code: string;
+  label: string;
+  description?: string | null;
+  status: 'ACTIVE' | 'RETIRED';
+  sortOrder: number;
+  createdAt: string;
+}
+
+export interface TenantView {
+  id: string;
+  name: string;
+  createdAt: string;
+}
+
+export interface Customer {
+  id: string;
+  name: string;
+  contactEmail?: string | null;
+  status: string;
+  createdAt: string;
+  tenant?: TenantView | null;
+  tenants: TenantView[];
+}
+
+export interface InstallationView {
+  id: string;
+  instanceId: string;
+  machineFingerprint: string;
+  appVersion: string;
+  platform: string;
+  hostname?: string | null;
+  status: string;
+  enrolledAt: string;
+  lastSeenAt?: string | null;
+  lastHealth?: string | null;
+  lastClockSkewMs?: number | null;
+  revokedAt?: string | null;
+  revokedReason?: string | null;
+}
+
+export interface TokenView {
+  id: string;
+  status: string;
+  expiresAt: string;
+  createdAt: string;
+  usedAt?: string | null;
+  revokedAt?: string | null;
+}
+
+export interface IssuedTokenView {
+  id: string;
+  token: string;
+  status: string;
+  expiresAt: string;
+  createdAt: string;
+}
+
+export interface InstanceView {
+  id: string;
+  customerId: string;
+  tenantId?: string | null;
+  name: string;
+  editionCode: string;
+  environment: string;
+  status: string;
+  createdAt: string;
+  updatedAt: string;
+  installations: InstallationView[];
+  enrollmentTokens: TokenView[];
+}
+
+export interface SignedDocument {
+  v: number;
+  alg: string;
+  keyId: string;
+  payload: Record<string, unknown>;
+  signature: string;
+}
+
+export interface LicenseEvent {
+  id: number;
+  type: string;
+  actorId?: string | null;
+  occurredAt: string;
+  metadata: Record<string, unknown>;
+}
+
+export interface LicenseView {
+  id: string;
+  customerId: string;
+  instanceId: string;
+  editionCode: string;
+  plan: string;
+  status: string;
+  issuedAt: string;
+  expiresAt: string;
+  graceDays: number;
+  licenseVersion: number;
+  keyId: string;
+  documentHash: string;
+  document: SignedDocument;
+  revokedAt?: string | null;
+  revokedReason?: string | null;
+  state: string;
+  events?: LicenseEvent[];
+}
+
+export interface EntitlementEvent {
+  id: number;
+  type: string;
+  actorId?: string | null;
+  occurredAt: string;
+  metadata: Record<string, unknown>;
+}
+
+export interface EntitlementView {
+  id: string;
+  customerId: string;
+  instanceId: string;
+  editionCode: string;
+  status: string;
+  effectiveFrom: string;
+  expiresAt: string;
+  assignmentVersion: number;
+  keyId: string;
+  documentHash: string;
+  document: SignedDocument;
+  modules: string[];
+  limits: Record<string, number>;
+  assignedBy: string;
+  assignedAt: string;
+  revokedAt?: string | null;
+  revokedReason?: string | null;
+  state: string;
+  events?: EntitlementEvent[];
+}
+
+export interface AuditEvent {
+  sequence: number;
+  id: string;
+  occurredAt: string;
+  actorType: string;
+  actorId?: string | null;
+  action: string;
+  targetType?: string | null;
+  targetId?: string | null;
+  metadata: Record<string, unknown>;
+  correlationId: string;
+  hash: string;
+}
+
+export interface Page<T> {
+  items: T[];
+  nextCursor?: string | null;
+}
+
+export interface SecureOptions {
+  stepUp?: string;
+  idempotencyKey?: string;
+}
+
+@Injectable({ providedIn: 'root' })
+export class ControlApi {
+  private readonly http = inject(HttpClient);
+  private readonly auth = inject(AuthService);
+
+  private post<T>(path: string, body: unknown, opts: SecureOptions = {}): Observable<T> {
+    const headers: Record<string, string> = { 'X-CSRF-Token': this.auth.csrfTokenValue() };
+    if (opts.stepUp) {
+      headers['X-Step-Up-Code'] = opts.stepUp;
+    }
+    if (opts.idempotencyKey) {
+      headers['Idempotency-Key'] = opts.idempotencyKey;
+    }
+    return this.http.post<T>(BASE + path, body, { headers });
+  }
+
+  private get<T>(path: string, params: Record<string, string | number | null | undefined> = {}): Observable<T> {
+    let httpParams = new HttpParams();
+    for (const [key, value] of Object.entries(params)) {
+      if (value !== null && value !== undefined && value !== '') {
+        httpParams = httpParams.set(key, String(value));
+      }
+    }
+    return this.http.get<T>(BASE + path, { params: httpParams });
+  }
+
+  listEditions(): Observable<Edition[]> {
+    return this.get<Edition[]>('/editions');
+  }
+
+  createEdition(
+    body: { code: string; label: string; description?: string; reason: string },
+    stepUp: string,
+  ): Observable<Edition> {
+    return this.post<Edition>('/editions', body, { stepUp });
+  }
+
+  retireEdition(code: string, reason: string, stepUp: string): Observable<Edition> {
+    return this.post<Edition>(`/editions/${encodeURIComponent(code)}/retire`, { reason }, { stepUp });
+  }
+
+  listCustomers(limit = 100): Observable<Page<Customer>> {
+    return this.get<Page<Customer>>('/customers', { limit });
+  }
+
+  getCustomer(id: string): Observable<Customer> {
+    return this.get<Customer>(`/customers/${id}`);
+  }
+
+  createCustomer(
+    body: { name: string; contactEmail?: string; tenantName?: string; reason: string },
+    stepUp: string,
+  ): Observable<Customer> {
+    return this.post<Customer>('/customers', body, { stepUp });
+  }
+
+  addTenant(customerId: string, body: { name: string; reason: string }, stepUp: string): Observable<TenantView> {
+    return this.post<TenantView>(`/customers/${customerId}/tenants`, body, { stepUp });
+  }
+
+  updateCustomerStatus(
+    customerId: string,
+    body: { status: 'ACTIVE' | 'DISABLED'; reason: string },
+    stepUp: string,
+  ): Observable<Customer> {
+    return this.post<Customer>(`/customers/${customerId}/status`, body, { stepUp });
+  }
+
+  listInstances(edition: string | null, cursor?: string | null, limit = 50): Observable<Page<InstanceView>> {
+    return this.get<Page<InstanceView>>('/instances', { edition, cursor, limit });
+  }
+
+  getInstance(id: string): Observable<InstanceView> {
+    return this.get<InstanceView>(`/instances/${id}`);
+  }
+
+  createInstance(
+    body: {
+      customerId: string;
+      tenantId?: string | null;
+      name: string;
+      editionCode: string;
+      environment?: string;
+      reason: string;
+    },
+    stepUp: string,
+  ): Observable<InstanceView> {
+    return this.post<InstanceView>('/instances', body, { stepUp });
+  }
+
+  updateInstanceStatus(
+    instanceId: string,
+    body: { status: 'ACTIVE' | 'DISABLED'; reason: string },
+    stepUp: string,
+  ): Observable<InstanceView> {
+    return this.post<InstanceView>(`/instances/${instanceId}/status`, body, { stepUp });
+  }
+
+  issueToken(instanceId: string, reason: string, stepUp: string): Observable<IssuedTokenView> {
+    return this.post<IssuedTokenView>(`/instances/${instanceId}/enrollment-tokens`, { reason }, { stepUp });
+  }
+
+  revokeToken(instanceId: string, tokenId: string, reason: string, stepUp: string): Observable<TokenView> {
+    return this.post<TokenView>(
+      `/instances/${instanceId}/enrollment-tokens/${tokenId}/revoke`,
+      { reason },
+      { stepUp },
+    );
+  }
+
+  revokeInstallation(id: string, reason: string, stepUp: string, idempotencyKey: string): Observable<InstallationView> {
+    return this.post<InstallationView>(`/installations/${id}/revoke`, { reason }, { stepUp, idempotencyKey });
+  }
+
+  listLicenses(edition: string | null, cursor?: string | null, limit = 50): Observable<Page<LicenseView>> {
+    return this.get<Page<LicenseView>>('/licenses', { edition, cursor, limit });
+  }
+
+  getLicense(id: string): Observable<LicenseView> {
+    return this.get<LicenseView>(`/licenses/${id}`);
+  }
+
+  issueLicense(
+    body: { instanceId: string; plan: string; expiresAt: string; graceDays: number; reason: string },
+    stepUp: string,
+    idempotencyKey: string,
+  ): Observable<LicenseView> {
+    return this.post<LicenseView>('/licenses', body, { stepUp, idempotencyKey });
+  }
+
+  revokeLicense(id: string, reason: string, stepUp: string, idempotencyKey: string): Observable<LicenseView> {
+    return this.post<LicenseView>(`/licenses/${id}/revoke`, { reason }, { stepUp, idempotencyKey });
+  }
+
+  listEntitlements(
+    edition: string | null,
+    instanceId?: string | null,
+    cursor?: string | null,
+    limit = 50,
+  ): Observable<Page<EntitlementView>> {
+    return this.get<Page<EntitlementView>>('/entitlements', { edition, instanceId, cursor, limit });
+  }
+
+  getEntitlement(id: string): Observable<EntitlementView> {
+    return this.get<EntitlementView>(`/entitlements/${id}`);
+  }
+
+  assignEntitlement(
+    body: {
+      instanceId: string;
+      modules: string[];
+      limits: Record<string, number>;
+      effectiveFrom?: string;
+      expiresAt: string;
+      reason: string;
+    },
+    stepUp: string,
+    idempotencyKey: string,
+  ): Observable<EntitlementView> {
+    return this.post<EntitlementView>('/entitlements', body, { stepUp, idempotencyKey });
+  }
+
+  revokeEntitlement(id: string, reason: string, stepUp: string, idempotencyKey: string): Observable<EntitlementView> {
+    return this.post<EntitlementView>(`/entitlements/${id}/revoke`, { reason }, { stepUp, idempotencyKey });
+  }
+
+  listAudit(cursor?: string | null, limit = 50): Observable<Page<AuditEvent>> {
+    return this.get<Page<AuditEvent>>('/audit', { cursor, limit });
+  }
+}
+
+export function newIdempotencyKey(): string {
+  return crypto.randomUUID();
+}

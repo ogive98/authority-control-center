@@ -65,8 +65,8 @@
 | Domaine (pack) | Statut au 2026-12-17 | Cible pilote ? |
 |---|---|---|
 | 01 Command Dashboard | `TO_DESIGN` | version minimale (santé, licences, instances) |
-| 02 Client & Tenant Management | `TO_DESIGN` | oui (Fattorie Covelli) |
-| 03 Instance & Environment Manager | `TO_DESIGN` | oui (instance desktop 1.0.15) |
+| 02 Client & Tenant Management | `TO_DESIGN` | oui (client de référence) |
+| 03 Instance & Environment Manager | `TO_DESIGN` | oui (instance AUTHORITY PRO) |
 | 04 License & Entitlement Manager | `TO_DESIGN` (ADR-0032 `DOCUMENTED_ONLY`) | oui (cœur) |
 | 05 Global Identity & Access | `TO_DESIGN` (socle AP-04/05/06 partiel côté authority-pro, non fédérable) | oui (opérateur CC + rôles) |
 | 06 Module & Feature Registry | `DOCUMENTED_ONLY` (ADR-0029/0030) | différé (après pilote) |

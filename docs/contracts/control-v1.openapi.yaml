@@ -1,13 +1,28 @@
 openapi: 3.1.0
 info:
   title: AUTHORITY PRO Control Center — Control API (draft Gate 1)
-  version: 0.1.0-draft
+  version: 0.3.0-draft
   description: >
     Contrat brouillon de la verticale pilote (gate 1). Endpoints agent et opérateur
-    autour de la licence, de l'enrôlement et du heartbeat. Erreurs RFC 9457.
+    autour de la licence, des entitlements séparés, de l'enrôlement et du heartbeat.
+    Erreurs RFC 9457. Plateforme unique toutes éditions AUTHORITY (CC-ADR-010) :
+    catalogue d'éditions extensible, dimension edition sur instances, licences et
+    affectations d'entitlement. Entitlements : affectation versionnée signée Ed25519,
+    une seule affectation vivante par instance (CC-ADR-011).
 servers:
   - url: /control/v1
 paths:
+  /health:
+    get:
+      summary: Santé applicative
+      operationId: getHealth
+      security: []
+      responses:
+        '200':
+          description: Service UP
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/HealthResponse' }
   /keys/license:
     get:
       summary: Clé publique de vérification des documents signés
@@ -86,6 +101,87 @@ paths:
               schema: { $ref: '#/components/schemas/CurrentEntitlementResponse' }
         '401': { $ref: '#/components/responses/Problem' }
         '403': { $ref: '#/components/responses/Problem' }
+  /operator/auth/login:
+    post:
+      summary: Mot de passe opérateur → défi MFA
+      operationId: operatorLogin
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/LoginRequest' }
+      responses:
+        '200':
+          description: Défi MFA émis
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/LoginResponse' }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/Problem' }
+  /operator/auth/mfa/verify:
+    post:
+      summary: Code TOTP → session opérateur + CSRF
+      operationId: operatorVerifyMfa
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/MfaVerifyRequest' }
+      responses:
+        '200':
+          description: Session ouverte (cookie cc_session)
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/SessionResponse' }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/Problem' }
+  /operator/auth/recovery:
+    post:
+      summary: Clé de secours → session + nouveau lot de 3 clés
+      operationId: operatorRecovery
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/RecoveryRequest' }
+      responses:
+        '200':
+          description: Session ouverte et nouveau lot de clés (affiché une fois)
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/RecoveryResponse' }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/Problem' }
+  /operator/auth/logout:
+    post:
+      summary: Révoque la session courante
+      operationId: operatorLogout
+      security:
+        - operatorSession: []
+      responses:
+        '204':
+          description: Session révoquée
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+  /operator/me:
+    get:
+      summary: Opérateur courant et permissions
+      operationId: getCurrentOperator
+      security:
+        - operatorSession: []
+      responses:
+        '200':
+          description: Opérateur courant
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/MeResponse' }
+        '401': { $ref: '#/components/responses/Problem' }
   /operator/operations/{id}:
     get:
       summary: Suivi d'une opération administrative
@@ -106,6 +202,695 @@ paths:
         '401': { $ref: '#/components/responses/Problem' }
         '403': { $ref: '#/components/responses/Problem' }
         '404': { $ref: '#/components/responses/Problem' }
+  /operator/editions:
+    get:
+      summary: Catalogue des éditions AUTHORITY (standard, standalone, hybrid, pro, classic, …)
+      operationId: listEditions
+      security:
+        - operatorSession: []
+      responses:
+        '200':
+          description: Éditions
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/Edition' }
+        '401': { $ref: '#/components/responses/Problem' }
+    post:
+      summary: Ajoute une édition au catalogue
+      operationId: createEdition
+      security:
+        - operatorSession: []
+      parameters:
+        - name: X-Step-Up-Code
+          in: header
+          required: true
+          schema: { type: string, pattern: '^\d{6}$' }
+        - name: X-CSRF-Token
+          in: header
+          required: true
+          schema: { type: string }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/CreateEditionRequest' }
+      responses:
+        '200':
+          description: Édition créée
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Edition' }
+        '400': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
+  /operator/editions/{code}/retire:
+    post:
+      summary: Retire une édition du catalogue (refusée si des instances non révoquées l'utilisent)
+      operationId: retireEdition
+      security:
+        - operatorSession: []
+      parameters:
+        - name: code
+          in: path
+          required: true
+          schema: { type: string, pattern: '^[a-z][a-z0-9-]{1,29}$' }
+        - name: X-Step-Up-Code
+          in: header
+          required: true
+          schema: { type: string, pattern: '^\d{6}$' }
+        - name: X-CSRF-Token
+          in: header
+          required: true
+          schema: { type: string }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ReasonRequest' }
+      responses:
+        '200':
+          description: Édition retirée
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Edition' }
+        '400': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
+  /operator/customers:
+    get:
+      summary: Liste paginée des clients plateforme
+      operationId: listCustomers
+      security:
+        - operatorSession: []
+      parameters:
+        - name: cursor
+          in: query
+          schema: { type: string }
+        - name: limit
+          in: query
+          schema: { type: integer, minimum: 1, maximum: 100, default: 25 }
+      responses:
+        '200':
+          description: Clients
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                properties:
+                  items: { type: array, items: { $ref: '#/components/schemas/Customer' } }
+                  nextCursor: { type: string, nullable: true }
+        '401': { $ref: '#/components/responses/Problem' }
+    post:
+      summary: Crée un client (et optionnellement un tenant de référence)
+      operationId: createCustomer
+      security:
+        - operatorSession: []
+      parameters:
+        - name: X-Step-Up-Code
+          in: header
+          required: true
+          schema: { type: string, pattern: '^\d{6}$' }
+        - name: X-CSRF-Token
+          in: header
+          required: true
+          schema: { type: string }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/CreateCustomerRequest' }
+      responses:
+        '200':
+          description: Client créé
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Customer' }
+        '400': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+  /operator/customers/{id}:
+    get:
+      summary: Détail d'un client
+      operationId: getCustomer
+      security:
+        - operatorSession: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        '200':
+          description: Client
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Customer' }
+        '404': { $ref: '#/components/responses/Problem' }
+  /operator/customers/{id}/tenants:
+    post:
+      summary: Ajoute un tenant de référence à un client
+      operationId: addTenant
+      security:
+        - operatorSession: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+        - name: X-Step-Up-Code
+          in: header
+          required: true
+          schema: { type: string, pattern: '^\d{6}$' }
+        - name: X-CSRF-Token
+          in: header
+          required: true
+          schema: { type: string }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/CreateTenantRequest' }
+      responses:
+        '200':
+          description: Tenant créé
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/TenantView' }
+        '400': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+  /operator/customers/{id}/status:
+    post:
+      summary: Change le statut d'un client (ACTIVE ↔ DISABLED, opération L2)
+      operationId: updateCustomerStatus
+      security:
+        - operatorSession: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+        - name: X-Step-Up-Code
+          in: header
+          required: true
+          schema: { type: string, pattern: '^\d{6}$' }
+        - name: X-CSRF-Token
+          in: header
+          required: true
+          schema: { type: string }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/CustomerStatusRequest' }
+      responses:
+        '200':
+          description: Client mis à jour
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Customer' }
+        '400': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
+  /operator/instances:
+    get:
+      summary: Liste paginée des instances supervisées (filtre optionnel par édition)
+      operationId: listInstances
+      security:
+        - operatorSession: []
+      parameters:
+        - name: cursor
+          in: query
+          schema: { type: string }
+        - name: edition
+          in: query
+          description: Filtre par code d'édition ; absent = vue consolidée toutes éditions
+          schema: { type: string, pattern: '^[a-z][a-z0-9-]{1,29}$' }
+        - name: limit
+          in: query
+          schema: { type: integer, minimum: 1, maximum: 100, default: 25 }
+      responses:
+        '200':
+          description: Instances
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                properties:
+                  items: { type: array, items: { $ref: '#/components/schemas/Instance' } }
+                  nextCursor: { type: string, nullable: true }
+        '401': { $ref: '#/components/responses/Problem' }
+    post:
+      summary: Crée une instance PENDING rattachée à un client
+      operationId: createInstance
+      security:
+        - operatorSession: []
+      parameters:
+        - name: X-Step-Up-Code
+          in: header
+          required: true
+          schema: { type: string, pattern: '^\d{6}$' }
+        - name: X-CSRF-Token
+          in: header
+          required: true
+          schema: { type: string }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/CreateInstanceRequest' }
+      responses:
+        '200':
+          description: Instance créée
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Instance' }
+        '400': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+  /operator/instances/{id}:
+    get:
+      summary: Détail d'une instance (installations et jetons sans secret)
+      operationId: getInstance
+      security:
+        - operatorSession: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        '200':
+          description: Instance
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Instance' }
+        '404': { $ref: '#/components/responses/Problem' }
+  /operator/instances/{id}/status:
+    post:
+      summary: Change le statut d'une instance (ACTIVE ↔ DISABLED, opération L2 ; REVOKED terminal)
+      operationId: updateInstanceStatus
+      security:
+        - operatorSession: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+        - name: X-Step-Up-Code
+          in: header
+          required: true
+          schema: { type: string, pattern: '^\d{6}$' }
+        - name: X-CSRF-Token
+          in: header
+          required: true
+          schema: { type: string }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/InstanceStatusRequest' }
+      responses:
+        '200':
+          description: Instance mise à jour
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Instance' }
+        '400': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
+  /operator/instances/{id}/enrollment-tokens:
+    post:
+      summary: Émet un jeton d'enrôlement à usage unique (affiché une seule fois)
+      operationId: issueEnrollmentToken
+      security:
+        - operatorSession: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+        - name: X-Step-Up-Code
+          in: header
+          required: true
+          schema: { type: string, pattern: '^\d{6}$' }
+        - name: X-CSRF-Token
+          in: header
+          required: true
+          schema: { type: string }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ReasonRequest' }
+      responses:
+        '200':
+          description: Jeton émis (secret affiché une seule fois)
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/IssuedEnrollmentToken' }
+        '400': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
+  /operator/instances/{id}/enrollment-tokens/{tokenId}/revoke:
+    post:
+      summary: Révoque un jeton d'enrôlement actif
+      operationId: revokeEnrollmentToken
+      security:
+        - operatorSession: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+        - name: tokenId
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+        - name: X-Step-Up-Code
+          in: header
+          required: true
+          schema: { type: string, pattern: '^\d{6}$' }
+        - name: X-CSRF-Token
+          in: header
+          required: true
+          schema: { type: string }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ReasonRequest' }
+      responses:
+        '200':
+          description: Jeton révoqué
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/EnrollmentTokenView' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
+  /operator/installations/{id}/revoke:
+    post:
+      summary: Révoque une installation (idempotent via Idempotency-Key)
+      operationId: revokeInstallation
+      security:
+        - operatorSession: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+        - name: Idempotency-Key
+          in: header
+          required: true
+          schema: { type: string }
+        - name: X-Step-Up-Code
+          in: header
+          required: true
+          schema: { type: string, pattern: '^\d{6}$' }
+        - name: X-CSRF-Token
+          in: header
+          required: true
+          schema: { type: string }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ReasonRequest' }
+      responses:
+        '200':
+          description: Installation révoquée
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Installation' }
+        '400': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
+  /operator/licenses:
+    get:
+      summary: Liste paginée des licences (filtre optionnel par édition)
+      operationId: listLicenses
+      security:
+        - operatorSession: []
+      parameters:
+        - name: cursor
+          in: query
+          schema: { type: string }
+        - name: edition
+          in: query
+          description: Filtre par code d'édition ; absent = vue consolidée toutes éditions
+          schema: { type: string, pattern: '^[a-z][a-z0-9-]{1,29}$' }
+        - name: limit
+          in: query
+          schema: { type: integer, minimum: 1, maximum: 100, default: 25 }
+      responses:
+        '200':
+          description: Licences
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                properties:
+                  items: { type: array, items: { $ref: '#/components/schemas/License' } }
+                  nextCursor: { type: string, nullable: true }
+        '401': { $ref: '#/components/responses/Problem' }
+    post:
+      summary: Émet une licence signée Ed25519 pour une instance
+      operationId: issueLicense
+      security:
+        - operatorSession: []
+      parameters:
+        - name: Idempotency-Key
+          in: header
+          required: true
+          schema: { type: string }
+        - name: X-Step-Up-Code
+          in: header
+          required: true
+          schema: { type: string, pattern: '^\d{6}$' }
+        - name: X-CSRF-Token
+          in: header
+          required: true
+          schema: { type: string }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/IssueLicenseRequest' }
+      responses:
+        '200':
+          description: Licence émise (ou licence existante si rejeu du même Idempotency-Key)
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/License' }
+        '400': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
+  /operator/licenses/{id}:
+    get:
+      summary: Détail d'une licence
+      operationId: getLicense
+      security:
+        - operatorSession: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        '200':
+          description: Licence
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/License' }
+        '404': { $ref: '#/components/responses/Problem' }
+  /operator/licenses/{id}/revoke:
+    post:
+      summary: Révoque une licence (idempotent via Idempotency-Key)
+      operationId: revokeLicense
+      security:
+        - operatorSession: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+        - name: Idempotency-Key
+          in: header
+          required: true
+          schema: { type: string }
+        - name: X-Step-Up-Code
+          in: header
+          required: true
+          schema: { type: string, pattern: '^\d{6}$' }
+        - name: X-CSRF-Token
+          in: header
+          required: true
+          schema: { type: string }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ReasonRequest' }
+      responses:
+        '200':
+          description: Licence révoquée
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/License' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
+  /operator/entitlements:
+    get:
+      summary: Liste paginée des affectations d'entitlement (filtres optionnels édition et instance)
+      operationId: listEntitlements
+      security:
+        - operatorSession: []
+      parameters:
+        - name: cursor
+          in: query
+          schema: { type: string }
+        - name: edition
+          in: query
+          description: Filtre par code d'édition ; absent = vue consolidée toutes éditions
+          schema: { type: string, pattern: '^[a-z][a-z0-9-]{1,29}$' }
+        - name: instanceId
+          in: query
+          schema: { type: string, format: uuid }
+        - name: limit
+          in: query
+          schema: { type: integer, minimum: 1, maximum: 100, default: 25 }
+      responses:
+        '200':
+          description: Affectations
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                properties:
+                  items: { type: array, items: { $ref: '#/components/schemas/Entitlement' } }
+                  nextCursor: { type: string, nullable: true }
+        '401': { $ref: '#/components/responses/Problem' }
+    post:
+      summary: Affecte un entitlement signé (remplace l'affectation vivante précédente, version suivante)
+      operationId: assignEntitlement
+      security:
+        - operatorSession: []
+      parameters:
+        - name: Idempotency-Key
+          in: header
+          required: true
+          schema: { type: string }
+        - name: X-Step-Up-Code
+          in: header
+          required: true
+          schema: { type: string, pattern: '^\d{6}$' }
+        - name: X-CSRF-Token
+          in: header
+          required: true
+          schema: { type: string }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/AssignEntitlementRequest' }
+      responses:
+        '200':
+          description: Affectation créée (ou affectation existante si rejeu du même Idempotency-Key)
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Entitlement' }
+        '400': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
+  /operator/entitlements/{id}:
+    get:
+      summary: Détail d'une affectation (modules, limites, événements, document signé)
+      operationId: getEntitlement
+      security:
+        - operatorSession: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        '200':
+          description: Affectation
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Entitlement' }
+        '404': { $ref: '#/components/responses/Problem' }
+  /operator/entitlements/{id}/revoke:
+    post:
+      summary: Révoque une affectation d'entitlement (idempotent via Idempotency-Key)
+      operationId: revokeEntitlement
+      security:
+        - operatorSession: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+        - name: Idempotency-Key
+          in: header
+          required: true
+          schema: { type: string }
+        - name: X-Step-Up-Code
+          in: header
+          required: true
+          schema: { type: string, pattern: '^\d{6}$' }
+        - name: X-CSRF-Token
+          in: header
+          required: true
+          schema: { type: string }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ReasonRequest' }
+      responses:
+        '200':
+          description: Affectation révoquée
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Entitlement' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
+  /operator/audit:
+    get:
+      summary: Journal d'audit chaîné (pagination par séquence décroissante)
+      operationId: listAuditEvents
+      security:
+        - operatorSession: []
+      parameters:
+        - name: cursor
+          in: query
+          description: Dernière séquence de la page précédente
+          schema: { type: string }
+        - name: limit
+          in: query
+          schema: { type: integer, minimum: 1, maximum: 100, default: 25 }
+      responses:
+        '200':
+          description: Événements d'audit
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                properties:
+                  items: { type: array, items: { $ref: '#/components/schemas/AuditEvent' } }
+                  nextCursor: { type: string, nullable: true }
+        '401': { $ref: '#/components/responses/Problem' }
 components:
   securitySchemes:
     operatorSession:
@@ -138,6 +923,72 @@ components:
         code: { type: string }
         traceId: { type: string }
         instance: { type: string, format: uri }
+    HealthResponse:
+      type: object
+      required: [status, service, time]
+      properties:
+        status: { type: string, enum: [UP] }
+        service: { type: string }
+        time: { type: string, format: date-time }
+    OperatorView:
+      type: object
+      required: [id, email, displayName, roles]
+      properties:
+        id: { type: string, format: uuid }
+        email: { type: string, format: email }
+        displayName: { type: string }
+        roles: { type: array, items: { type: string } }
+    LoginRequest:
+      type: object
+      required: [email, password]
+      properties:
+        email: { type: string, format: email, maxLength: 254 }
+        password: { type: string, maxLength: 200 }
+    LoginResponse:
+      type: object
+      required: [mfaRequired, mfaToken, expiresInSeconds]
+      properties:
+        mfaRequired: { type: boolean }
+        mfaToken: { type: string }
+        expiresInSeconds: { type: integer }
+    MfaVerifyRequest:
+      type: object
+      required: [mfaToken, code]
+      properties:
+        mfaToken: { type: string, maxLength: 512 }
+        code: { type: string, pattern: '^\d{6}$' }
+    RecoveryRequest:
+      type: object
+      required: [email, recoveryCode]
+      properties:
+        email: { type: string, format: email, maxLength: 254 }
+        recoveryCode: { type: string, maxLength: 40 }
+    SessionResponse:
+      type: object
+      required: [operator, permissions, csrfToken, expiresAt]
+      properties:
+        operator: { $ref: '#/components/schemas/OperatorView' }
+        permissions: { type: array, items: { type: string } }
+        csrfToken: { type: string }
+        expiresAt: { type: string, format: date-time }
+    RecoveryResponse:
+      type: object
+      required: [operator, permissions, csrfToken, expiresAt, recoveryCodes]
+      properties:
+        operator: { $ref: '#/components/schemas/OperatorView' }
+        permissions: { type: array, items: { type: string } }
+        csrfToken: { type: string }
+        expiresAt: { type: string, format: date-time }
+        recoveryCodes:
+          type: array
+          description: Nouveau lot de 3 clés, affiché une seule fois
+          items: { type: string }
+    MeResponse:
+      type: object
+      required: [operator, permissions]
+      properties:
+        operator: { $ref: '#/components/schemas/OperatorView' }
+        permissions: { type: array, items: { type: string } }
     KeyInfo:
       type: object
       required: [algorithm, keyId, publicKey]
@@ -187,16 +1038,110 @@ components:
         signature: { type: string }
     LicensePayload:
       type: object
-      required: [licenseId, customerId, customerName, plan, issuedAt, expiresAt, graceDays, licenseVersion]
+      required: [licenseId, customerId, customerName, edition, plan, issuedAt, expiresAt, graceDays, licenseVersion]
       properties:
         licenseId: { type: string, format: uuid }
         customerId: { type: string, format: uuid }
         customerName: { type: string }
+        edition: { type: string, description: Code d'édition AUTHORITY (CC-ADR-010) }
         plan: { type: string }
         issuedAt: { type: string, format: date-time }
         expiresAt: { type: string, format: date-time }
         graceDays: { type: integer, minimum: 0 }
         licenseVersion: { type: integer, minimum: 1 }
+    EntitlementPayload:
+      type: object
+      required: [assignmentId, customerId, instanceId, modules, limits, effectiveFrom, expiresAt, assignmentVersion]
+      properties:
+        assignmentId: { type: string, format: uuid }
+        customerId: { type: string, format: uuid }
+        instanceId: { type: string, format: uuid }
+        modules:
+          type: array
+          items: { type: string, pattern: '^[a-z][a-z0-9_.-]{0,39}$' }
+        limits:
+          type: object
+          additionalProperties: { type: integer, format: int64, minimum: 0, maximum: 1000000000 }
+        effectiveFrom: { type: string, format: date-time }
+        expiresAt: { type: string, format: date-time }
+        assignmentVersion: { type: integer, minimum: 1 }
+    LicenseEvent:
+      type: object
+      required: [id, type, occurredAt, metadata]
+      properties:
+        id: { type: integer, format: int64 }
+        type: { type: string }
+        actorId: { type: string, nullable: true }
+        occurredAt: { type: string, format: date-time }
+        metadata: { type: object, additionalProperties: true }
+    EntitlementEvent:
+      type: object
+      required: [id, type, occurredAt, metadata]
+      properties:
+        id: { type: integer, format: int64 }
+        type: { type: string, enum: [ASSIGNED, SUPERSEDED, REVOKED] }
+        actorId: { type: string, nullable: true }
+        occurredAt: { type: string, format: date-time }
+        metadata: { type: object, additionalProperties: true }
+    Entitlement:
+      type: object
+      required: [id, customerId, instanceId, editionCode, status, effectiveFrom, expiresAt, assignmentVersion, keyId, documentHash, document, modules, limits, assignedBy, assignedAt, state]
+      properties:
+        id: { type: string, format: uuid }
+        customerId: { type: string, format: uuid }
+        instanceId: { type: string, format: uuid }
+        editionCode: { type: string }
+        status: { type: string, enum: [ASSIGNED, REVOKED] }
+        effectiveFrom: { type: string, format: date-time }
+        expiresAt: { type: string, format: date-time }
+        assignmentVersion: { type: integer, minimum: 1 }
+        keyId: { type: string }
+        documentHash: { type: string }
+        document: { $ref: '#/components/schemas/SignedDocument' }
+        modules: { type: array, items: { type: string } }
+        limits:
+          type: object
+          additionalProperties: { type: integer, format: int64 }
+        assignedBy: { type: string, format: uuid }
+        assignedAt: { type: string, format: date-time }
+        revokedAt: { type: string, format: date-time, nullable: true }
+        revokedReason: { type: string, nullable: true }
+        state: { type: string, enum: [ACTIVE, SCHEDULED, EXPIRED, REVOKED, NONE] }
+        events:
+          type: array
+          description: Présent uniquement sur le détail GET /operator/entitlements/{id}
+          items: { $ref: '#/components/schemas/EntitlementEvent' }
+    AssignEntitlementRequest:
+      type: object
+      required: [instanceId, expiresAt, reason]
+      properties:
+        instanceId: { type: string, format: uuid }
+        modules: { type: array, maxItems: 50, items: { type: string } }
+        limits:
+          type: object
+          maxProperties: 50
+          additionalProperties: { type: integer, format: int64, minimum: 0, maximum: 1000000000 }
+        effectiveFrom: { type: string, format: date-time, description: Défaut = immédiat ; doit être dans le futur }
+        expiresAt: { type: string, format: date-time }
+        reason: { type: string, minLength: 8, maxLength: 500 }
+    CreateTenantRequest:
+      type: object
+      required: [name, reason]
+      properties:
+        name: { type: string, maxLength: 120 }
+        reason: { type: string, minLength: 8, maxLength: 500 }
+    CustomerStatusRequest:
+      type: object
+      required: [status, reason]
+      properties:
+        status: { type: string, enum: [ACTIVE, DISABLED] }
+        reason: { type: string, minLength: 8, maxLength: 500 }
+    InstanceStatusRequest:
+      type: object
+      required: [status, reason]
+      properties:
+        status: { type: string, enum: [ACTIVE, DISABLED] }
+        reason: { type: string, minLength: 8, maxLength: 500 }
     CurrentLicenseResponse:
       type: object
       required: [state]
@@ -233,3 +1178,161 @@ components:
         expiresAt: { type: string, format: date-time }
         resultReference: { type: string }
         correlationId: { type: string }
+    ReasonRequest:
+      type: object
+      required: [reason]
+      properties:
+        reason: { type: string, minLength: 8, maxLength: 500 }
+    Edition:
+      type: object
+      required: [code, label, status, sortOrder, createdAt]
+      properties:
+        code: { type: string, pattern: '^[a-z][a-z0-9-]{1,29}$' }
+        label: { type: string }
+        description: { type: string, nullable: true }
+        status: { type: string, enum: [ACTIVE, RETIRED] }
+        sortOrder: { type: integer }
+        createdAt: { type: string, format: date-time }
+    CreateEditionRequest:
+      type: object
+      required: [code, label, reason]
+      properties:
+        code: { type: string, pattern: '^[a-z][a-z0-9-]{1,29}$' }
+        label: { type: string, maxLength: 80 }
+        description: { type: string, maxLength: 500 }
+        reason: { type: string, minLength: 8, maxLength: 500 }
+    CreateCustomerRequest:
+      type: object
+      required: [name, reason]
+      properties:
+        name: { type: string, maxLength: 120 }
+        contactEmail: { type: string, format: email, maxLength: 254 }
+        tenantName: { type: string, maxLength: 120 }
+        reason: { type: string, minLength: 8, maxLength: 500 }
+    TenantView:
+      type: object
+      required: [id, name, createdAt]
+      properties:
+        id: { type: string, format: uuid }
+        name: { type: string }
+        createdAt: { type: string, format: date-time }
+    Customer:
+      type: object
+      required: [id, name, status, createdAt, tenants]
+      properties:
+        id: { type: string, format: uuid }
+        name: { type: string }
+        contactEmail: { type: string, nullable: true }
+        status: { type: string, enum: [ACTIVE, DISABLED] }
+        createdAt: { type: string, format: date-time }
+        tenant: { oneOf: [{ $ref: '#/components/schemas/TenantView' }, { type: 'null' }] }
+        tenants: { type: array, items: { $ref: '#/components/schemas/TenantView' } }
+    CreateInstanceRequest:
+      type: object
+      required: [customerId, name, editionCode, reason]
+      properties:
+        customerId: { type: string, format: uuid }
+        tenantId: { type: string, format: uuid }
+        name: { type: string, maxLength: 120 }
+        editionCode: { type: string, maxLength: 30, description: Code d'une édition ACTIVE du catalogue }
+        environment: { type: string, maxLength: 40, default: production }
+        reason: { type: string, minLength: 8, maxLength: 500 }
+    EnrollmentTokenView:
+      type: object
+      required: [id, status, expiresAt, createdAt]
+      properties:
+        id: { type: string, format: uuid }
+        status: { type: string, enum: [ACTIVE, USED, EXPIRED, REVOKED] }
+        expiresAt: { type: string, format: date-time }
+        createdAt: { type: string, format: date-time }
+        usedAt: { type: string, format: date-time, nullable: true }
+        revokedAt: { type: string, format: date-time, nullable: true }
+    IssuedEnrollmentToken:
+      type: object
+      required: [id, token, status, expiresAt, createdAt]
+      properties:
+        id: { type: string, format: uuid }
+        token: { type: string, description: Secret affiché une seule fois ; seul le SHA-256 est stocké }
+        status: { type: string, enum: [ACTIVE] }
+        expiresAt: { type: string, format: date-time }
+        createdAt: { type: string, format: date-time }
+    Installation:
+      type: object
+      required: [id, instanceId, machineFingerprint, appVersion, platform, status, enrolledAt]
+      properties:
+        id: { type: string, format: uuid }
+        instanceId: { type: string, format: uuid }
+        machineFingerprint: { type: string }
+        appVersion: { type: string }
+        platform: { type: string }
+        hostname: { type: string, nullable: true }
+        status: { type: string, enum: [ACTIVE, REVOKED] }
+        enrolledAt: { type: string, format: date-time }
+        lastSeenAt: { type: string, format: date-time, nullable: true }
+        lastHealth: { type: string, nullable: true }
+        lastClockSkewMs: { type: integer, nullable: true }
+        revokedAt: { type: string, format: date-time, nullable: true }
+        revokedReason: { type: string, nullable: true }
+    Instance:
+      type: object
+      required: [id, customerId, name, editionCode, environment, status, createdAt, updatedAt, installations, enrollmentTokens]
+      properties:
+        id: { type: string, format: uuid }
+        customerId: { type: string, format: uuid }
+        tenantId: { type: string, format: uuid, nullable: true }
+        name: { type: string }
+        editionCode: { type: string }
+        environment: { type: string }
+        status: { type: string, enum: [PENDING, ACTIVE, REVOKED, DISABLED] }
+        createdAt: { type: string, format: date-time }
+        updatedAt: { type: string, format: date-time }
+        installations: { type: array, items: { $ref: '#/components/schemas/Installation' } }
+        enrollmentTokens: { type: array, items: { $ref: '#/components/schemas/EnrollmentTokenView' } }
+    IssueLicenseRequest:
+      type: object
+      required: [instanceId, plan, expiresAt, reason]
+      properties:
+        instanceId: { type: string, format: uuid }
+        plan: { type: string, maxLength: 60 }
+        expiresAt: { type: string, format: date-time }
+        graceDays: { type: integer, minimum: 0, maximum: 365, default: 0 }
+        reason: { type: string, minLength: 8, maxLength: 500 }
+    License:
+      type: object
+      required: [id, customerId, instanceId, editionCode, plan, status, issuedAt, expiresAt, graceDays, licenseVersion, keyId, documentHash, document, state]
+      properties:
+        id: { type: string, format: uuid }
+        customerId: { type: string, format: uuid }
+        instanceId: { type: string, format: uuid }
+        editionCode: { type: string }
+        plan: { type: string }
+        status: { type: string, enum: [ISSUED, REVOKED] }
+        issuedAt: { type: string, format: date-time }
+        expiresAt: { type: string, format: date-time }
+        graceDays: { type: integer }
+        licenseVersion: { type: integer }
+        keyId: { type: string }
+        documentHash: { type: string }
+        document: { $ref: '#/components/schemas/SignedDocument' }
+        revokedAt: { type: string, format: date-time, nullable: true }
+        revokedReason: { type: string, nullable: true }
+        state: { type: string, enum: [ACTIVE, GRACE, EXPIRED, REVOKED, NONE] }
+        events:
+          type: array
+          description: Présent uniquement sur le détail GET /operator/licenses/{id}
+          items: { $ref: '#/components/schemas/LicenseEvent' }
+    AuditEvent:
+      type: object
+      required: [sequence, id, occurredAt, actorType, action, metadata, correlationId, hash]
+      properties:
+        sequence: { type: integer, format: int64 }
+        id: { type: string, format: uuid }
+        occurredAt: { type: string, format: date-time }
+        actorType: { type: string, enum: [OPERATOR, AGENT, SYSTEM, ANONYMOUS] }
+        actorId: { type: string, nullable: true }
+        action: { type: string }
+        targetType: { type: string }
+        targetId: { type: string, nullable: true }
+        metadata: { type: object, additionalProperties: true }
+        correlationId: { type: string }
+        hash: { type: string }

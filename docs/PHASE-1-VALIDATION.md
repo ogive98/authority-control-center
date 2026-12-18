@@ -2,7 +2,8 @@
 
 - **Date** : 2026-12-17
 - **Objet** : livrables de la phase 1 « Blueprint » (architecture, contrats, menace, ADR), présentation obligatoire avant la phase 2.
-- **Statut** : en attente de ton autorisation. Aucun code d'application créé ou modifié. Périmètre : **AUTHORITY PRO uniquement** (CC-ADR-009).
+- **Statut** : **Gate 1 validé le 2026-12-17** (réponse propriétaire « continue », périmètre AUTHORITY PRO sans Fattorie Covelli). Aucun code d'application créé ou modifié. Périmètre : **AUTHORITY PRO uniquement** (CC-ADR-009).
+- **Réconciliation 2026-12-17** : la série `ADR-0001…0005` + `AUDIT-CONTROL-CENTER-AUTHORITY.md` apparue hors de ce chat (scope AUTHORITY legacy / Fattorie Covelli) est archivée dans `docs/archive/scope-legacy-authority/` ; CC-ADR-009 réaffirmé.
 
 ## 1. Constats et corrections de périmètre
 
@@ -31,10 +32,10 @@
 - Opération persistée + idempotence + corrélation dès le squelette ; pilote mono-opérateur = step-up TOTP + raison, séparation des rôles dès 2e opérateur.
 - Audit append-only corrélé avec chaînage de hash ; ancrage périodique à figer en L3.3.
 
-## 4. Décisions restant à accepter (Gate 1)
+## 4. Décisions acceptées (Gate 1, 2026-12-17)
 
-- CC-ADR-005 (identité opérateur autonome), CC-ADR-006 (agent mTLS/Java 21, passif d'abord), CC-ADR-007 (modèle d'opération), CC-ADR-008 (contrats/audit) — passer de `Proposed` à `Accepted` ou amender.
-- Points de conception : algorithme de signature Ed25519 + canonicalisation ; format de document de licence ; argon2id vs BCrypt 12 pour l'opérateur ; transport agent (polling HTTPS avec backoff par défaut, SSE/WS à évaluer en L6) ; préfixe d'erreur `urn:authority-cc:problem:*` ; nom/emplacement du futur projet Angular+Spring ; relance de L4.1 sans application Runtime (licence tirée par l'agent) en attendant l'ADR d'impact côté socle.
+- CC-ADR-005, CC-ADR-006, CC-ADR-007, CC-ADR-008 : passées à `Accepted`.
+- Points de conception tranchés : signature Ed25519 sur JSON canonique (clés triées, UTF-8, sans espaces, nombres normalisés) ; format de licence §3.1 ; **argon2id** (m=19456 KiB, t=2, p=1) pour l'opérateur (BCrypt 12 reste propre à authority-pro) ; transport agent = polling HTTPS sortant avec backoff exponentiel + jitter et ETag, SSE/WS évalués en L6 ; préfixe `urn:authority-cc:problem:*` ; projet dans ce dépôt : `backend/` + `frontend/` (et `agent/` en L4), créés après Gate 2 ; L4.1 sans application Runtime (licence tirée par l'agent).
 - Le document `ADR-IMPACT-AUTHORITY-PRO-PROPOSITION.md` est à transmettre/valider séparément par le propriétaire du socle ; aucun changement n'est appliqué dans `authority-pro`.
 
 ## 5. Risques

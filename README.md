@@ -1,0 +1,81 @@
+# AUTHORITY Control Center
+
+Plan de contrôle unique de l'écosystème **AUTHORITY** : identité opérateur MFA, audit chaîné, clients, instances, licences signées Ed25519, entitlements, installations et opérations — pour **toutes les éditions** (Standard, Standalone, Hybrid, Pro, Classic…) via un catalogue d'éditions extensible (CC-ADR-010). Les frontières de sécurité restent : aucun accès SQL aux bases métier/legacy, contrats `/control/v1` uniquement.
+
+## Décisions (docs/adr)
+
+- [CC-ADR-001](docs/adr/CC-ADR-001-stack-angular-spring-boot.md) — Angular + Spring Boot (modular monolith, PostgreSQL)
+- [CC-ADR-002](docs/adr/CC-ADR-002-verticale-ts-gelee.md) — verticale TS gelée, aucun code repris
+- [CC-ADR-004](docs/adr/CC-ADR-004-separation-licence-entitlement.md) — licence = droit signé Ed25519, entitlement séparé
+- [CC-ADR-005](docs/adr/CC-ADR-005-identite-operateur-autonome.md) — identité opérateur autonome
+- [CC-ADR-006](docs/adr/CC-ADR-006-agent-mtls-phase-passive.md) — agent sortant signé, passif d'abord
+- [CC-ADR-007](docs/adr/CC-ADR-007-modele-operation-administrative.md) — opérations administratives persistées/idempotentes
+- [CC-ADR-008](docs/adr/CC-ADR-008-contrats-api-audit-correle.md) — contrats `/control/v1`, OpenAPI, audit corrélé
+- [CC-ADR-009](docs/adr/CC-ADR-009-perimetre-authority-pro-uniquement.md) — périmètre AUTHORITY PRO uniquement (superseded par CC-ADR-010)
+- [CC-ADR-010](docs/adr/CC-ADR-010-plateforme-unique-toutes-editions.md) — plateforme unique toutes éditions AUTHORITY (catalogue extensible, `edition` sur instance/licence)
+- [CC-ADR-011](docs/adr/CC-ADR-011-entitlements-separes-affectation-versionnee.md) — entitlements séparés versionnés signés, pull agent, cycle de vie, RBAC progressif
+
+Dossier de validation, blueprint, contrats et UX : `docs/PHASE-1-VALIDATION.md`, `docs/PHASE-2-VALIDATION.md`, `docs/blueprint/`, `docs/contracts/`, `docs/ux/`.
+
+## Structure
+
+```
+backend/   Spring Boot 4.1.2 / Java 21 — identité opérateur MFA, audit chaîné, health (port 8081)
+frontend/  Angular 22.3.2 — connexion opérateur MFA + console : Clients, Instances, Licences, Entitlements, Audit, Éditions, sélecteur d'édition et vue consolidée « Toutes éditions »
+docs/      ADR, blueprint, contrats, UX, validations
+tools/     contrôles documentaires
+```
+
+## Prérequis
+
+- JDK 21, Node.js 24, Docker (PostgreSQL 16 local sur le port 5440)
+
+## Démarrage local
+
+```bash
+cp .env.example .env
+# éditer .env : renseigner CC_DB_PASSWORD, CC_MFA_ENCRYPTION_KEY et CC_MFA_CHALLENGE_SECRET
+#   openssl rand -base64 32   (deux fois, valeurs distinctes)
+docker compose up -d db
+
+# 1. Provisionner le premier opérateur (une seule fois, sortie affichée une seule fois : notez TOTP + clés de secours)
+set -a && . ./.env && set +a
+cd backend && ./mvnw -DskipTests package
+java -jar target/authority-control-center-backend-0.1.0-SNAPSHOT.jar --provision
+
+# 2. Démarrer le backend
+java -jar target/authority-control-center-backend-0.1.0-SNAPSHOT.jar
+
+# 3. Démarrer le frontend (proxy /control → http://127.0.0.1:8081)
+cd ../frontend && npm ci && npm start
+```
+
+- Frontend : http://localhost:4200
+- API : http://127.0.0.1:8081/control/v1/health — Actuator : `/actuator/health`, `/actuator/health/ready`
+- Pile conteneurisée : `docker compose up --build` → frontend sur http://127.0.0.1:8088
+
+## Tests
+
+```bash
+cd backend && ./mvnw test          # unitaires (TOTP RFC 6238, AES-GCM, clés de secours, challenge, Ed25519, audit, ArchUnit)
+cd frontend && npm run build
+node tools/check-docs.mjs          # liens et présences documentaires
+```
+
+CI GitHub Actions : `.github/workflows/ci.yml` (documentation, frontend, backend, migrations, sécurité).
+
+## Sécurité (lot L3.2)
+
+- Opérateur : mot de passe BCrypt (12), TOTP chiffré AES-256-GCM (`CC_MFA_ENCRYPTION_KEY`), défi MFA HMAC (`CC_MFA_CHALLENGE_SECRET`), clés de secours à usage unique (lot de 3, rotation à l'usage).
+- Session : cookie `cc_session` HttpOnly / SameSite=Strict / Secure en prod, TTL 15 min, en-tête `X-CSRF-Token` obligatoire sur les actions authentifiées.
+- Anti-bruteforce : 5 échecs / 15 min par e-mail et par facteur → `429 CC.RATE_LIMITED`.
+- Erreurs RFC 9457 (`application/problem+json`) avec `code`, `traceId`, `instance` ; corrélation `X-Request-Id`.
+- Audit append-only chaîné (SHA-256, verrou consultatif PostgreSQL) : provisioning, connexions, MFA, récupération, déconnexion.
+- Aucune clé ni table partagée avec un autre système (CC-ADR-009).
+
+## Lots suivants
+
+- **L4.1** verticale pilote : clients/tenants de référence, instances, jetons d'enrôlement, licence signée Ed25519, agent passif (enrôlement, heartbeat, pull licence), révocations, audit corrélé
+- **L5** ✅ entitlements séparés signés (affectation versionnée, pull agent, révocation), cycle de vie clients/instances, événements licence, jetons expirés, squelette RBAC (CC-ADR-011)
+- **L6** observabilité, agent actif allowlisté
+- **L7+** registry/releases, commander, commercial (différés)

@@ -1,0 +1,42 @@
+services:
+  db:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: ${CC_DB_USER:-cc}
+      POSTGRES_PASSWORD: ${CC_DB_PASSWORD:-cc}
+      POSTGRES_DB: authority_cc
+    ports:
+      - "127.0.0.1:5440:5432"
+    volumes:
+      - cc_pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${CC_DB_USER:-cc} -d authority_cc"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  backend:
+    build: ./backend
+    environment:
+      SERVER_ADDRESS: 0.0.0.0
+      CC_DB_URL: jdbc:postgresql://db:5432/authority_cc
+      CC_DB_USER: ${CC_DB_USER:-cc}
+      CC_DB_PASSWORD: ${CC_DB_PASSWORD:-cc}
+      CC_MFA_ENCRYPTION_KEY: ${CC_MFA_ENCRYPTION_KEY}
+      CC_MFA_CHALLENGE_SECRET: ${CC_MFA_CHALLENGE_SECRET}
+      CC_COOKIE_SECURE: ${CC_COOKIE_SECURE:-false}
+    depends_on:
+      db:
+        condition: service_healthy
+    expose:
+      - "8081"
+
+  frontend:
+    build: ./frontend
+    depends_on:
+      - backend
+    ports:
+      - "127.0.0.1:8088:80"
+
+volumes:
+  cc_pgdata:

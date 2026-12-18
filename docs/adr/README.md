@@ -1,27 +1,30 @@
 # ADR du Control Center AUTHORITY
 
-## Série en vigueur (2026-12-17)
+## Série en vigueur (plateforme unique toutes éditions AUTHORITY — CC-ADR-010)
 
 | ADR | Titre | Statut |
 |---|---|---|
-| [ADR-0001](ADR-0001-cible-multi-clients-pilote-premier-client.md) | Cible multi-clients, Fattorie Covelli premier client | Accepted (propriétaire, 2026-12-17) |
-| [ADR-0002](ADR-0002-stack-angular-spring-boot.md) | Stack Angular + Spring Boot | Accepted (propriétaire, 2026-12-17) |
-| [ADR-0003](ADR-0003-licence-document-signe-ed25519.md) | Licence : document signé Ed25519, séparation licence/entitlement | Accepted (propriétaire, 2026-12-17) |
-| [ADR-0004](ADR-0004-liaison-instance-vers-cc-api-signee.md) | Liaison instance → CC par API signée sortante | Accepted (propriétaire, 2026-12-17) |
-| [ADR-0005](ADR-0005-decisions-complementaires.md) | Décisions complémentaires (transition AUTH1, `.authupdate`, clés, base, archivage) | Accepted (2026-12-17) |
+| [CC-ADR-001](CC-ADR-001-stack-angular-spring-boot.md) | Stack Angular + Spring Boot | Accepted |
+| [CC-ADR-002](CC-ADR-002-verticale-ts-gelee.md) | Verticale TS gelée, aucun code repris | Accepted |
+| [CC-ADR-003](CC-ADR-003-perimetre-pilote-covelli.md) | Périmètre pilote Fattorie Covelli d'abord | Superseded par CC-009 |
+| [CC-004](CC-ADR-004-separation-licence-entitlement.md) | Séparation licence / entitlement | Accepted |
+| [CC-ADR-005](CC-ADR-005-identite-operateur-autonome.md) | Identité opérateur autonome | Accepted (Gate 1, 2026-12-17) |
+| [CC-ADR-006](CC-ADR-006-agent-mtls-phase-passive.md) | Agent : mTLS, enveloppe signée, passif d'abord | Accepted (Gate 1, 2026-12-17) |
+| [CC-ADR-007](CC-ADR-007-modele-operation-administrative.md) | Modèle d'opération administrative | Accepted (Gate 1, 2026-12-17) |
+| [CC-ADR-008](CC-ADR-008-contrats-api-audit-correle.md) | Contrats `/control/v1`, OpenAPI, audit corrélé | Accepted (Gate 1, 2026-12-17) |
+| [CC-ADR-009](CC-ADR-009-perimetre-authority-pro-uniquement.md) | Périmètre : AUTHORITY PRO uniquement (frontières de sécurité conservées) | Superseded par CC-010 |
+| [CC-ADR-010](CC-ADR-010-plateforme-unique-toutes-editions.md) | Plateforme unique : toutes les éditions AUTHORITY (catalogue extensible, `edition` sur instance/licence, navigation par édition + vue consolidée) | Accepted (2026-12-17) |
+| [CC-ADR-011](CC-ADR-011-entitlements-separes-affectation-versionnee.md) | Entitlements séparés : affectation versionnée signée, pull agent, cycle de vie, RBAC progressif (owner-delegated) | Accepted (2026-12-18) |
 
-## Série antérieure (session phase 0/1 du 2026-12-17, conservée pour l'historique)
+Série « scope legacy AUTHORITY » (ADR-0001…0005, audit Control Center pour AUTHORITY legacy, pilote Fattorie Covelli) : **archivée** dans [`docs/archive/scope-legacy-authority/`](../archive/scope-legacy-authority/) — hors périmètre de ce projet, conservée pour historique uniquement.
 
-| ADR | Titre | Statut |
-|---|---|---|
-| [CC-ADR-001](CC-ADR-001-stack-angular-spring-boot.md) | Stack Angular + Spring Boot | Accepted — repris par ADR-0002 |
-| [CC-ADR-002](CC-ADR-002-verticale-ts-gelee.md) | Verticale TS gelée, aucun code repris | Accepted — archivée par ADR-0005 |
-| [CC-ADR-003](CC-ADR-003-perimetre-pilote-covelli.md) | Périmètre pilote Fattorie Covelli d'abord | Superseded (par CC-ADR-009 puis ADR-0001) |
-| [CC-ADR-004](CC-ADR-004-separation-licence-entitlement.md) | Séparation licence / entitlement | Accepted — repris par ADR-0003 |
-| [CC-ADR-005](CC-ADR-005-identite-operateur-autonome.md) | Identité opérateur autonome | Proposed — applicable (principe repris en L2) |
-| [CC-ADR-006](CC-ADR-006-agent-mtls-phase-passive.md) | Agent : mTLS, enveloppe signée, passif d'abord | Proposed |
-| [CC-ADR-007](CC-ADR-007-modele-operation-administrative.md) | Modèle d'opération administrative | Proposed |
-| [CC-ADR-008](CC-ADR-008-contrats-api-audit-correle.md) | Contrats `/control/v1`, OpenAPI, audit corrélé | Proposed — appliqué en L2 pour `/control/v1` |
-| [CC-ADR-009](CC-ADR-009-perimetre-authority-pro-uniquement.md) | Périmètre : AUTHORITY PRO uniquement | **Superseded par ADR-0001 et ADR-0005** |
+Les ADR `ADR-0001` → `ADR-0034` du dépôt `authority-pro` restent la référence du socle AUTHORITY PRO ; les ADR `CC-ADR-*` ci-dessus sont propres au Control Center.
 
-Les ADR `ADR-0001` → `ADR-0034` du dépôt `authority-pro` restent la référence du socle AUTHORITY PRO ; les ADR ci-dessus sont propres au Control Center.
+## Décisions de conception validées au Gate 1 (2026-12-17)
+
+- Signature des documents licence/entitlement : **Ed25519** sur JSON canonique (clés triées, UTF-8, sans espaces, nombres normalisés — profil type RFC 8785).
+- Hash des mots de passe opérateur : **argon2id** (m=19456 KiB, t=2, p=1) ; BCrypt 12 reste propre au socle authority-pro.
+- Transport agent : **polling HTTPS sortant** avec backoff exponentiel + jitter et `ETag`/`If-None-Match` ; SSE/WebSocket évalués en L6.
+- Préfixe d'erreur RFC 9457 : `urn:authority-cc:problem:*`.
+- Emplacement du projet : ce dépôt, `backend/` (Spring Boot) et `frontend/` (Angular), `agent/` (Java 21) plus tard — créés **après Gate 2 uniquement**.
+- L4.1 livré **sans application Runtime** : la licence est tirée par l'agent, sans modification du socle `authority-pro`.

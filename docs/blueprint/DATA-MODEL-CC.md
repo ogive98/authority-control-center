@@ -58,9 +58,14 @@
 
 | Table | Colonnes clés | Notes |
 |---|---|---|
-| `cc_entitlement_assignment` | `id`, `customer_id`, `instance_id`, `status` (`ASSIGNED|REVOKED`), `effective_from`, `expires_at`, `document_version`, `key_id`, `payload_json`, `signature`, `assigned_at`, `assigned_by`, `revoked_at`, `revocation_reason`, `operation_id`, `idempotency_key` (unique) | capacité accordée, séparée de la licence |
-| `cc_entitlement_module` | `assignment_id`, `module_key` | ex. `inventory`, `sales`… (clé à aligner sur le catalogue AUTHORITY PRO) |
-| `cc_entitlement_limit` | `assignment_id`, `limit_key`, `limit_value` | ex. `max_users`, `max_sites` ; le Runtime applique, le CC ne décide pas des permissions |
+| `cc_entitlement_assignment` | `id`, `customer_id`, `instance_id`, `edition_code`, `status` (`ASSIGNED|REVOKED`), `effective_from`, `expires_at`, `assignment_version`, `key_id`, `document` (jsonb), `document_hash`, `assigned_at`, `assigned_by`, `revoked_at`, `revoked_reason` | capacité accordée, séparée de la licence ; une seule ligne `ASSIGNED` par instance (index unique partiel) ; une nouvelle affectation remplace la précédente (v+1) ; implémenté V4 (CC-ADR-011) |
+| `cc_entitlement_module` | `assignment_id`, `module_key` | ex. `inventory`, `sales`… clés normalisées `^[a-z][a-z0-9_.-]{0,39}$` |
+| `cc_entitlement_limit` | `assignment_id`, `limit_key`, `limit_value` (bigint ≥ 0) | ex. `max_users`, `max_sites` ; le Runtime applique, le CC ne décide pas des permissions |
+| `cc_entitlement_event` | `id` (identity), `assignment_id`, `event_type` (`ASSIGNED|SUPERSEDED|REVOKED`), `actor_id`, `occurred_at`, `metadata` (jsonb) | ajouté V4 ; exposé sur le détail opérateur |
+
+### 2.5 bis RBAC / politiques (V4, activation progressive)
+
+`cc_role` (OPERATOR, ADMIN, AUDITOR), `cc_permission` (`read`, `create`, `update`, `approve`, `execute`, `revoke`, `export`), `cc_role_permission` (OPERATOR 5, ADMIN 7, AUDITOR 2), `cc_policy` (vide au pilote). Le runtime opérateur reste sur `cc_operator.roles` (activation progressive, CC-ADR-011 D-L5-09).
 
 ### 2.6 Opérations, approbations, audit (`operations`, `audit`)
 

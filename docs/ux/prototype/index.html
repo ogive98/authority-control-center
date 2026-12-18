@@ -1,0 +1,243 @@
+<!doctype html>
+<html lang="fr" dir="ltr" data-theme="dark">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Control Center — AUTHORITY PRO (prototype UX Gate 2)</title>
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+
+<!-- ===================== AUTH ===================== -->
+<section id="screen-auth" class="auth-screen">
+  <div class="auth-brand">
+    <div class="dots" aria-hidden="true"></div>
+    <div class="wordmark"><i></i> AUTHORITY <span class="muted">Control Center</span></div>
+    <div>
+      <h1 data-i18n="auth.tagline">Gouvernance des licences et instances AUTHORITY PRO</h1>
+      <p data-i18n="auth.sub">Prototype UX — Gate 2. Données fictives, aucune connexion réelle.</p>
+    </div>
+    <div class="muted mono" style="position:relative;font-size:12px">/control/v1 · prototype 0.1</div>
+  </div>
+
+  <form class="auth-panel" id="login-form" novalidate>
+    <h2 data-i18n="auth.loginTitle">Connexion opérateur</h2>
+    <div class="field">
+      <label for="login-email" data-i18n="auth.email">Adresse e-mail</label>
+      <input id="login-email" type="email" autocomplete="username" value="operateur@exemple.test">
+    </div>
+    <div class="field">
+      <label for="login-password" data-i18n="auth.password">Mot de passe</label>
+      <input id="login-password" type="password" autocomplete="current-password" value="demo-password">
+    </div>
+    <div class="row">
+      <button class="link" type="button" data-i18n="auth.recoveryLink">Utiliser une clé de secours</button>
+      <button class="btn btn-primary" type="submit" data-i18n="auth.submit">Se connecter</button>
+    </div>
+  </form>
+
+  <form class="auth-panel hidden" id="mfa-form" novalidate>
+    <h2 data-i18n="auth.mfaTitle">Vérification en deux étapes</h2>
+    <p class="muted" data-i18n="auth.mfaSub">Entrez le code à 6 chiffres de votre application d'authentification.</p>
+    <div class="field">
+      <label for="mfa-code" data-i18n="auth.mfaCode">Code</label>
+      <input id="mfa-code" inputmode="numeric" autocomplete="one-time-code" maxlength="6" placeholder="000000" dir="ltr">
+      <span class="error-text hidden" id="mfa-error" role="alert" data-i18n="errors.CC_STEP_UP_REQUIRED">Code de confirmation invalide ou expiré.</span>
+    </div>
+    <div class="row">
+      <button class="link" type="button" id="back-login" data-i18n="auth.back">Retour</button>
+      <button class="btn btn-primary" type="submit" data-i18n="auth.verify">Vérifier</button>
+    </div>
+  </form>
+</section>
+
+<!-- ===================== APP ===================== -->
+<div id="screen-app" class="shell hidden">
+  <aside class="sidebar">
+    <div class="brand"><i></i> Control Center</div>
+    <div class="nav-group" data-i18n="nav.groupSupervision">Supervision</div>
+    <button class="nav-item" data-nav="overview"><span data-i18n="nav.overview">Vue d'ensemble</span></button>
+    <button class="nav-item" data-nav="audit"><span data-i18n="nav.audit">Audit</span></button>
+    <div class="nav-group" data-i18n="nav.groupPlatform">Plateforme</div>
+    <button class="nav-item" data-nav="customers"><span data-i18n="nav.customers">Clients &amp; tenants</span></button>
+    <button class="nav-item" data-nav="instances"><span data-i18n="nav.instances">Instances</span></button>
+    <button class="nav-item" data-nav="licenses"><span data-i18n="nav.licenses">Licences</span></button>
+    <button class="nav-item" data-nav="entitlements"><span data-i18n="nav.entitlements">Entitlements</span></button>
+  </aside>
+
+  <div class="main">
+    <header class="topbar">
+      <div class="search" role="search"><span data-i18n="top.search">Rechercher ou exécuter une action</span><kbd class="mono muted">Ctrl K</kbd></div>
+      <div class="tools">
+        <span id="net-state" class="badge ok">En ligne</span>
+        <select id="lang-select" aria-label="Langue">
+          <option value="fr">FR</option>
+          <option value="en">EN</option>
+          <option value="it">IT</option>
+          <option value="ar">AR</option>
+        </select>
+        <button class="btn btn-ghost btn-sm" id="theme-toggle" aria-label="Basculer le thème">Thème</button>
+        <button class="btn btn-ghost btn-sm" id="logout-btn" data-i18n="nav.logout">Déconnexion</button>
+      </div>
+    </header>
+
+    <main class="content">
+      <div id="banner-offline" class="banner banner-offline hidden">
+        <span data-i18n="state.offline">Hors ligne — actions sensibles désactivées.</span>
+        <span class="mono" style="font-size:12px">stale · 14:02 UTC</span>
+      </div>
+      <div id="banner-error" class="banner banner-error hidden" role="alert">
+        <span><span data-i18n="state.errorPrefix">Erreur</span> <b class="mono">CC.CONFLICT</b> — <span data-i18n="state.errorText">la ressource a changé. Rechargez.</span></span>
+        <span class="mono ltr" style="font-size:12px">traceId 7f3a9c</span>
+      </div>
+
+      <!-- OVERVIEW -->
+      <section id="view-overview" class="view">
+        <div class="page-head">
+          <h2 data-i18n="overview.title">Vue d'ensemble</h2>
+          <button class="btn btn-secondary btn-sm" id="toggle-net" data-i18n="overview.toggleNet">Simuler hors ligne</button>
+        </div>
+        <div class="kpis">
+          <article class="kpi"><span class="label" data-i18n="overview.kInstances">Instances actives</span><span class="value">3 / 4</span><span class="bar"><span style="width:75%"></span></span><span class="sub" data-i18n="overview.kInstancesSub">1 instance en attente</span></article>
+          <article class="kpi"><span class="label" data-i18n="overview.kLicenses">Licences actives</span><span class="value">3 / 4</span><span class="bar"><span style="width:75%"></span></span><span class="sub">1 révoquée</span></article>
+          <article class="kpi warn"><span class="label" data-i18n="overview.kGrace">En grâce</span><span class="value">1</span><span class="bar"><span style="width:35%"></span></span><span class="sub" data-i18n="overview.kGraceSub">Expire dans 5 jours</span></article>
+          <article class="kpi"><span class="label" data-i18n="overview.kHeartbeat">Dernier heartbeat</span><span class="value" style="font-size:20px">il y a 2 min</span><span class="bar"><span style="width:92%"></span></span><span class="sub">instance-atelier-01 · OK</span></article>
+        </div>
+        <div class="panel">
+          <div class="panel-head"><h3 data-i18n="overview.health">Santé des installations</h3><button class="btn btn-secondary btn-sm" data-i18n="common.export">Exporter</button></div>
+          <div class="table-wrap">
+            <table>
+              <thead><tr><th data-i18n="inst.colName">Instance</th><th data-i18n="inst.colStatus">État</th><th data-i18n="inst.colHeartbeat">Dernier heartbeat</th><th data-i18n="inst.colVersion">Version</th><th data-i18n="inst.colLicense">Licence</th></tr></thead>
+              <tbody id="overview-health"></tbody>
+            </table>
+          </div>
+        </div>
+      </section>
+
+      <!-- CUSTOMERS -->
+      <section id="view-customers" class="view hidden">
+        <div class="page-head">
+          <h2 data-i18n="nav.customers">Clients &amp; tenants</h2>
+          <button class="btn btn-primary" id="btn-new-customer" data-i18n="cust.create">Créer un client</button>
+        </div>
+        <div class="panel">
+          <div class="table-wrap">
+            <table>
+              <thead><tr><th data-i18n="cust.colName">Nom</th><th data-i18n="cust.colType">Type</th><th data-i18n="cust.colInstances">Instances</th><th data-i18n="cust.colCreated">Créé le</th></tr></thead>
+              <tbody id="customers-body"></tbody>
+            </table>
+          </div>
+        </div>
+      </section>
+
+      <!-- INSTANCES -->
+      <section id="view-instances" class="view hidden">
+        <div class="page-head">
+          <h2 data-i18n="nav.instances">Instances</h2>
+          <button class="btn btn-primary" id="btn-new-instance" data-i18n="inst.create">Créer une instance</button>
+        </div>
+        <div class="panel">
+          <div class="panel-head"><h3 data-i18n="inst.listTitle">Instances gérées</h3><button class="btn btn-secondary btn-sm" data-i18n="common.export">Exporter</button></div>
+          <div class="table-wrap">
+            <table>
+              <thead><tr><th data-i18n="inst.colName">Instance</th><th data-i18n="inst.colStatus">État</th><th data-i18n="inst.colHeartbeat">Dernier heartbeat</th><th data-i18n="inst.colLicense">Licence</th><th></th></tr></thead>
+              <tbody id="instances-body"></tbody>
+            </table>
+          </div>
+          <div class="table-foot"><span>1–4 / 4</span><span><button class="btn btn-secondary btn-sm" data-i18n="common.prev">Précédent</button> <button class="btn btn-secondary btn-sm" data-i18n="common.next">Suivant</button></span></div>
+        </div>
+      </section>
+
+      <!-- LICENSES -->
+      <section id="view-licenses" class="view hidden">
+        <div class="page-head">
+          <h2 data-i18n="nav.licenses">Licences</h2>
+          <button class="btn btn-primary" id="btn-issue-license" data-i18n="lic.issue">Émettre une licence</button>
+        </div>
+        <div class="panel">
+          <div class="panel-head"><h3 data-i18n="lic.listTitle">Licences émises</h3><button class="btn btn-secondary btn-sm" data-i18n="common.export">Exporter</button></div>
+          <div class="table-wrap">
+            <table>
+              <thead><tr><th data-i18n="lic.colId">ID</th><th data-i18n="lic.colClient">Client</th><th data-i18n="lic.colPlan">Plan</th><th data-i18n="lic.colStatus">État</th><th data-i18n="lic.colExpires">Expiration</th><th></th></tr></thead>
+              <tbody id="licenses-body"></tbody>
+            </table>
+          </div>
+        </div>
+      </section>
+
+      <!-- ENTITLEMENTS -->
+      <section id="view-entitlements" class="view hidden">
+        <div class="page-head"><h2 data-i18n="nav.entitlements">Entitlements</h2></div>
+        <div class="banner banner-stale"><span data-i18n="ent.soon">L'affectation et l'application des entitlements sont livrées au lot L5.3 — vue en lecture seule.</span></div>
+        <div class="panel"><div class="empty"><span data-i18n="ent.empty">Aucune affectation enregistrée.</span></div></div>
+      </section>
+
+      <!-- AUDIT -->
+      <section id="view-audit" class="view hidden">
+        <div class="page-head">
+          <h2 data-i18n="nav.audit">Audit</h2>
+          <button class="btn btn-secondary btn-sm" data-i18n="common.export">Exporter</button>
+        </div>
+        <div class="panel">
+          <div class="table-wrap">
+            <table>
+              <thead><tr><th data-i18n="audit.colTime">Horodatage</th><th data-i18n="audit.colActor">Acteur</th><th data-i18n="audit.colAction">Action</th><th data-i18n="audit.colTarget">Cible</th><th data-i18n="audit.colOutcome">Résultat</th><th data-i18n="audit.colCorr">Corrélation</th></tr></thead>
+              <tbody id="audit-body"></tbody>
+            </table>
+          </div>
+        </div>
+      </section>
+    </main>
+  </div>
+</div>
+
+<!-- ===================== DIALOGS ===================== -->
+<div class="overlay hidden" id="dialog-license">
+  <form class="dialog" id="form-license" novalidate>
+    <h3 data-i18n="lic.dialogTitle">Émettre une licence</h3>
+    <div class="summary" data-i18n="lic.dialogNote">La licence porte le droit contractuel ; les modules et limites relèvent de l'entitlement.</div>
+    <div class="field"><label for="lic-plan" data-i18n="lic.colPlan">Plan</label>
+      <select id="lic-plan"><option>Standard</option><option>Pro</option></select></div>
+    <div class="field"><label for="lic-reason" data-i18n="common.reason">Raison (obligatoire, 8 caractères min.)</label>
+      <input id="lic-reason" placeholder="Renouvellement annuel">
+      <span class="error-text hidden" id="reason-error" role="alert" data-i18n="errors.VALIDATION_REASON">Raison requise.</span></div>
+    <div class="field"><label for="lic-totp" data-i18n="common.totp">Code de confirmation (TOTP)</label>
+      <input id="lic-totp" inputmode="numeric" maxlength="6" dir="ltr" placeholder="6 chiffres">
+      <span class="error-text hidden" id="totp-error" role="alert" data-i18n="errors.CC_STEP_UP_REQUIRED">Code de confirmation invalide ou expiré.</span></div>
+    <div class="actions">
+      <button type="button" class="btn btn-secondary" data-close data-i18n="common.cancel">Annuler</button>
+      <button type="submit" class="btn btn-primary" data-i18n="lic.issue">Émettre une licence</button>
+    </div>
+  </form>
+</div>
+
+<div class="overlay hidden" id="dialog-token">
+  <div class="dialog">
+    <h3 data-i18n="tok.title">Jeton d'enrôlement</h3>
+    <p class="muted" data-i18n="tok.warn">Ce jeton ne sera plus jamais affiché. Copiez-le maintenant.</p>
+    <div class="token-box"><span>CCENR-7K3M-W9QX-2BTD</span><button class="btn btn-secondary btn-sm" type="button" id="copy-token" data-i18n="common.copy">Copier</button></div>
+    <div class="actions"><button class="btn btn-primary" type="button" data-close data-i18n="common.close">Fermer</button></div>
+  </div>
+</div>
+
+<div class="overlay hidden" id="dialog-revoke">
+  <form class="dialog" id="form-revoke" novalidate>
+    <h3 data-i18n="rev.title">Révoquer la licence</h3>
+    <div class="summary" id="revoke-target"></div>
+    <div class="field"><label for="rev-reason" data-i18n="common.reason">Raison (obligatoire, 8 caractères min.)</label>
+      <input id="rev-reason"></div>
+    <div class="field"><label for="rev-totp" data-i18n="common.totp">Code de confirmation (TOTP)</label>
+      <input id="rev-totp" inputmode="numeric" maxlength="6" dir="ltr"></div>
+    <span class="error-text hidden" id="revoke-error" role="alert" data-i18n="errors.CC_STEP_UP_REQUIRED">Code de confirmation invalide ou expiré.</span>
+    <div class="actions">
+      <button type="button" class="btn btn-secondary" data-close data-i18n="common.cancel">Annuler</button>
+      <button type="submit" class="btn btn-danger" data-i18n="rev.submit">Révoquer la licence</button>
+    </div>
+  </form>
+</div>
+
+<div class="toast hidden" id="toast" role="status">OK</div>
+
+<script src="app.js"></script>
+</body>
+</html>

@@ -1,8 +1,8 @@
 # CC-ADR-005 — Identité opérateur du Control Center : autonome, sans fédération IAM
 
-- Statut : Proposed
+- Statut : Accepted (Gate 1 validé le 2026-12-17)
 - Date : 2026-12-17
-- Décideurs : propriétaire + sécurité (à valider Gate 1)
+- Décideurs : propriétaire + sécurité
 - Domaines concernés : identité, accès, audit
 
 ## Contexte

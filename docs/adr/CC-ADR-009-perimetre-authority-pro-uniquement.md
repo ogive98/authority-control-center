@@ -1,6 +1,7 @@
 # CC-ADR-009 — Périmètre : AUTHORITY PRO uniquement (legacy AUTHORITY hors périmètre)
 
-- Statut : Superseded par ADR-0001 et ADR-0005 (2026-12-17 — décision propriétaire : le projet cible AUTHORITY, pilote Fattorie Covelli puis offre universelle)
+- Statut : Superseded par [CC-ADR-010](CC-ADR-010-plateforme-unique-toutes-editions.md) (2026-12-17 — plateforme unique toutes éditions ; les frontières de sécurité « aucun accès SQL métier/legacy, contrats `/control/v1` uniquement » restent en vigueur)
+- Accepté initialement : Gate 1 validé le 2026-12-17 — réaffirmé après archivage de la série ADR-0001…0005 « scope legacy », voir `docs/archive/scope-legacy-authority/`
 - Date : 2026-12-17
 - Décideurs : propriétaire du projet
 - Domaines concernés : périmètre, intégrations, produit
