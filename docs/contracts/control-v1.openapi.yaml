@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: AUTHORITY PRO Control Center — Control API (draft Gate 1)
-  version: 0.5.0-draft
+  version: 0.6.0-draft
   description: >
     Contrat brouillon de la verticale pilote (gate 1). Endpoints agent et opérateur
     autour de la licence, des entitlements séparés, de l'enrôlement et du heartbeat.
@@ -14,7 +14,10 @@ info:
     (déclaration agent fermée, vue agrégée, qualification de cycle de vie) et
     manifestes de release signés Ed25519 (édition/canal, artéfacts avec empreinte
     SHA-256, provenance, pull agent STABLE/BETA), sans exécution de déploiement
-    distant (CC-ADR-013).
+    distant (CC-ADR-013). L8 : supervision en lecture seule (CC-ADR-014) — vue
+    dérivée des connexions (états ONLINE/STALE/OFFLINE/NEVER/REVOKED), de
+    l'activité des commandes (débit, latence, taux d'échec, 7 jours) et des
+    opérations, avec alertes calculées ; aucune écriture, aucune table propre.
 servers:
   - url: /control/v1
 paths:
@@ -1328,6 +1331,83 @@ paths:
         '403': { $ref: '#/components/responses/Problem' }
         '404': { $ref: '#/components/responses/Problem' }
         '409': { $ref: '#/components/responses/Problem' }
+  /operator/supervision/overview:
+    get:
+      summary: Synthèse de supervision en lecture seule (connexions, commandes, opérations, alertes)
+      operationId: getSupervisionOverview
+      security:
+        - operatorSession: []
+      parameters:
+        - name: edition
+          in: query
+          description: Filtre par code d'édition ; absent = vue consolidée toutes éditions
+          schema: { type: string, pattern: '^[a-z][a-z0-9-]{1,29}$' }
+      responses:
+        '200':
+          description: Synthèse dérivée (aucune écriture)
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/SupervisionOverview' }
+        '401': { $ref: '#/components/responses/Problem' }
+  /operator/supervision/connections:
+    get:
+      summary: Connexions des installations avec état dérivé (pagination curseur composite)
+      operationId: listSupervisionConnections
+      security:
+        - operatorSession: []
+      parameters:
+        - name: edition
+          in: query
+          schema: { type: string, pattern: '^[a-z][a-z0-9-]{1,29}$' }
+        - name: state
+          in: query
+          schema: { type: string, enum: [ONLINE, STALE, OFFLINE, NEVER, REVOKED] }
+        - name: cursor
+          in: query
+          description: Curseur composite opaque "instant|uuid" de la page précédente
+          schema: { type: string }
+        - name: limit
+          in: query
+          schema: { type: integer, minimum: 1, maximum: 100, default: 50 }
+      responses:
+        '200':
+          description: Connexions paginées
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/SupervisionConnectionsPage' }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+  /operator/supervision/operations:
+    get:
+      summary: Historique des opérations tracées (pagination curseur composite)
+      operationId: listSupervisionOperations
+      security:
+        - operatorSession: []
+      parameters:
+        - name: edition
+          in: query
+          schema: { type: string, pattern: '^[a-z][a-z0-9-]{1,29}$' }
+        - name: type
+          in: query
+          schema: { type: string, pattern: '^[A-Z][A-Z0-9_]{1,39}$' }
+        - name: riskLevel
+          in: query
+          schema: { type: string, enum: [L0, L1, L2, L3] }
+        - name: cursor
+          in: query
+          description: Curseur composite opaque "instant|uuid" de la page précédente
+          schema: { type: string }
+        - name: limit
+          in: query
+          schema: { type: integer, minimum: 1, maximum: 100, default: 50 }
+      responses:
+        '200':
+          description: Opérations paginées
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/SupervisionOperationsPage' }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
   /operator/audit:
     get:
       summary: Journal d'audit chaîné (pagination par séquence décroissante)
@@ -2134,3 +2214,155 @@ components:
             - { $ref: '#/components/schemas/ReleaseRef' }
           nullable: true
           description: null si aucun manifeste publié applicable
+    SupervisionThresholds:
+      type: object
+      required: [staleAfterSeconds, offlineAfterSeconds, commandExpiringSeconds]
+      properties:
+        staleAfterSeconds: { type: integer }
+        offlineAfterSeconds: { type: integer }
+        commandExpiringSeconds: { type: integer }
+    SupervisionConnectionSummary:
+      type: object
+      required: [total, active, revoked, byState, byHealth]
+      properties:
+        total: { type: integer }
+        active: { type: integer }
+        revoked: { type: integer }
+        byState:
+          type: object
+          description: Toujours les 5 clés ONLINE, STALE, OFFLINE, NEVER, REVOKED
+          additionalProperties: { type: integer }
+        byHealth:
+          type: object
+          description: Toujours les 4 clés OK, DEGRADED, FAILING, UNKNOWN
+          additionalProperties: { type: integer }
+    SupervisionDailyActivity:
+      type: object
+      required: [day, issued, succeeded, failed, expired, cancelled]
+      properties:
+        day: { type: string, description: Date UTC YYYY-MM-DD }
+        issued: { type: integer }
+        succeeded: { type: integer }
+        failed: { type: integer }
+        expired: { type: integer }
+        cancelled: { type: integer }
+    SupervisionCommandSummary:
+      type: object
+      required: [total, open, byStatus, completed, last24h, daily]
+      properties:
+        total: { type: integer }
+        open: { type: integer }
+        byStatus:
+          type: object
+          description: Toujours les 6 clés ISSUED, DELIVERED, SUCCEEDED, FAILED, EXPIRED, CANCELLED
+          additionalProperties: { type: integer }
+        completed: { type: integer }
+        failureRatePercent: { type: number, nullable: true, description: FAILED / (SUCCEEDED + FAILED) arrondi à 0,1 ; absent si aucune commande terminée }
+        last24h:
+          type: object
+          additionalProperties: { type: integer }
+        averageDeliverySeconds: { type: number, nullable: true }
+        averageCompletionSeconds: { type: number, nullable: true }
+        daily:
+          type: array
+          minItems: 7
+          maxItems: 7
+          items: { $ref: '#/components/schemas/SupervisionDailyActivity' }
+    SupervisionOperationSummary:
+      type: object
+      required: [total, last24h, byRiskLevel, byType]
+      properties:
+        total: { type: integer }
+        last24h: { type: integer }
+        byRiskLevel:
+          type: object
+          description: Toujours les 4 clés L0, L1, L2, L3
+          additionalProperties: { type: integer }
+        byType:
+          type: object
+          additionalProperties: { type: integer }
+    SupervisionAlert:
+      type: object
+      required: [code, severity, subjectType, subjectId, subjectLabel]
+      properties:
+        code:
+          type: string
+          enum: [INSTALLATION_HEALTH_FAILING, INSTALLATION_HEALTH_DEGRADED, INSTALLATION_OFFLINE, COMMAND_FAILED_24H, COMMAND_EXPIRING, COMMAND_EXPIRED_24H]
+        severity: { type: string, enum: [CRITICAL, WARN, INFO] }
+        subjectType: { type: string, enum: [INSTALLATION, COMMAND] }
+        subjectId: { type: string }
+        subjectLabel: { type: string }
+        observedAt: { type: string, format: date-time, nullable: true }
+    SupervisionOverview:
+      type: object
+      required: [generatedAt, thresholds, connections, commands, operations, alerts]
+      properties:
+        generatedAt: { type: string, format: date-time }
+        edition: { type: string, nullable: true }
+        thresholds: { $ref: '#/components/schemas/SupervisionThresholds' }
+        connections: { $ref: '#/components/schemas/SupervisionConnectionSummary' }
+        commands: { $ref: '#/components/schemas/SupervisionCommandSummary' }
+        operations: { $ref: '#/components/schemas/SupervisionOperationSummary' }
+        alerts:
+          type: array
+          items: { $ref: '#/components/schemas/SupervisionAlert' }
+    SupervisionConnection:
+      type: object
+      required: [installationId, instanceId, instanceName, customerName, editionCode, installationStatus, state, health, enrolledAt]
+      properties:
+        installationId: { type: string, format: uuid }
+        instanceId: { type: string, format: uuid }
+        instanceName: { type: string }
+        customerName: { type: string }
+        editionCode: { type: string }
+        installationStatus: { type: string, enum: [ACTIVE, REVOKED] }
+        state: { type: string, enum: [ONLINE, STALE, OFFLINE, NEVER, REVOKED] }
+        health: { type: string, enum: [OK, DEGRADED, FAILING, UNKNOWN] }
+        appVersion: { type: string, nullable: true }
+        clockSkewMs: { type: integer, format: int64, nullable: true }
+        enrolledAt: { type: string, format: date-time }
+        lastSeenAt: { type: string, format: date-time, nullable: true }
+        lastContactAt: { type: string, format: date-time, nullable: true }
+        ageSeconds: { type: integer, format: int64, nullable: true }
+        telemetryReceivedAt: { type: string, format: date-time, nullable: true }
+        registryReceivedAt: { type: string, format: date-time, nullable: true }
+    SupervisionConnectionsPage:
+      type: object
+      required: [generatedAt, thresholds, items]
+      properties:
+        generatedAt: { type: string, format: date-time }
+        edition: { type: string, nullable: true }
+        thresholds: { $ref: '#/components/schemas/SupervisionThresholds' }
+        items:
+          type: array
+          items: { $ref: '#/components/schemas/SupervisionConnection' }
+        nextCursor: { type: string, nullable: true }
+    SupervisionOperation:
+      type: object
+      required: [id, operationType, targetType, targetId, requestedBy, requestedAt, riskLevel, approvalState, executionState]
+      properties:
+        id: { type: string, format: uuid }
+        operationType: { type: string }
+        targetType: { type: string }
+        targetId: { type: string }
+        requestedBy: { type: string, format: uuid }
+        requestedAt: { type: string, format: date-time }
+        reason: { type: string, nullable: true }
+        riskLevel: { type: string, enum: [L0, L1, L2, L3] }
+        approvalState: { type: string }
+        executionState: { type: string }
+        resultReference: { type: string, nullable: true }
+        correlationId: { type: string, nullable: true }
+        completedAt: { type: string, format: date-time, nullable: true }
+        editionCode: { type: string, nullable: true }
+        durationMs: { type: integer, format: int64, nullable: true }
+    SupervisionOperationsPage:
+      type: object
+      required: [generatedAt, items]
+      properties:
+        generatedAt: { type: string, format: date-time }
+        edition: { type: string, nullable: true }
+        items:
+          type: array
+          items: { $ref: '#/components/schemas/SupervisionOperation' }
+        nextCursor: { type: string, nullable: true }

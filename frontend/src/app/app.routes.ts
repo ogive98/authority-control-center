@@ -12,6 +12,7 @@ import { MfaPage } from './pages/mfa-page';
 import { RegistryPage } from './pages/registry-page';
 import { ReleasesPage } from './pages/releases-page';
 import { ShellPage } from './pages/shell-page';
+import { SupervisionPage } from './pages/supervision-page';
 
 export const routes: Routes = [
   { path: 'login', component: LoginPage, canActivate: [guestGuard] },
@@ -21,7 +22,8 @@ export const routes: Routes = [
     component: ShellPage,
     canActivate: [authGuard],
     children: [
-      { path: '', pathMatch: 'full', redirectTo: 'clients' },
+      { path: '', pathMatch: 'full', redirectTo: 'supervision' },
+      { path: 'supervision', component: SupervisionPage },
       { path: 'clients', component: ClientsPage },
       { path: 'instances', component: InstancesPage },
       { path: 'licences', component: LicensesPage },

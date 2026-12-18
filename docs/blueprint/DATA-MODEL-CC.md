@@ -90,6 +90,10 @@
 | `cc_release_manifest` | `id` (PK), `operation_id` (ref `cc_operation`), `edition_code` (nullable, ref `cc_edition(code)` ; null = toutes éditions), `version`, `channel` (`STABLE|BETA`), `min_supported_version`, `notes`, `artifacts` (jsonb), `manifest_version` (=1), `key_id` (ref `cc_signing_key`), `document` (jsonb), `document_hash`, `status` (`PUBLISHED|REVOKED`), `published_at`, `published_by`, `revoked_at`, `revoked_reason` | enveloppe signée Ed25519 sur `canonical_json(payload)` ; index unique `(coalesce(edition_code,'*'), version, channel)` ; index `(published_at DESC, id DESC)` ; index partiel `(edition_code, channel, published_at DESC) WHERE status='PUBLISHED'` (CC-ADR-013) |
 | `cc_release_event` | `id` (identity), `manifest_id` (ref `cc_release_manifest`), `event_type` (`PUBLISHED|REVOKED`), `actor_id`, `occurred_at`, `metadata` (jsonb) | journal par manifeste, exposé sur le détail opérateur |
 
+### 2.6 ter Supervision (`supervision` — vue dérivée, L8)
+
+Aucune table propre : la supervision (CC-ADR-014) est un **read model dérivé** calculé à la demande sur `cc_installation`, `cc_managed_instance`, `cc_platform_customer`, `cc_installation_telemetry`, `cc_installation_registry`, `cc_command` et `cc_operation`. Les alertes sont calculées (non persistées) ; `cc_alert` reste différé. Aucune migration depuis V6.
+
 ### 2.7 Opérations, approbations, audit (`operations`, `audit`)
 
 | Table | Colonnes clés | Notes |
@@ -110,4 +114,4 @@
 
 ## 4. Évolution (hors pilote)
 
-`remote_agent` (identité d'agent étendue), `deployment`, `notification` — tables ajoutées par lots, jamais par refonte (expand/contract). (`command` est livré en V5 via `cc_command`/`cc_command_event`, CC-ADR-012 ; `registry` et `releases` sont livrés en V6 via `cc_installation_registry`, `cc_installation_component`, `cc_component_governance`, `cc_release_manifest`, `cc_release_event`, CC-ADR-013.)
+`remote_agent` (identité d'agent étendue), `deployment`, `notification` — tables ajoutées par lots, jamais par refonte (expand/contract). (`command` est livré en V5 via `cc_command`/`cc_command_event`, CC-ADR-012 ; `registry` et `releases` sont livrés en V6 via `cc_installation_registry`, `cc_installation_component`, `cc_component_governance`, `cc_release_manifest`, `cc_release_event`, CC-ADR-013 ; la supervision L8 est une vue dérivée sans table, CC-ADR-014.)

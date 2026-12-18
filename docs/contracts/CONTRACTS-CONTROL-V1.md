@@ -1,6 +1,6 @@
 # CONTRATS `/control/v1` — proposition Gate 1
 
-- **Date** : 2026-12-18 (v0.5.0-draft — registry par contrat, manifestes de release signés)
+- **Date** : 2026-12-18 (v0.6.0-draft — supervision en lecture seule : connexions, commandes, opérations, alertes calculées ; v0.5.0-draft : registry par contrat, manifestes de release signés)
 - **Spec machine** : `control-v1.openapi.yaml` (OpenAPI 3.1, versionnée dans le dépôt, test de dérive en CI au lot L3.3/L4.1).
 - **Base** : `/control/v1`. Compatibilité **N/N-1** (ajouts additifs uniquement, dépréciation annoncée). Aucun legacy (CC-ADR-009).
 
@@ -79,8 +79,11 @@
 | POST | `/control/v1/operator/releases/{id}/revoke` | session + step-up + `Idempotency-Key` | Révoque un manifeste `PUBLISHED` (L2, opération `RELEASE_REVOKE` ; 409 si déjà révoqué) |
 | GET | `/control/v1/operator/audit` | session (`read`) | Liste paginée de l'audit corrélé |
 | GET | `/control/v1/operator/operations/{id}` | session | Suivi d'une opération (états, résultat) |
+| GET | `/control/v1/operator/supervision/overview` | session (`read`) | Synthèse de supervision en lecture seule (filtre `edition`) : `{ generatedAt, edition?, thresholds{ staleAfterSeconds, offlineAfterSeconds, commandExpiringSeconds }, connections{ total, active, revoked, byState, byHealth }, commands{ total, open, byStatus, completed, failureRatePercent?, last24h, averageDeliverySeconds?, averageCompletionSeconds?, daily[7] }, operations{ total, last24h, byRiskLevel, byType }, alerts[] }` — aucune écriture, aucune table propre |
+| GET | `/control/v1/operator/supervision/connections` | session (`read`) | Connexions paginées (curseur composite opaque, `limit` 1..100 défaut 50 ; filtres `edition`, `state` ∈ `ONLINE|STALE|OFFLINE|NEVER|REVOKED`) : état dérivé du dernier contact (`max(last_seen_at, télémétrie, registre)`) et des seuils `stale-after`/`offline-after` ; `REVOKED` prioritaire ; état inconnu → 400 |
+| GET | `/control/v1/operator/supervision/operations` | session (`read`) | Historique paginé des opérations tracées (`requestedAt` décroissant ; filtres `edition`, `type`, `riskLevel` ∈ `L0..L3`) ; rattachement d'édition via la cible (`EDITION`, `INSTANCE`, `INSTALLATION`, `COMMAND`, `LICENSE`, `ENTITLEMENT`, `RELEASE`) ; opérations sans édition exclues si filtre d'édition actif |
 
-*(Les entrées/sorties détaillées sont dans `control-v1.openapi.yaml` ; les routes L5/L6/L7 complètent par ajout.)*
+*(Les entrées/sorties détaillées sont dans `control-v1.openapi.yaml` ; les routes L5/L6/L7/L8 complètent par ajout.)*
 
 ## 3. Documents signés
 
@@ -203,6 +206,14 @@ Le Runtime reste décideur final (Access) ; l'entitlement ne contient jamais de 
 - **Cycle de vie** : `PUBLISHED` (événement `PUBLISHED`, audit `RELEASE_PUBLISHED`) → `REVOKED` (événement `REVOKED`, audit `RELEASE_REVOKED`) ; un révoqué n'est jamais servi à l'agent.
 - **Pull agent** : le manifeste `PUBLISHED` le plus récent (`publishedAt`) parmi ceux applicables à l'édition de l'instance (spécifique ou `all`) pour le canal demandé ; audit `RELEASE_PULLED`.
 - **Aucune exécution de déploiement ou de mise à jour distante** : le CC gouverne et signe, l'agent tire et applique selon sa propre politique (hors périmètre CC-ADR-006).
+
+### 3.5 Supervision dérivée (observabilité en lecture seule — CC-ADR-014)
+
+- **Aucune nouvelle structure de données** : la supervision est calculée à la demande sur les tables existantes (installations, télémétrie, registre, commandes, opérations). Aucun événement, aucun audit, aucune écriture.
+- **États de connexion** : `ONLINE` si dernier contact ≤ `stale-after` (défaut 120 s), `STALE` ≤ `offline-after` (défaut 300 s), sinon `OFFLINE` ; `NEVER` sans aucun contact ; `REVOKED` si l'installation est révoquée. Dernier contact = `max(last_seen_at, telemetry.received_at, registry.received_at)`.
+- **Indicateurs commandes** : taux d'échec `FAILED / (SUCCEEDED + FAILED)` en % (1 décimale, absent si aucune commande terminée) ; latences moyennes livraison (`delivered_at - issued_at`) et exécution (`completed_at - delivered_at`) en secondes ; activité 7 jours UTC (émises, réussies, échouées, expirées, annulées).
+- **Alertes calculées** (non persistées, tri sévérité puis date décroissante) : `INSTALLATION_HEALTH_FAILING` (CRITICAL), `INSTALLATION_HEALTH_DEGRADED` (WARN), `INSTALLATION_OFFLINE` (CRITICAL), `COMMAND_FAILED_24H` (WARN), `COMMAND_EXPIRING` (WARN, fenêtre `cc.supervision.command-expiring-window` défaut 5 min), `COMMAND_EXPIRED_24H` (INFO) — installations `REVOKED` exclues des alertes de santé/connexion ; 20 entrées max par catégorie de commande.
+- **Curseur composite** : `instant|uuid` opaque (position exacte `(horodatage de tri, identifiant)`), validé sinon 400 `CC.VALIDATION_FAILED`.
 
 ## 4. Événements (contrats documentés, livraison différée — DEC-007)
 

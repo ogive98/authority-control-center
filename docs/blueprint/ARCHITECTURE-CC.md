@@ -47,7 +47,8 @@ Un seul déployable Spring Boot, packages fermés par module (ArchUnit), layout 
 | `operations` | Modèle d'opération administrative (états, approbation, idempotence, corrélation) | `operation`, `approval` | squelette |
 | `agent-gateway` | Surface `/control/v1` consommée par les agents (enrôlement, heartbeat, pulls) | — (contrats) | oui (passif) |
 | `registry`, `releases` | Gouvernance par contrat (déclaration agent fermée, qualification de cycle de vie, manifestes de release signés, pull agent) — sans exécution de déploiement distant | livré en L7 (CC-ADR-013) | livré |
-| `notifications`, `alerts`, `billing`, `support`, `ai` | Capacités du pack hors pilote | — | différé |
+| `supervision` | Observabilité en lecture seule : états de connexion dérivés, activité commandes (débit, latence, taux d'échec, 7 jours), historique d'opérations, alertes calculées — aucune écriture, aucune table propre | vue dérivée (aucune entité) | livré en L8 (CC-ADR-014) |
+| `notifications`, `alerts`, `billing`, `support`, `ai` | Capacités du pack hors pilote ; AI Gateway non retenu dans le CC (évaluation DEC-013, moteur Runtime ADR-0033) | — | différé |
 
 ### Flux principaux (pilote)
 

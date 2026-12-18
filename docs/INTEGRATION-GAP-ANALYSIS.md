@@ -104,7 +104,7 @@ Base proposée : `/control/v1` (aligné sur l'exemple du pack `/control/v1/opera
 | DEC-010 | Commander possédé par Runtime ; CC = plan de contrôle | Accepté (aligné ADR-0031) |
 | DEC-011 | Pas de microservices initialement | Accepté |
 | DEC-012 | Compatibilité N/N-1 par contrat | Accepté |
-| DEC-013 | AI Gateway à évaluer | Différé (hors pilote) |
+| DEC-013 | AI Gateway à évaluer | Non retenue dans le CC (évaluation L8.2 : moteur Runtime ADR-0033, gouvernance par contrat différée) |
 | DEC-014 | Billing domaine séparé | Différé (hors pilote) |
 
 ## 9. Questions ouvertes à trancher avant Gate 1

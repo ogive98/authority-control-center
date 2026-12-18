@@ -16,6 +16,7 @@ Plan de contrôle unique de l'écosystème **AUTHORITY** : identité opérateur 
 - [CC-ADR-011](docs/adr/CC-ADR-011-entitlements-separes-affectation-versionnee.md) — entitlements séparés versionnés signés, pull agent, cycle de vie, RBAC progressif
 - [CC-ADR-012](docs/adr/CC-ADR-012-telemetrie-commandes-allowlistees.md) — télémétrie passive, commandes allowlistées signées (nonce, expiration, idempotence)
 - [CC-ADR-013](docs/adr/CC-ADR-013-registry-gouvernance-manifestes-release.md) — gouvernance registry par contrat, manifestes de release signés (artéfacts, empreinte, provenance)
+- [CC-ADR-014](docs/adr/CC-ADR-014-supervision-connexions-operations.md) — supervision en lecture seule (connexions, commandes, opérations, alertes calculées)
 
 Dossier de validation, blueprint, contrats et UX : `docs/PHASE-1-VALIDATION.md`, `docs/PHASE-2-VALIDATION.md`, `docs/blueprint/`, `docs/contracts/`, `docs/ux/`.
 
@@ -23,7 +24,7 @@ Dossier de validation, blueprint, contrats et UX : `docs/PHASE-1-VALIDATION.md`,
 
 ```
 backend/   Spring Boot 4.1.2 / Java 21 — identité opérateur MFA, audit chaîné, health (port 8081)
-frontend/  Angular 22.3.2 — connexion opérateur MFA + console : Clients, Instances (télémétrie, registre déclaré), Licences, Entitlements, Commandes, Registre, Releases, Audit, Éditions, sélecteur d'édition et vue consolidée « Toutes éditions »
+frontend/  Angular 22.3.2 — connexion opérateur MFA + console : Supervision (accueil), Clients, Instances (télémétrie, registre déclaré), Licences, Entitlements, Commandes, Registre, Releases, Audit, Éditions, sélecteur d'édition et vue consolidée « Toutes éditions »
 docs/      ADR, blueprint, contrats, UX, validations
 tools/     contrôles documentaires
 ```
@@ -81,4 +82,5 @@ CI GitHub Actions : `.github/workflows/ci.yml` (documentation, frontend, backend
 - **L5** ✅ entitlements séparés signés (affectation versionnée, pull agent, révocation), cycle de vie clients/instances, événements licence, jetons expirés, squelette RBAC (CC-ADR-011)
 - **L6** ✅ télémétrie passive (santé, version, métriques, fraîcheur), commandes allowlistées signées Ed25519 (enveloppe, nonce, expiration, idempotence, pull agent, résultat idempotent), test hors-ligne/reconnexion (CC-ADR-012)
 - **L7** ✅ gouvernance registry par contrat (déclaration agent fermée, vue agrégée, qualification de cycle de vie) et manifestes de release signés Ed25519 (édition/canal, artéfacts avec empreinte SHA-256, provenance, pull agent STABLE/BETA) — sans exécution de déploiement distant (CC-ADR-013)
-- **L8+** commander, commercial, marketplace, IA, durcissement (différés)
+- **L8** ✅ supervision en lecture seule des connexions (états dérivés, seuils de fraîcheur), commandes (débit, latence, taux d'échec, activité 7 jours) et opérations (historique, filtres risque/type), alertes calculées — read model dérivé sans nouvelle table (CC-ADR-014) ; L8.2 évaluation DEC-013 AI Gateway : non retenu dans le CC, moteur Runtime, gouvernance par contrat différée (`docs/blueprint/EVALUATION-DEC-013-AI-GATEWAY.md`)
+- **L9+** commercial (billing, marketplace, support), durcissement Gate 6 (différés)

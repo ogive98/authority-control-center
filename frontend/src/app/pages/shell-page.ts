@@ -40,6 +40,7 @@ import { EditionContext } from '../core/edition-context.service';
       </header>
 
       <nav class="cc-tabs" aria-label="Navigation principale">
+        <a routerLink="/supervision" routerLinkActive="active">Supervision</a>
         <a routerLink="/clients" routerLinkActive="active">Clients</a>
         <a routerLink="/instances" routerLinkActive="active">Instances</a>
         <a routerLink="/licences" routerLinkActive="active">Licences</a>

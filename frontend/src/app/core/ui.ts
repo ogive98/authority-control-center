@@ -188,3 +188,97 @@ export function syncAgeLabel(lastContactAt: string | null | undefined, now = Dat
   }
   return `Données synchronisées il y a ${Math.floor(hours / 24)} j`;
 }
+
+export function connectionStateTone(state: string): string {
+  switch (state) {
+    case 'ONLINE':
+      return 'ok';
+    case 'STALE':
+      return 'warn';
+    case 'OFFLINE':
+    case 'REVOKED':
+      return 'danger';
+    default:
+      return '';
+  }
+}
+
+export function healthTone(health: string): string {
+  switch (health) {
+    case 'OK':
+      return 'ok';
+    case 'DEGRADED':
+      return 'warn';
+    case 'FAILING':
+      return 'danger';
+    default:
+      return '';
+  }
+}
+
+export function severityTone(severity: string): string {
+  switch (severity) {
+    case 'CRITICAL':
+      return 'danger';
+    case 'WARN':
+      return 'warn';
+    case 'INFO':
+      return 'edition';
+    default:
+      return '';
+  }
+}
+
+export function riskTone(riskLevel: string): string {
+  switch (riskLevel) {
+    case 'L1':
+      return 'edition';
+    case 'L2':
+      return 'warn';
+    case 'L3':
+      return 'danger';
+    default:
+      return '';
+  }
+}
+
+export function fmtAgeSeconds(seconds: number | null | undefined): string {
+  if (seconds === null || seconds === undefined) {
+    return '—';
+  }
+  const s = Math.max(0, Math.round(seconds));
+  if (s < 60) {
+    return `il y a ${s} s`;
+  }
+  const minutes = Math.floor(s / 60);
+  if (minutes < 60) {
+    return `il y a ${minutes} min`;
+  }
+  const hours = Math.floor(minutes / 60);
+  if (hours < 24) {
+    return `il y a ${hours} h`;
+  }
+  return `il y a ${Math.floor(hours / 24)} j`;
+}
+
+export function fmtLatencySeconds(value: number | null | undefined): string {
+  if (value === null || value === undefined) {
+    return '—';
+  }
+  if (value < 60) {
+    return `${value.toFixed(2)} s`;
+  }
+  const minutes = Math.floor(value / 60);
+  const rest = Math.round(value - minutes * 60);
+  return `${minutes} min ${rest} s`;
+}
+
+export function fmtDurationMs(ms: number | null | undefined): string {
+  if (ms === null || ms === undefined) {
+    return '—';
+  }
+  if (ms < 1000) {
+    return `${Math.max(0, Math.round(ms))} ms`;
+  }
+  return fmtLatencySeconds(ms / 1000);
+}

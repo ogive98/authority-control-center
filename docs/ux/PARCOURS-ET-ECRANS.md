@@ -12,7 +12,7 @@
 /login                   → étape 1 : mot de passe (→ mfaRequired, mfaToken)
 /login/mfa               → étape 2 : code TOTP (session cc_session + CSRF)
 /recovery                → clé de secours → session + nouveau lot de 3 clés (affiché une fois)
-/overview                → tableau de bord (santé, KPI, alertes)
+/overview                → tableau de bord (santé, KPI, alertes) — implémenté en L8 sous `/supervision` (accueil)
 /customers               → clients de plateforme + tenants référencés
 /customers/:id           → détail client/tenant
 /instances               → instances gérées + installations + jetons d'enrôlement
@@ -26,6 +26,8 @@
 ```
 
 Les domaines différés (commander, billing, marketplace, IA, etc.) restent absents de la navigation du pilote — aucun lien mort.
+
+**Implémenté L8 (`/supervision`, libellé « Supervision »)** : lecture seule — cartes KPI encadrées (connexions avec jauge segmentée et seuils de fraîcheur, commandes avec jauge de taux d'échec et latences, opérations par risque et top types), alertes calculées colorées par sévérité, activité 7 jours en barres, table Connexions filtrable par état, table Opérations filtrable par risque/type, pagination « Charger plus », sélecteur d'édition et Actualiser.
 
 ## 2. Navigation et disposition
 

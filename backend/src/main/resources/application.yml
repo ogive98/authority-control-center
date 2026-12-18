@@ -43,3 +43,5 @@ cc:
   telemetry:
     stale-after: ${CC_TELEMETRY_STALE_AFTER:PT2M}
     offline-after: ${CC_TELEMETRY_OFFLINE_AFTER:PT5M}
+  supervision:
+    command-expiring-window: ${CC_SUPERVISION_COMMAND_EXPIRING:PT5M}

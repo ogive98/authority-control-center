@@ -506,3 +506,232 @@ details.raw summary {
   gap: 0.45rem;
   font-size: 0.88rem;
 }
+
+.kpi-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(17rem, 1fr));
+  gap: 1rem;
+}
+.metric-card {
+  background: var(--cc-surface);
+  border: 1px solid var(--cc-border);
+  border-radius: var(--cc-radius);
+  padding: 1.05rem 1.15rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.65rem;
+  min-width: 0;
+}
+.metric-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 0.5rem;
+  flex-wrap: wrap;
+}
+.metric-head h2 {
+  margin: 0;
+  font-size: 0.95rem;
+  font-weight: 600;
+}
+.metric-value {
+  font-size: 1.9rem;
+  font-weight: 650;
+  line-height: 1.05;
+  color: var(--cc-ink);
+}
+.metric-value small {
+  display: inline;
+  font-size: 0.82rem;
+  font-weight: 500;
+  color: var(--cc-muted);
+  margin-left: 0.35rem;
+}
+.meter {
+  height: 0.55rem;
+  border-radius: 999px;
+  background: #e7eef1;
+  overflow: hidden;
+  display: flex;
+}
+.meter .seg {
+  display: block;
+  height: 100%;
+}
+.meter .seg.ok {
+  background: #1e9e8f;
+}
+.meter .seg.warn {
+  background: #d99a1b;
+}
+.meter .seg.danger {
+  background: var(--cc-danger);
+}
+.meter .seg.edition {
+  background: #3b78b5;
+}
+.meter .seg.revoked {
+  background: #94a3b8;
+}
+.metric-rows {
+  display: flex;
+  flex-direction: column;
+  gap: 0.3rem;
+  font-size: 0.84rem;
+}
+.metric-row {
+  display: flex;
+  justify-content: space-between;
+  gap: 0.6rem;
+  border-top: 1px dashed #e3ebee;
+  padding-top: 0.3rem;
+}
+.metric-row:first-child {
+  border-top: 0;
+  padding-top: 0;
+}
+.metric-row > span:first-child {
+  color: var(--cc-muted);
+}
+.card-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 0.6rem;
+  flex-wrap: wrap;
+}
+.filter-row {
+  display: flex;
+  gap: 0.5rem;
+  align-items: center;
+  flex-wrap: wrap;
+}
+.filter-row label {
+  font-size: 0.72rem;
+  font-weight: 600;
+  color: var(--cc-muted);
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+.filter-row select {
+  padding: 0.4rem 0.55rem;
+  border: 1px solid var(--cc-border);
+  border-radius: var(--cc-radius);
+  background: #fff;
+  color: var(--cc-ink);
+  font: inherit;
+  font-size: 0.84rem;
+}
+.filter-row select:focus {
+  outline: none;
+  border-color: var(--cc-teal);
+  box-shadow: 0 0 0 3px rgba(14, 124, 134, 0.15);
+}
+.severity-list {
+  display: flex;
+  flex-direction: column;
+  gap: 0.45rem;
+}
+.severity-item {
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
+  flex-wrap: wrap;
+  padding: 0.55rem 0.7rem;
+  border: 1px solid var(--cc-border);
+  border-left-width: 4px;
+  border-radius: var(--cc-radius);
+  background: #fbfdfd;
+  font-size: 0.86rem;
+}
+.severity-item.CRITICAL {
+  border-left-color: var(--cc-danger);
+  background: #fdf4f2;
+}
+.severity-item.WARN {
+  border-left-color: #d99a1b;
+  background: #fffaf0;
+}
+.severity-item.INFO {
+  border-left-color: #3b78b5;
+}
+.severity-item .subject {
+  font-weight: 600;
+}
+.severity-item .when {
+  margin-left: auto;
+  color: var(--cc-muted);
+  font-size: 0.8rem;
+  white-space: nowrap;
+}
+.bars {
+  display: flex;
+  flex-direction: column;
+  gap: 0.35rem;
+}
+.bar-row {
+  display: grid;
+  grid-template-columns: 3.2rem 1fr auto;
+  gap: 0.6rem;
+  align-items: center;
+  font-size: 0.8rem;
+}
+.bar-day {
+  color: var(--cc-muted);
+  font-variant-numeric: tabular-nums;
+}
+.bar-tracks {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.bar-track {
+  height: 0.42rem;
+  background: #eef3f5;
+  border-radius: 999px;
+  overflow: hidden;
+}
+.bar {
+  display: block;
+  height: 100%;
+  border-radius: 999px;
+}
+.bar.issued {
+  background: #3b78b5;
+}
+.bar.ok {
+  background: #1e9e8f;
+}
+.bar.danger {
+  background: var(--cc-danger);
+}
+.bar-nums {
+  color: var(--cc-muted);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.bar-legend {
+  display: flex;
+  gap: 0.9rem;
+  flex-wrap: wrap;
+  align-items: center;
+  font-size: 0.8rem;
+  color: var(--cc-ink);
+}
+.bar-legend .dot {
+  display: inline-block;
+  width: 0.7rem;
+  height: 0.45rem;
+  border-radius: 999px;
+  margin-right: 0.3rem;
+  vertical-align: middle;
+}
+.bar-legend .dot.issued {
+  background: #3b78b5;
+}
+.bar-legend .dot.ok {
+  background: #1e9e8f;
+}
+.bar-legend .dot.danger {
+  background: var(--cc-danger);
+}

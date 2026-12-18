@@ -300,6 +300,119 @@ export interface ReleaseView {
   events?: ReleaseEvent[];
 }
 
+export interface SupervisionThresholds {
+  staleAfterSeconds: number;
+  offlineAfterSeconds: number;
+  commandExpiringSeconds: number;
+}
+
+export interface SupervisionConnectionSummary {
+  total: number;
+  active: number;
+  revoked: number;
+  byState: Record<string, number>;
+  byHealth: Record<string, number>;
+}
+
+export interface SupervisionDailyActivity {
+  day: string;
+  issued: number;
+  succeeded: number;
+  failed: number;
+  expired: number;
+  cancelled: number;
+}
+
+export interface SupervisionCommandSummary {
+  total: number;
+  open: number;
+  byStatus: Record<string, number>;
+  completed: number;
+  failureRatePercent?: number | null;
+  last24h: Record<string, number>;
+  averageDeliverySeconds?: number | null;
+  averageCompletionSeconds?: number | null;
+  daily: SupervisionDailyActivity[];
+}
+
+export interface SupervisionOperationSummary {
+  total: number;
+  last24h: number;
+  byRiskLevel: Record<string, number>;
+  byType: Record<string, number>;
+}
+
+export interface SupervisionAlert {
+  code: string;
+  severity: string;
+  subjectType: string;
+  subjectId: string;
+  subjectLabel: string;
+  observedAt?: string | null;
+}
+
+export interface SupervisionOverview {
+  generatedAt: string;
+  edition?: string | null;
+  thresholds: SupervisionThresholds;
+  connections: SupervisionConnectionSummary;
+  commands: SupervisionCommandSummary;
+  operations: SupervisionOperationSummary;
+  alerts: SupervisionAlert[];
+}
+
+export interface SupervisionConnection {
+  installationId: string;
+  instanceId: string;
+  instanceName: string;
+  customerName: string;
+  editionCode: string;
+  installationStatus: string;
+  state: string;
+  health: string;
+  appVersion?: string | null;
+  clockSkewMs?: number | null;
+  enrolledAt: string;
+  lastSeenAt?: string | null;
+  lastContactAt?: string | null;
+  ageSeconds?: number | null;
+  telemetryReceivedAt?: string | null;
+  registryReceivedAt?: string | null;
+}
+
+export interface SupervisionConnectionsPage {
+  generatedAt: string;
+  edition?: string | null;
+  thresholds: SupervisionThresholds;
+  items: SupervisionConnection[];
+  nextCursor?: string | null;
+}
+
+export interface SupervisionOperation {
+  id: string;
+  operationType: string;
+  targetType: string;
+  targetId: string;
+  requestedBy: string;
+  requestedAt: string;
+  reason?: string | null;
+  riskLevel: string;
+  approvalState: string;
+  executionState: string;
+  resultReference?: string | null;
+  correlationId?: string | null;
+  completedAt?: string | null;
+  editionCode?: string | null;
+  durationMs?: number | null;
+}
+
+export interface SupervisionOperationsPage {
+  generatedAt: string;
+  edition?: string | null;
+  items: SupervisionOperation[];
+  nextCursor?: string | null;
+}
+
 export interface AuditEvent {
   sequence: number;
   id: string;
@@ -609,6 +722,39 @@ export class ControlApi {
 
   revokeRelease(id: string, reason: string, stepUp: string, idempotencyKey: string): Observable<ReleaseView> {
     return this.post<ReleaseView>(`/releases/${id}/revoke`, { reason }, { stepUp, idempotencyKey });
+  }
+
+  getSupervisionOverview(edition: string | null): Observable<SupervisionOverview> {
+    return this.get<SupervisionOverview>('/supervision/overview', { edition });
+  }
+
+  listSupervisionConnections(
+    edition: string | null,
+    filters: { state?: string | null } = {},
+    cursor?: string | null,
+    limit = 50,
+  ): Observable<SupervisionConnectionsPage> {
+    return this.get<SupervisionConnectionsPage>('/supervision/connections', {
+      edition,
+      state: filters.state ?? null,
+      cursor,
+      limit,
+    });
+  }
+
+  listSupervisionOperations(
+    edition: string | null,
+    filters: { type?: string | null; riskLevel?: string | null } = {},
+    cursor?: string | null,
+    limit = 50,
+  ): Observable<SupervisionOperationsPage> {
+    return this.get<SupervisionOperationsPage>('/supervision/operations', {
+      edition,
+      type: filters.type ?? null,
+      riskLevel: filters.riskLevel ?? null,
+      cursor,
+      limit,
+    });
   }
 }
 
