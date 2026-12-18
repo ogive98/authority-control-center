@@ -26,6 +26,7 @@ class ArchitectureTest {
                         "com.authority.cc.entitlements.domain..",
                         "com.authority.cc.operations.domain..",
                         "com.authority.cc.agent.domain..",
+                        "com.authority.cc.commands.domain..",
                         "com.authority.cc.shared.crypto..",
                         "com.authority.cc.shared.audit.AuditHasher")
                 .should()

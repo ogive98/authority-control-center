@@ -14,6 +14,7 @@ Plan de contrôle unique de l'écosystème **AUTHORITY** : identité opérateur 
 - [CC-ADR-009](docs/adr/CC-ADR-009-perimetre-authority-pro-uniquement.md) — périmètre AUTHORITY PRO uniquement (superseded par CC-ADR-010)
 - [CC-ADR-010](docs/adr/CC-ADR-010-plateforme-unique-toutes-editions.md) — plateforme unique toutes éditions AUTHORITY (catalogue extensible, `edition` sur instance/licence)
 - [CC-ADR-011](docs/adr/CC-ADR-011-entitlements-separes-affectation-versionnee.md) — entitlements séparés versionnés signés, pull agent, cycle de vie, RBAC progressif
+- [CC-ADR-012](docs/adr/CC-ADR-012-telemetrie-commandes-allowlistees.md) — télémétrie passive, commandes allowlistées signées (nonce, expiration, idempotence)
 
 Dossier de validation, blueprint, contrats et UX : `docs/PHASE-1-VALIDATION.md`, `docs/PHASE-2-VALIDATION.md`, `docs/blueprint/`, `docs/contracts/`, `docs/ux/`.
 
@@ -21,7 +22,7 @@ Dossier de validation, blueprint, contrats et UX : `docs/PHASE-1-VALIDATION.md`,
 
 ```
 backend/   Spring Boot 4.1.2 / Java 21 — identité opérateur MFA, audit chaîné, health (port 8081)
-frontend/  Angular 22.3.2 — connexion opérateur MFA + console : Clients, Instances, Licences, Entitlements, Audit, Éditions, sélecteur d'édition et vue consolidée « Toutes éditions »
+frontend/  Angular 22.3.2 — connexion opérateur MFA + console : Clients, Instances (télémétrie), Licences, Entitlements, Commandes, Audit, Éditions, sélecteur d'édition et vue consolidée « Toutes éditions »
 docs/      ADR, blueprint, contrats, UX, validations
 tools/     contrôles documentaires
 ```
@@ -77,5 +78,5 @@ CI GitHub Actions : `.github/workflows/ci.yml` (documentation, frontend, backend
 
 - **L4.1** verticale pilote : clients/tenants de référence, instances, jetons d'enrôlement, licence signée Ed25519, agent passif (enrôlement, heartbeat, pull licence), révocations, audit corrélé
 - **L5** ✅ entitlements séparés signés (affectation versionnée, pull agent, révocation), cycle de vie clients/instances, événements licence, jetons expirés, squelette RBAC (CC-ADR-011)
-- **L6** observabilité, agent actif allowlisté
+- **L6** ✅ télémétrie passive (santé, version, métriques, fraîcheur), commandes allowlistées signées Ed25519 (enveloppe, nonce, expiration, idempotence, pull agent, résultat idempotent), test hors-ligne/reconnexion (CC-ADR-012)
 - **L7+** registry/releases, commander, commercial (différés)

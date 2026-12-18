@@ -1,12 +1,12 @@
 # CONTRATS `/control/v1` — proposition Gate 1
 
-- **Date** : 2026-12-18 (v0.3.0-draft — entitlements séparés, cycle de vie clients/instances)
+- **Date** : 2026-12-18 (v0.4.0-draft — télémétrie passive, commandes allowlistées signées)
 - **Spec machine** : `control-v1.openapi.yaml` (OpenAPI 3.1, versionnée dans le dépôt, test de dérive en CI au lot L3.3/L4.1).
 - **Base** : `/control/v1`. Compatibilité **N/N-1** (ajouts additifs uniquement, dépréciation annoncée). Aucun legacy (CC-ADR-009).
 
 ## 1. Conventions
 
-- **Erreurs** : RFC 9457 `application/problem+json`, `type` = `urn:authority-cc:problem:<kind>`, `code` stable (`CC.SESSION_REQUIRED`, `CC.STEP_UP_REQUIRED`, `CC.ENROLLMENT_TOKEN_INVALID`, `CC.INSTALLATION_REVOKED`, `CC.SIGNATURE_INVALID`, `CC.SIGNATURE_TIMESTAMP_SKEW`, `CC.INSTALLATION_UNKNOWN`, `CC.NOT_FOUND`, `CC.CONFLICT`, `CC.VALIDATION_FAILED`, `CC.RATE_LIMITED`…), `traceId`, `instance`, `status`, `title`, `detail` (sans secret).
+- **Erreurs** : RFC 9457 `application/problem+json`, `type` = `urn:authority-cc:problem:<kind>`, `code` stable (`CC.SESSION_REQUIRED`, `CC.STEP_UP_REQUIRED`, `CC.ENROLLMENT_TOKEN_INVALID`, `CC.INSTALLATION_REVOKED`, `CC.SIGNATURE_INVALID`, `CC.SIGNATURE_TIMESTAMP_SKEW`, `CC.INSTALLATION_UNKNOWN`, `CC.IDEMPOTENCY_REQUIRED`, `CC.COMMAND_EXPIRED`, `CC.NOT_FOUND`, `CC.CONFLICT`, `CC.VALIDATION_FAILED`, `CC.RATE_LIMITED`…), `traceId`, `instance`, `status`, `title`, `detail` (sans secret).
 - **Corrélation** : en-tête `X-Request-Id` accepté ou généré ; renvoyé dans la réponse et inscrit dans l'audit (`correlation_id`).
 - **Idempotence** : `Idempotency-Key` obligatoire sur les POST opérateur sensibles ; rejeu d'une clé connue → même résultat sans double effet.
 - **Pagination** : curseur `?cursor=…&limit=…` (défaut 25, max 100), réponse `{ items, nextCursor }`. Jamais de liste non bornée.
@@ -30,6 +30,9 @@
 | POST | `/control/v1/installations/heartbeat` | signature requête (+ mTLS L6.1) | Met à jour `last_seen_at`, version, santé, décalage ; retourne l'état courant (statut licence) |
 | GET | `/control/v1/installations/current/license` | signature requête | Licence signée courante `{ state, document | null }` (`state` ∈ `ACTIVE|GRACE|EXPIRED|REVOKED|NONE`) |
 | GET | `/control/v1/installations/current/entitlements` | signature requête | Affectation d'entitlement signée courante `{ assignment | null }` — document servi uniquement quand l'état dérivé est `ACTIVE` (`ASSIGNED`, `effectiveFrom ≤ now < expiresAt`), sinon `null` |
+| POST | `/control/v1/installations/telemetry` | signature requête | Télémétrie passive fermée `{ appVersion, health, collectedAt, components?, metrics?, clockSkewMs? }` → `{ status, receivedAt, health }` ; champs inconnus, composants/métriques invalides ou `collectedAt` hors fenêtre ±5 min → 400 |
+| GET | `/control/v1/installations/current/commands` | signature requête | Tire les commandes de l'installation : `{ commands: [{ commandId, commandType, issuedAt, expiresAt, document }] }` (≤ 20, `ISSUED → DELIVERED`, redélivrance jusqu'à expiration) |
+| POST | `/control/v1/installations/current/commands/{commandId}/result` | signature requête | Rend le résultat fermé `{ status: SUCCEEDED|FAILED, summary?, data? }` → `{ commandId, status, completedAt, replayed, result }` ; identique rejoué = 200, différent = 409, expirée = 409 `CC.COMMAND_EXPIRED`, non livrée = 409 |
 
 ### Opérateur (interne, `/control/v1/operator/**`)
 
@@ -59,6 +62,11 @@
 | GET | `/control/v1/operator/entitlements/{id}` | session | Détail + modules, limites, événements, document signé |
 | POST | `/control/v1/operator/entitlements/{id}/revoke` | session + step-up + `Idempotency-Key` | Révoque l'affectation |
 | POST | `/control/v1/operator/installations/{id}/revoke` | session + step-up + `Idempotency-Key` | Révoque l'installation |
+| GET | `/control/v1/operator/instances/{id}/telemetry` | session (`read`) | Télémétrie par installation de l'instance : `{ instanceId, staleAfterSeconds, offlineAfterSeconds, generatedAt, installations[{ installationId, freshness, lastContactAt, ageSeconds, telemetry? }] }` (`FRESH ≤ staleAfter`, `STALE ≤ offlineAfter`, sinon `OFFLINE`, `NONE` sans contact) |
+| GET | `/control/v1/operator/commands` | session (`read`) | Liste paginée des commandes (filtres `edition`, `instanceId`, `installationId`, `status`) |
+| POST | `/control/v1/operator/commands` | session + step-up + `Idempotency-Key` | Émet une commande allowlistée signée (`HEALTH_CHECK`, `SYNC_NOW`, `COLLECT_TELEMETRY`) ; L2, opération `COMMAND_ISSUE` ; expiration défaut +10 min, plafond +1 h |
+| GET | `/control/v1/operator/commands/{id}` | session (`read`) | Détail + événements + document signé |
+| POST | `/control/v1/operator/commands/{id}/cancel` | session + step-up + `Idempotency-Key` | Annule une commande `ISSUED` (L2, opération `COMMAND_CANCEL`) |
 | GET | `/control/v1/operator/audit` | session (`read`) | Liste paginée de l'audit corrélé |
 | GET | `/control/v1/operator/operations/{id}` | session | Suivi d'une opération (états, résultat) |
 
@@ -118,6 +126,36 @@ Le Runtime reste décideur final (Access) ; l'entitlement ne contient jamais de 
 - **Version unique vivante** : un seul enregistrement `ASSIGNED` par instance (index unique partiel) ; une nouvelle affectation révoque la précédente dans la même transaction (événement `SUPERSEDED`, motif « Remplacée par l'affectation vN ») et incrémente `assignmentVersion`.
 - **États dérivés** : `ACTIVE` (`ASSIGNED`, `effectiveFrom ≤ now < expiresAt`), `SCHEDULED`, `EXPIRED`, `REVOKED`, `NONE`. Seul `ACTIVE` sert le document signé à l'agent.
 - **Événements** : `ASSIGNED`, `SUPERSEDED`, `REVOKED` dans `cc_entitlement_event` (exposés sur le détail opérateur).
+
+### 3.3 Commande allowlistée (intention d'exploitation — CC-ADR-012)
+
+```json
+{
+  "v": 1,
+  "alg": "ed25519",
+  "keyId": "<id de clé>",
+  "payload": {
+    "commandId": "uuid",
+    "operationId": "uuid",
+    "agentId": "uuid",
+    "targetInstanceId": "uuid",
+    "commandType": "SYNC_NOW",
+    "schemaVersion": 1,
+    "issuedAt": "2026-…Z",
+    "expiresAt": "2026-…Z",
+    "nonce": "<aléatoire unique>",
+    "idempotencyKey": "<clé d'émission>",
+    "parameters": { "scope": "LICENSE" },
+    "policyContext": { "riskLevel": "L2", "issuedBy": "uuid", "reason": "…" }
+  },
+  "signature": "<base64url>"
+}
+```
+
+- **Allowlist fermée** : `HEALTH_CHECK` (aucun paramètre), `SYNC_NOW` (`scope` ∈ `ALL|LICENSE|ENTITLEMENTS`), `COLLECT_TELEMETRY` (`includeMetrics` booléen). Tout autre type ou paramètre est refusé — aucun shell, script ou chemin.
+- **Signature** : mêmes clés Ed25519 que licence/entitlements (`keyId` `lic-…`, clé publique `GET /control/v1/keys/license`), sur `canonical_json(payload)` ; `document_hash` = SHA-256 du payload canonique.
+- **Anti-rejeu / expiration** : `nonce` et `idempotencyKey` uniques ; seules les commandes `ISSUED|DELIVERED` non expirées sont livrées, et seulement à leur installation ; une commande échue passe `EXPIRED` (événement `EXPIRED`, audit `COMMAND_EXPIRED`) et n'est plus livrée ni acceptée.
+- **États** : `ISSUED → DELIVERED → SUCCEEDED|FAILED`, ou `EXPIRED`, `CANCELLED` (uniquement depuis `ISSUED`). Événements `ISSUED`, `DELIVERED`, `SUCCEEDED`, `FAILED`, `EXPIRED`, `CANCELLED` dans `cc_command_event` (exposés sur le détail opérateur).
 
 ## 4. Événements (contrats documentés, livraison différée — DEC-007)
 

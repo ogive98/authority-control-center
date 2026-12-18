@@ -44,6 +44,7 @@ import { EditionContext } from '../core/edition-context.service';
         <a routerLink="/instances" routerLinkActive="active">Instances</a>
         <a routerLink="/licences" routerLinkActive="active">Licences</a>
         <a routerLink="/entitlements" routerLinkActive="active">Entitlements</a>
+        <a routerLink="/commands" routerLinkActive="active">Commandes</a>
         <a routerLink="/audit" routerLinkActive="active">Audit</a>
         <a routerLink="/editions" routerLinkActive="active">Éditions</a>
       </nav>

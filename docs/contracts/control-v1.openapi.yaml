@@ -1,14 +1,16 @@
 openapi: 3.1.0
 info:
   title: AUTHORITY PRO Control Center — Control API (draft Gate 1)
-  version: 0.3.0-draft
+  version: 0.4.0-draft
   description: >
     Contrat brouillon de la verticale pilote (gate 1). Endpoints agent et opérateur
     autour de la licence, des entitlements séparés, de l'enrôlement et du heartbeat.
     Erreurs RFC 9457. Plateforme unique toutes éditions AUTHORITY (CC-ADR-010) :
     catalogue d'éditions extensible, dimension edition sur instances, licences et
     affectations d'entitlement. Entitlements : affectation versionnée signée Ed25519,
-    une seule affectation vivante par instance (CC-ADR-011).
+    une seule affectation vivante par instance (CC-ADR-011). L6 : télémétrie passive
+    fermée, fraîcheur dérivée, commandes allowlistées signées (enveloppe v1, nonce,
+    expiration, idempotence) (CC-ADR-012).
 servers:
   - url: /control/v1
 paths:
@@ -101,6 +103,67 @@ paths:
               schema: { $ref: '#/components/schemas/CurrentEntitlementResponse' }
         '401': { $ref: '#/components/responses/Problem' }
         '403': { $ref: '#/components/responses/Problem' }
+  /installations/telemetry:
+    post:
+      summary: Télémétrie passive signée d'une installation (charge utile fermée)
+      operationId: ingestTelemetry
+      security:
+        - installationSignature: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/TelemetryRequest' }
+      responses:
+        '200':
+          description: Télémétrie enregistrée (instantané upsert par installation)
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/TelemetryReceipt' }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+  /installations/current/commands:
+    get:
+      summary: Tire les commandes allowlistées signées destinées à l'installation
+      operationId: pullCommands
+      security:
+        - installationSignature: []
+      responses:
+        '200':
+          description: Commandes livrables (non expirées, ≤ 20 ; redélivrance jusqu'à expiration)
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PullCommandsResponse' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+  /installations/current/commands/{commandId}/result:
+    post:
+      summary: Rend le résultat fermé d'une commande (premier résultat gagnant, rejeu identique idempotent)
+      operationId: submitCommandResult
+      security:
+        - installationSignature: []
+      parameters:
+        - name: commandId
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/CommandResultRequest' }
+      responses:
+        '200':
+          description: Résultat accepté ou rejoué à l'identique
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/CommandResultResponse' }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
   /operator/auth/login:
     post:
       summary: Mot de passe opérateur → défi MFA
@@ -865,6 +928,147 @@ paths:
         '403': { $ref: '#/components/responses/Problem' }
         '404': { $ref: '#/components/responses/Problem' }
         '409': { $ref: '#/components/responses/Problem' }
+  /operator/instances/{instanceId}/telemetry:
+    get:
+      summary: Télémétrie passive par installation de l'instance, avec fraîcheur dérivée
+      operationId: getInstanceTelemetry
+      security:
+        - operatorSession: []
+      parameters:
+        - name: instanceId
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        '200':
+          description: Télémétrie de l'instance
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/InstanceTelemetry' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+  /operator/commands:
+    get:
+      summary: Liste paginée des commandes allowlistées (filtres optionnels)
+      operationId: listCommands
+      security:
+        - operatorSession: []
+      parameters:
+        - name: cursor
+          in: query
+          schema: { type: string }
+        - name: edition
+          in: query
+          description: Filtre par code d'édition ; absent = vue consolidée toutes éditions
+          schema: { type: string, pattern: '^[a-z][a-z0-9-]{1,29}$' }
+        - name: instanceId
+          in: query
+          schema: { type: string, format: uuid }
+        - name: installationId
+          in: query
+          schema: { type: string, format: uuid }
+        - name: status
+          in: query
+          schema: { type: string, enum: [ISSUED, DELIVERED, SUCCEEDED, FAILED, EXPIRED, CANCELLED] }
+        - name: limit
+          in: query
+          schema: { type: integer, minimum: 1, maximum: 100, default: 25 }
+      responses:
+        '200':
+          description: Commandes
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/CommandList' }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+    post:
+      summary: Émet une commande allowlistée signée (L2, step-up + Idempotency-Key)
+      operationId: issueCommand
+      security:
+        - operatorSession: []
+      parameters:
+        - name: Idempotency-Key
+          in: header
+          required: true
+          schema: { type: string }
+        - name: X-Step-Up-Code
+          in: header
+          required: true
+          schema: { type: string, pattern: '^\d{6}$' }
+        - name: X-CSRF-Token
+          in: header
+          required: true
+          schema: { type: string }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/IssueCommandRequest' }
+      responses:
+        '200':
+          description: Commande émise (ou commande existante si rejeu du même Idempotency-Key)
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Command' }
+        '400': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
+  /operator/commands/{id}:
+    get:
+      summary: Détail d'une commande (paramètres, résultat, événements, document signé)
+      operationId: getCommand
+      security:
+        - operatorSession: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        '200':
+          description: Commande
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Command' }
+        '404': { $ref: '#/components/responses/Problem' }
+  /operator/commands/{id}/cancel:
+    post:
+      summary: Annule une commande encore non livrée (L2, step-up + Idempotency-Key)
+      operationId: cancelCommand
+      security:
+        - operatorSession: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+        - name: Idempotency-Key
+          in: header
+          required: true
+          schema: { type: string }
+        - name: X-Step-Up-Code
+          in: header
+          required: true
+          schema: { type: string, pattern: '^\d{6}$' }
+        - name: X-CSRF-Token
+          in: header
+          required: true
+          schema: { type: string }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ReasonRequest' }
+      responses:
+        '200':
+          description: Commande annulée
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Command' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
   /operator/audit:
     get:
       summary: Journal d'audit chaîné (pagination par séquence décroissante)
@@ -1336,3 +1540,164 @@ components:
         metadata: { type: object, additionalProperties: true }
         correlationId: { type: string }
         hash: { type: string }
+    TelemetryComponent:
+      type: object
+      required: [name, status]
+      properties:
+        name: { type: string, pattern: '^[a-z][a-z0-9_.-]{0,39}$' }
+        status: { type: string, enum: [UP, DEGRADED, DOWN] }
+        message: { type: string, maxLength: 200 }
+    TelemetryRequest:
+      type: object
+      additionalProperties: false
+      required: [appVersion, health, collectedAt]
+      properties:
+        appVersion: { type: string, maxLength: 64 }
+        health: { type: string, enum: [OK, DEGRADED, FAILING] }
+        collectedAt: { type: string, format: date-time, description: Dans la fenêtre ±5 min de l'horloge serveur }
+        components:
+          type: array
+          maxItems: 50
+          items: { $ref: '#/components/schemas/TelemetryComponent' }
+        metrics:
+          type: object
+          maxProperties: 50
+          additionalProperties: { type: number }
+        clockSkewMs: { type: integer }
+    TelemetryReceipt:
+      type: object
+      required: [status, receivedAt, health]
+      properties:
+        status: { type: string, enum: [RECORDED] }
+        receivedAt: { type: string, format: date-time }
+        health: { type: string, enum: [OK, DEGRADED, FAILING] }
+    TelemetrySnapshot:
+      type: object
+      required: [installationId, instanceId, appVersion, health, components, metrics, collectedAt, receivedAt]
+      properties:
+        installationId: { type: string, format: uuid }
+        instanceId: { type: string, format: uuid }
+        appVersion: { type: string }
+        health: { type: string, enum: [OK, DEGRADED, FAILING] }
+        components: { type: array, items: { $ref: '#/components/schemas/TelemetryComponent' } }
+        metrics: { type: object, additionalProperties: { type: number } }
+        collectedAt: { type: string, format: date-time }
+        receivedAt: { type: string, format: date-time }
+        clockSkewMs: { type: integer, nullable: true }
+    InstallationTelemetry:
+      type: object
+      required: [installationId, installationStatus, freshness]
+      properties:
+        installationId: { type: string, format: uuid }
+        installationStatus: { type: string, enum: [ACTIVE, REVOKED] }
+        lastSeenAt: { type: string, format: date-time, nullable: true }
+        lastHealth: { type: string, nullable: true }
+        freshness: { type: string, enum: [FRESH, STALE, OFFLINE, NONE] }
+        lastContactAt: { type: string, format: date-time }
+        ageSeconds: { type: integer, format: int64 }
+        telemetry: { $ref: '#/components/schemas/TelemetrySnapshot' }
+    InstanceTelemetry:
+      type: object
+      required: [instanceId, staleAfterSeconds, offlineAfterSeconds, generatedAt, installations]
+      properties:
+        instanceId: { type: string, format: uuid }
+        staleAfterSeconds: { type: integer, format: int64 }
+        offlineAfterSeconds: { type: integer, format: int64 }
+        generatedAt: { type: string, format: date-time }
+        installations: { type: array, items: { $ref: '#/components/schemas/InstallationTelemetry' } }
+    PullCommandsResponse:
+      type: object
+      required: [commands]
+      properties:
+        commands: { type: array, items: { $ref: '#/components/schemas/DeliveredCommand' } }
+    DeliveredCommand:
+      type: object
+      required: [commandId, commandType, issuedAt, expiresAt, document]
+      properties:
+        commandId: { type: string, format: uuid }
+        commandType: { type: string, enum: [HEALTH_CHECK, SYNC_NOW, COLLECT_TELEMETRY] }
+        issuedAt: { type: string, format: date-time }
+        expiresAt: { type: string, format: date-time }
+        document: { $ref: '#/components/schemas/SignedDocument' }
+    CommandResultRequest:
+      type: object
+      additionalProperties: false
+      required: [status]
+      properties:
+        status: { type: string, enum: [SUCCEEDED, FAILED] }
+        summary: { type: string, maxLength: 500 }
+        data:
+          type: object
+          maxProperties: 30
+          additionalProperties:
+            oneOf:
+              - { type: string, maxLength: 200 }
+              - { type: boolean }
+              - { type: number }
+    CommandResultResponse:
+      type: object
+      required: [commandId, status, completedAt, replayed, result]
+      properties:
+        commandId: { type: string, format: uuid }
+        status: { type: string, enum: [SUCCEEDED, FAILED] }
+        completedAt: { type: string, format: date-time }
+        replayed: { type: boolean }
+        result: { type: object, additionalProperties: true }
+    IssueCommandRequest:
+      type: object
+      required: [installationId, commandType, reason]
+      properties:
+        installationId: { type: string, format: uuid }
+        commandType: { type: string, enum: [HEALTH_CHECK, SYNC_NOW, COLLECT_TELEMETRY] }
+        parameters:
+          type: object
+          description: >
+            HEALTH_CHECK : aucun ; SYNC_NOW : { scope?: ALL|LICENSE|ENTITLEMENTS } ;
+            COLLECT_TELEMETRY : { includeMetrics?: boolean }.
+          additionalProperties: true
+        expiresAt: { type: string, format: date-time, description: Défaut +10 min, plafond +1 h, doit être futur }
+        reason: { type: string, minLength: 8, maxLength: 500 }
+    CommandEvent:
+      type: object
+      required: [id, type, occurredAt, metadata]
+      properties:
+        id: { type: integer, format: int64 }
+        type: { type: string, enum: [ISSUED, DELIVERED, SUCCEEDED, FAILED, EXPIRED, CANCELLED] }
+        actorId: { type: string, nullable: true }
+        occurredAt: { type: string, format: date-time }
+        metadata: { type: object, additionalProperties: true }
+    Command:
+      type: object
+      required: [id, operationId, installationId, instanceId, commandType, schemaVersion, status, issuedAt, expiresAt, nonce, idempotencyKey, parameters, policyContext, keyId, documentHash, document, createdBy, createdAt]
+      properties:
+        id: { type: string, format: uuid }
+        operationId: { type: string, format: uuid }
+        installationId: { type: string, format: uuid }
+        instanceId: { type: string, format: uuid }
+        commandType: { type: string, enum: [HEALTH_CHECK, SYNC_NOW, COLLECT_TELEMETRY] }
+        schemaVersion: { type: integer, enum: [1] }
+        status: { type: string, enum: [ISSUED, DELIVERED, SUCCEEDED, FAILED, EXPIRED, CANCELLED] }
+        issuedAt: { type: string, format: date-time }
+        expiresAt: { type: string, format: date-time }
+        nonce: { type: string }
+        idempotencyKey: { type: string }
+        parameters: { type: object, additionalProperties: true }
+        policyContext: { type: object, additionalProperties: true }
+        keyId: { type: string }
+        documentHash: { type: string }
+        document: { $ref: '#/components/schemas/SignedDocument' }
+        deliveredAt: { type: string, format: date-time, nullable: true }
+        completedAt: { type: string, format: date-time, nullable: true }
+        result: { type: object, additionalProperties: true, nullable: true }
+        createdBy: { type: string, format: uuid }
+        createdAt: { type: string, format: date-time }
+        events:
+          type: array
+          description: Présent uniquement sur le détail GET /operator/commands/{id}
+          items: { $ref: '#/components/schemas/CommandEvent' }
+    CommandList:
+      type: object
+      required: [items]
+      properties:
+        items: { type: array, items: { $ref: '#/components/schemas/Command' } }
+        nextCursor: { type: string, nullable: true }

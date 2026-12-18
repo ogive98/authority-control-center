@@ -52,7 +52,10 @@ class MigrationQualificationTest {
                 "cc_role",
                 "cc_permission",
                 "cc_role_permission",
-                "cc_policy"
+                "cc_policy",
+                "cc_installation_telemetry",
+                "cc_command",
+                "cc_command_event"
             }) {
                 try (ResultSet rs = statement.executeQuery(
                         "SELECT count(*) FROM information_schema.tables WHERE table_name = '" + table + "'")) {

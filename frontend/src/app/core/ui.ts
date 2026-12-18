@@ -99,3 +99,68 @@ export function entitlementTone(state: string): string {
       return '';
   }
 }
+
+export function freshnessTone(freshness: string): string {
+  switch (freshness) {
+    case 'FRESH':
+      return 'ok';
+    case 'STALE':
+      return 'warn';
+    case 'OFFLINE':
+      return 'danger';
+    default:
+      return '';
+  }
+}
+
+export function componentTone(status: string): string {
+  switch (status) {
+    case 'UP':
+      return 'ok';
+    case 'DEGRADED':
+      return 'warn';
+    case 'DOWN':
+      return 'danger';
+    default:
+      return '';
+  }
+}
+
+export function commandTone(status: string): string {
+  switch (status) {
+    case 'SUCCEEDED':
+      return 'ok';
+    case 'ISSUED':
+    case 'DELIVERED':
+      return 'edition';
+    case 'FAILED':
+    case 'EXPIRED':
+    case 'CANCELLED':
+      return 'danger';
+    default:
+      return '';
+  }
+}
+
+export function syncAgeLabel(lastContactAt: string | null | undefined, now = Date.now()): string {
+  if (!lastContactAt) {
+    return 'Aucune donnée synchronisée';
+  }
+  const t = new Date(lastContactAt).getTime();
+  if (Number.isNaN(t)) {
+    return 'Aucune donnée synchronisée';
+  }
+  const seconds = Math.max(0, Math.round((now - t) / 1000));
+  if (seconds < 60) {
+    return `Données synchronisées il y a ${seconds} s`;
+  }
+  const minutes = Math.floor(seconds / 60);
+  if (minutes < 60) {
+    return `Données synchronisées il y a ${minutes} min`;
+  }
+  const hours = Math.floor(minutes / 60);
+  if (hours < 24) {
+    return `Données synchronisées il y a ${hours} h`;
+  }
+  return `Données synchronisées il y a ${Math.floor(hours / 24)} j`;
+}

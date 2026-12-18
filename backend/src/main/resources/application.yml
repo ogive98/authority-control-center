@@ -37,3 +37,9 @@ cc:
     cookie-secure: ${CC_COOKIE_SECURE:false}
     enrollment-token-ttl: PT24H
     agent-clock-skew: PT5M
+  agent:
+    command-default-ttl: ${CC_COMMAND_DEFAULT_TTL:PT10M}
+    command-max-ttl: ${CC_COMMAND_MAX_TTL:PT1H}
+  telemetry:
+    stale-after: ${CC_TELEMETRY_STALE_AFTER:PT2M}
+    offline-after: ${CC_TELEMETRY_OFFLINE_AFTER:PT5M}

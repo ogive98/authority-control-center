@@ -41,6 +41,14 @@
 | `cc_installation` | `id`, `instance_id`, `public_key_spki`, `key_algorithm` (`ed25519`), `certificate_fingerprint` (si mTLS), `status` (`ACTIVE|REVOKED`), `enrolled_at`, `revoked_at`, `revocation_reason` | identité d'agent par installation ; secret de signature unique |
 | `cc_enrollment_token` | `id`, `customer_id`, `instance_id` (nullable), `label`, `kind`, `token_hash` (SHA-256), `expires_at`, `consumed_at`, `revoked_at`, `created_by`, `created_at` | jeton montré une seule fois ; hash jamais exposé |
 | `cc_instance_heartbeat` (optionnel, rétention courte) | `id`, `instance_id`, `received_at`, `app_version`, `health`, `clock_skew_ms` | peut se réduire à la mise à jour de `last_seen_at` en V1 |
+| `cc_installation_telemetry` (V5) | `installation_id` (PK, ref `cc_installation`), `instance_id`, `app_version`, `health` (`OK|DEGRADED|FAILING`), `components` (jsonb), `metrics` (jsonb), `collected_at`, `received_at`, `clock_skew_ms` | un instantané par installation (upsert) ; fraîcheur dérivée du dernier contact (`last_seen_at`/`received_at`) ; implémenté V5 (CC-ADR-012) |
+
+### 2.3 bis Commandes allowlistées (`commands`, V5)
+
+| Table | Colonnes clés | Contraintes / notes |
+|---|---|---|
+| `cc_command` | `id`, `operation_id`, `installation_id`, `instance_id`, `command_type`, `schema_version` (=1), `issued_at`, `expires_at`, `nonce` (unique), `idempotency_key` (unique), `parameters` (jsonb), `policy_context` (jsonb), `key_id`, `document` (jsonb), `document_hash`, `status` (`ISSUED|DELIVERED|SUCCEEDED|FAILED|EXPIRED|CANCELLED`), `delivered_at`, `completed_at`, `result` (jsonb), `created_by`, `created_at` | enveloppe signée Ed25519 (12 champs de payload) ; allowlist `HEALTH_CHECK|SYNC_NOW|COLLECT_TELEMETRY` ; index partiel `(expires_at)` sur les statuts ouverts |
+| `cc_command_event` | `id` (identity), `command_id`, `event_type` (`ISSUED|DELIVERED|SUCCEEDED|FAILED|EXPIRED|CANCELLED`), `actor_id`, `occurred_at`, `metadata` (jsonb) | journal par commande, exposé sur le détail opérateur (CC-ADR-012) |
 
 États : `managed_instance.status` — `PENDING → ACTIVE → REVOKED|DISABLED` ; `installation.status` — `ACTIVE → REVOKED` ; jeton — `ACTIVE → USED|EXPIRED|REVOKED`.
 
@@ -87,4 +95,4 @@
 
 ## 4. Évolution (hors pilote)
 
-`remote_agent` (identité d'agent étendue), `deployment`, `command` (enveloppes signées, nonce, idempotency_key), `registry_component`, `release_manifest`, `notification` — tables ajoutées par lots, jamais par refonte (expand/contract).
+`remote_agent` (identité d'agent étendue), `deployment`, `registry_component`, `release_manifest`, `notification` — tables ajoutées par lots, jamais par refonte (expand/contract). (`command` est livré en V5 via `cc_command`/`cc_command_event`, CC-ADR-012.)

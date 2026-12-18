@@ -41,13 +41,16 @@ public class SecurityConfig {
                                 "/control/v1/operator/auth/mfa/verify",
                                 "/control/v1/operator/auth/recovery",
                                 "/control/v1/installations/enroll",
-                                "/control/v1/installations/heartbeat")
+                                "/control/v1/installations/heartbeat",
+                                "/control/v1/installations/telemetry",
+                                "/control/v1/installations/current/commands/*/result")
                         .permitAll()
                         .requestMatchers(
                                 HttpMethod.GET,
                                 "/control/v1/keys/license",
                                 "/control/v1/installations/current/license",
-                                "/control/v1/installations/current/entitlements")
+                                "/control/v1/installations/current/entitlements",
+                                "/control/v1/installations/current/commands")
                         .permitAll()
                         .anyRequest()
                         .authenticated())

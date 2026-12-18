@@ -143,6 +143,76 @@ export interface EntitlementView {
   events?: EntitlementEvent[];
 }
 
+export interface TelemetryComponent {
+  name: string;
+  status: string;
+  message?: string | null;
+}
+
+export interface TelemetrySnapshot {
+  installationId: string;
+  instanceId: string;
+  appVersion: string;
+  health: string;
+  components: TelemetryComponent[];
+  metrics: Record<string, number>;
+  collectedAt: string;
+  receivedAt: string;
+  clockSkewMs?: number | null;
+}
+
+export interface InstallationTelemetry {
+  installationId: string;
+  installationStatus: string;
+  lastSeenAt?: string | null;
+  lastHealth?: string | null;
+  freshness: 'FRESH' | 'STALE' | 'OFFLINE' | 'NONE';
+  lastContactAt?: string | null;
+  ageSeconds?: number | null;
+  telemetry?: TelemetrySnapshot | null;
+}
+
+export interface InstanceTelemetryView {
+  instanceId: string;
+  staleAfterSeconds: number;
+  offlineAfterSeconds: number;
+  generatedAt: string;
+  installations: InstallationTelemetry[];
+}
+
+export interface CommandEvent {
+  id: number;
+  type: string;
+  actorId?: string | null;
+  occurredAt: string;
+  metadata: Record<string, unknown>;
+}
+
+export interface CommandView {
+  id: string;
+  operationId: string;
+  installationId: string;
+  instanceId: string;
+  commandType: string;
+  schemaVersion: number;
+  status: string;
+  issuedAt: string;
+  expiresAt: string;
+  nonce: string;
+  idempotencyKey: string;
+  parameters: Record<string, unknown>;
+  policyContext: Record<string, unknown>;
+  keyId: string;
+  documentHash: string;
+  document: SignedDocument;
+  deliveredAt?: string | null;
+  completedAt?: string | null;
+  result?: Record<string, unknown> | null;
+  createdBy: string;
+  createdAt: string;
+  events?: CommandEvent[];
+}
+
 export interface AuditEvent {
   sequence: number;
   id: string;
@@ -331,6 +401,48 @@ export class ControlApi {
 
   revokeEntitlement(id: string, reason: string, stepUp: string, idempotencyKey: string): Observable<EntitlementView> {
     return this.post<EntitlementView>(`/entitlements/${id}/revoke`, { reason }, { stepUp, idempotencyKey });
+  }
+
+  getInstanceTelemetry(instanceId: string): Observable<InstanceTelemetryView> {
+    return this.get<InstanceTelemetryView>(`/instances/${instanceId}/telemetry`);
+  }
+
+  listCommands(
+    edition: string | null,
+    filters: { instanceId?: string | null; installationId?: string | null; status?: string | null } = {},
+    cursor?: string | null,
+    limit = 50,
+  ): Observable<Page<CommandView>> {
+    return this.get<Page<CommandView>>('/commands', {
+      edition,
+      instanceId: filters.instanceId ?? null,
+      installationId: filters.installationId ?? null,
+      status: filters.status ?? null,
+      cursor,
+      limit,
+    });
+  }
+
+  getCommand(id: string): Observable<CommandView> {
+    return this.get<CommandView>(`/commands/${id}`);
+  }
+
+  issueCommand(
+    body: {
+      installationId: string;
+      commandType: string;
+      parameters?: Record<string, unknown>;
+      expiresAt?: string;
+      reason: string;
+    },
+    stepUp: string,
+    idempotencyKey: string,
+  ): Observable<CommandView> {
+    return this.post<CommandView>('/commands', body, { stepUp, idempotencyKey });
+  }
+
+  cancelCommand(id: string, reason: string, stepUp: string, idempotencyKey: string): Observable<CommandView> {
+    return this.post<CommandView>(`/commands/${id}/cancel`, { reason }, { stepUp, idempotencyKey });
   }
 
   listAudit(cursor?: string | null, limit = 50): Observable<Page<AuditEvent>> {

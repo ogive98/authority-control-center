@@ -1,10 +1,12 @@
 import { Component, computed, effect, inject, signal, untracked } from '@angular/core';
 import { FormsModule } from '@angular/forms';
-import { Router } from '@angular/router';
+import { Router, RouterLink } from '@angular/router';
 import {
   ControlApi,
   Customer,
   Edition,
+  InstallationTelemetry,
+  InstanceTelemetryView,
   InstanceView,
   IssuedTokenView,
   newIdempotencyKey,
@@ -12,12 +14,15 @@ import {
 import { AuthService, problemMessage } from '../core/auth.service';
 import { EditionContext } from '../core/edition-context.service';
 import {
+  componentTone,
   fmtDate,
   fmtDateTime,
+  freshnessTone,
   installationTone,
   instanceTone,
   isUnauthorized,
   shortId,
+  syncAgeLabel,
   tokenTone,
 } from '../core/ui';
 
@@ -49,7 +54,7 @@ const EMPTY_SECURE: SecureForm = { reason: '', stepUp: '' };
 
 @Component({
   selector: 'cc-instances-page',
-  imports: [FormsModule],
+  imports: [FormsModule, RouterLink],
   template: `
     <section class="ops-head">
       <div>
@@ -244,6 +249,9 @@ const EMPTY_SECURE: SecureForm = { reason: '', stepUp: '' };
             </p>
           </div>
           <div class="ops-actions">
+            <a class="btn ghost small" [routerLink]="['/commands']" [queryParams]="{ instanceId: d.id }">
+              Commandes
+            </a>
             <button class="btn ghost small" type="button" (click)="close()">Fermer</button>
           </div>
         </div>
@@ -540,6 +548,88 @@ const EMPTY_SECURE: SecureForm = { reason: '', stepUp: '' };
             </div>
           </form>
         }
+
+        <h3>Télémétrie ({{ telemetry()?.installations?.length ?? 0 }})</h3>
+        @if (telemetry(); as t) {
+          @for (row of t.installations; track row.installationId) {
+            @if (row.freshness === 'OFFLINE') {
+              <p class="alert error" role="status">
+                Hors ligne — {{ syncAgeLabel(row.lastContactAt) }}.
+              </p>
+            }
+          }
+          @if (t.installations.length === 0) {
+            <p class="empty">Aucune installation enrôlée.</p>
+          } @else {
+            <div class="table-wrap">
+              <table class="ops-table">
+                <thead>
+                  <tr>
+                    <th>Installation</th>
+                    <th>Fraîcheur</th>
+                    <th>Dernière synchro</th>
+                    <th>Version / Santé</th>
+                    <th>Composants</th>
+                    <th>Métriques</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  @for (row of t.installations; track row.installationId) {
+                    <tr>
+                      <td>
+                        <strong>{{ hostnameOf(row.installationId) }}</strong>
+                        <div class="mono muted small">{{ shortId(row.installationId) }}</div>
+                      </td>
+                      <td>
+                        <span [class]="badgeClass(freshnessTone(row.freshness))">{{ row.freshness }}</span>
+                        <div class="small muted">{{ syncAgeLabel(row.lastContactAt) }}</div>
+                      </td>
+                      <td>{{ fmtDateTime(row.lastContactAt) }}</td>
+                      <td>
+                        @if (row.telemetry; as snap) {
+                          <div>{{ snap.appVersion }} · {{ snap.health }}</div>
+                          <div class="small muted">collecté {{ fmtDateTime(snap.collectedAt) }}</div>
+                        } @else {
+                          <span class="muted">—</span>
+                        }
+                      </td>
+                      <td>
+                        @if (row.telemetry && row.telemetry.components.length > 0) {
+                          <div class="chips">
+                            @for (comp of row.telemetry.components; track comp.name) {
+                              <span [class]="badgeClass(componentTone(comp.status))" [attr.title]="comp.message || ''">
+                                {{ comp.name }} · {{ comp.status }}
+                              </span>
+                            }
+                          </div>
+                        } @else {
+                          <span class="muted">—</span>
+                        }
+                      </td>
+                      <td>
+                        @if (row.telemetry && metricEntries(row).length > 0) {
+                          <div class="chips">
+                            @for (m of metricEntries(row); track m[0]) {
+                              <span class="badge">{{ m[0] }} = {{ m[1] }}</span>
+                            }
+                          </div>
+                        } @else {
+                          <span class="muted">—</span>
+                        }
+                      </td>
+                    </tr>
+                  }
+                </tbody>
+              </table>
+            </div>
+            <p class="hint">
+              Fraîcheur dérivée du dernier contact (heartbeat ou télémétrie) : FRESH ≤ {{ t.staleAfterSeconds }} s,
+              STALE ≤ {{ t.offlineAfterSeconds }} s, sinon OFFLINE.
+            </p>
+          }
+        } @else {
+          <p class="empty">{{ telemetryLoading() ? 'Chargement…' : 'Aucune télémétrie chargée.' }}</p>
+        }
       </section>
     }
   `,
@@ -559,6 +649,8 @@ export class InstancesPage {
   readonly customers = signal<Customer[]>([]);
   readonly detail = signal<InstanceView | null>(null);
   readonly issuedToken = signal<IssuedTokenView | null>(null);
+  readonly telemetry = signal<InstanceTelemetryView | null>(null);
+  readonly telemetryLoading = signal(false);
 
   readonly createForm = signal<CreateForm>({ ...EMPTY_CREATE });
   readonly tokenForm = signal<SecureForm>({ ...EMPTY_SECURE });
@@ -581,6 +673,9 @@ export class InstancesPage {
   protected readonly instanceTone = instanceTone;
   protected readonly tokenTone = tokenTone;
   protected readonly installationTone = installationTone;
+  protected readonly freshnessTone = freshnessTone;
+  protected readonly componentTone = componentTone;
+  protected readonly syncAgeLabel = syncAgeLabel;
 
   constructor() {
     effect(() => {
@@ -617,6 +712,15 @@ export class InstancesPage {
 
   activeInstallations(i: InstanceView): number {
     return i.installations.filter((x) => x.status === 'ACTIVE').length;
+  }
+
+  hostnameOf(installationId: string): string {
+    const inst = this.detail()?.installations.find((x) => x.id === installationId);
+    return inst?.hostname || shortId(installationId);
+  }
+
+  metricEntries(row: InstallationTelemetry): [string, number][] {
+    return Object.entries(row.telemetry?.metrics ?? {});
   }
 
   patchCreate(field: keyof CreateForm, value: string): void {
@@ -776,14 +880,19 @@ export class InstancesPage {
     this.installationTarget.set(null);
     this.statusAction.set(null);
     this.issuedToken.set(null);
+    this.telemetry.set(null);
     this.api.getInstance(id).subscribe({
-      next: (instance) => this.detail.set(instance),
+      next: (instance) => {
+        this.detail.set(instance);
+        this.loadTelemetry(id);
+      },
       error: (err) => this.fail(err),
     });
   }
 
   close(): void {
     this.detail.set(null);
+    this.telemetry.set(null);
     this.issuedToken.set(null);
     this.tokenTarget.set(null);
     this.installationTarget.set(null);
@@ -798,6 +907,21 @@ export class InstancesPage {
     this.api.getInstance(d.id).subscribe({
       next: (instance) => this.detail.set(instance),
       error: (err) => this.fail(err),
+    });
+    this.loadTelemetry(d.id);
+  }
+
+  loadTelemetry(instanceId: string): void {
+    this.telemetryLoading.set(true);
+    this.api.getInstanceTelemetry(instanceId).subscribe({
+      next: (view) => {
+        this.telemetry.set(view);
+        this.telemetryLoading.set(false);
+      },
+      error: (err) => {
+        this.telemetryLoading.set(false);
+        this.fail(err);
+      },
     });
   }
 

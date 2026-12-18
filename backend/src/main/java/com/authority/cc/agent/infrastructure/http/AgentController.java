@@ -3,6 +3,8 @@ package com.authority.cc.agent.infrastructure.http;
 import com.authority.cc.agent.application.AgentService;
 import com.authority.cc.agent.application.AgentService.EnrollResult;
 import com.authority.cc.agent.application.AgentService.HeartbeatResult;
+import com.authority.cc.agent.application.TelemetryService;
+import com.authority.cc.agent.application.TelemetryService.TelemetryResult;
 import com.authority.cc.entitlements.application.EntitlementService.CurrentEntitlement;
 import com.authority.cc.instances.domain.Installation;
 import com.authority.cc.licensing.application.LicenseService.CurrentLicense;
@@ -26,9 +28,11 @@ import org.springframework.web.bind.annotation.RestController;
 public class AgentController {
 
     private final AgentService agent;
+    private final TelemetryService telemetry;
 
-    public AgentController(AgentService agent) {
+    public AgentController(AgentService agent, TelemetryService telemetry) {
         this.agent = agent;
+        this.telemetry = telemetry;
     }
 
     @PostMapping("/enroll")
@@ -48,6 +52,13 @@ public class AgentController {
             @RequestBody(required = false) byte[] rawBody, HttpServletRequest http) {
         Installation installation = agent.authenticate(http, rawBody);
         return agent.heartbeat(installation, rawBody);
+    }
+
+    @PostMapping("/telemetry")
+    public TelemetryResult ingestTelemetry(
+            @RequestBody(required = false) byte[] rawBody, HttpServletRequest http) {
+        Installation installation = agent.authenticate(http, rawBody);
+        return telemetry.record(installation, rawBody);
     }
 
     @GetMapping("/current/license")
