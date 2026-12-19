@@ -735,3 +735,20 @@ details.raw summary {
 .bar-legend .dot.danger {
   background: var(--cc-danger);
 }
+
+.action-box {
+  border: 1px solid var(--cc-border);
+  border-left: 3px solid var(--cc-teal);
+  border-radius: var(--cc-radius);
+  padding: 0.9rem 1rem;
+  background: #f8fbfb;
+  display: flex;
+  flex-direction: column;
+  gap: 0.65rem;
+}
+.action-box p.hint {
+  margin: 0;
+  color: var(--cc-muted);
+  font-size: 0.85rem;
+  line-height: 1.45;
+}

@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: AUTHORITY PRO Control Center — Control API (draft Gate 1)
-  version: 0.6.0-draft
+  version: 0.7.0-draft
   description: >
     Contrat brouillon de la verticale pilote (gate 1). Endpoints agent et opérateur
     autour de la licence, des entitlements séparés, de l'enrôlement et du heartbeat.
@@ -18,6 +18,10 @@ info:
     dérivée des connexions (états ONLINE/STALE/OFFLINE/NEVER/REVOKED), de
     l'activité des commandes (débit, latence, taux d'échec, 7 jours) et des
     opérations, avec alertes calculées ; aucune écriture, aucune table propre.
+    L9.1 : facturation autonome séparée du métier ERP (DEC-014, CC-ADR-015) —
+    offres et tarifs, abonnements, factures (brouillon/émise/payée/annulée),
+    encaissements manuels sans connecteur de paiement, tableau de bord
+    MRR/ARR/encours/taux d'encaissement/activité 6 mois.
 servers:
   - url: /control/v1
 paths:
@@ -1434,6 +1438,426 @@ paths:
                   items: { type: array, items: { $ref: '#/components/schemas/AuditEvent' } }
                   nextCursor: { type: string, nullable: true }
         '401': { $ref: '#/components/responses/Problem' }
+  /operator/billing/overview:
+    get:
+      summary: Synthèse de facturation (MRR/ARR, factures, encours, encaissements, activité 6 mois)
+      operationId: getBillingOverview
+      security:
+        - operatorSession: []
+      parameters:
+        - name: edition
+          in: query
+          description: Filtre par code d'édition (offres/abonnements/factures de l'édition ou globaux) ; absent = vue consolidée
+          schema: { type: string, pattern: '^[a-z][a-z0-9-]{1,29}$' }
+      responses:
+        '200':
+          description: Synthèse commerciale (lecture seule)
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/BillingOverview' }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+  /operator/billing/plans:
+    get:
+      summary: Offres et tarifs paginés (createdAt décroissant)
+      operationId: listBillingPlans
+      security:
+        - operatorSession: []
+      parameters:
+        - name: edition
+          in: query
+          schema: { type: string, pattern: '^[a-z][a-z0-9-]{1,29}$' }
+        - name: status
+          in: query
+          schema: { type: string, enum: [ACTIVE, RETIRED] }
+        - name: cursor
+          in: query
+          description: Curseur composite opaque "instant|uuid"
+          schema: { type: string }
+        - name: limit
+          in: query
+          schema: { type: integer, minimum: 1, maximum: 100, default: 50 }
+      responses:
+        '200':
+          description: Offres paginées
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/BillingPlansPage' }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+    post:
+      summary: Crée une offre commerciale (L1, idempotent via Idempotency-Key)
+      operationId: createBillingPlan
+      security:
+        - operatorSession: []
+      parameters:
+        - name: Idempotency-Key
+          in: header
+          required: true
+          schema: { type: string }
+        - name: X-Step-Up-Code
+          in: header
+          required: true
+          schema: { type: string, pattern: '^\d{6}$' }
+        - name: X-CSRF-Token
+          in: header
+          required: true
+          schema: { type: string }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/CreateBillingPlanRequest' }
+      responses:
+        '200':
+          description: Offre créée (ou existante si rejeu du même Idempotency-Key)
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/BillingPlan' }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
+  /operator/billing/plans/{id}/retire:
+    post:
+      summary: Retire une offre active (L2, step-up + Idempotency-Key)
+      operationId: retireBillingPlan
+      security:
+        - operatorSession: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+        - name: Idempotency-Key
+          in: header
+          required: true
+          schema: { type: string }
+        - name: X-Step-Up-Code
+          in: header
+          required: true
+          schema: { type: string, pattern: '^\d{6}$' }
+        - name: X-CSRF-Token
+          in: header
+          required: true
+          schema: { type: string }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ReasonRequest' }
+      responses:
+        '200':
+          description: Offre retirée
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/BillingPlan' }
+        '400': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
+  /operator/billing/subscriptions:
+    get:
+      summary: Abonnements paginés (createdAt décroissant)
+      operationId: listBillingSubscriptions
+      security:
+        - operatorSession: []
+      parameters:
+        - name: edition
+          in: query
+          schema: { type: string, pattern: '^[a-z][a-z0-9-]{1,29}$' }
+        - name: customerId
+          in: query
+          schema: { type: string, format: uuid }
+        - name: status
+          in: query
+          schema: { type: string, enum: [ACTIVE, ENDED] }
+        - name: cursor
+          in: query
+          description: Curseur composite opaque "instant|uuid"
+          schema: { type: string }
+        - name: limit
+          in: query
+          schema: { type: integer, minimum: 1, maximum: 100, default: 50 }
+      responses:
+        '200':
+          description: Abonnements paginés
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/BillingSubscriptionsPage' }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+    post:
+      summary: Crée un abonnement (L2, step-up + Idempotency-Key)
+      operationId: createBillingSubscription
+      security:
+        - operatorSession: []
+      parameters:
+        - name: Idempotency-Key
+          in: header
+          required: true
+          schema: { type: string }
+        - name: X-Step-Up-Code
+          in: header
+          required: true
+          schema: { type: string, pattern: '^\d{6}$' }
+        - name: X-CSRF-Token
+          in: header
+          required: true
+          schema: { type: string }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/CreateBillingSubscriptionRequest' }
+      responses:
+        '200':
+          description: Abonnement créé
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/BillingSubscription' }
+        '400': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
+  /operator/billing/subscriptions/{id}/end:
+    post:
+      summary: Résilie un abonnement actif (L2, step-up + Idempotency-Key)
+      operationId: endBillingSubscription
+      security:
+        - operatorSession: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+        - name: Idempotency-Key
+          in: header
+          required: true
+          schema: { type: string }
+        - name: X-Step-Up-Code
+          in: header
+          required: true
+          schema: { type: string, pattern: '^\d{6}$' }
+        - name: X-CSRF-Token
+          in: header
+          required: true
+          schema: { type: string }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ReasonRequest' }
+      responses:
+        '200':
+          description: Abonnement résilié
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/BillingSubscription' }
+        '400': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
+  /operator/billing/invoices:
+    get:
+      summary: Factures paginées (createdAt décroissant, retard dérivé)
+      operationId: listBillingInvoices
+      security:
+        - operatorSession: []
+      parameters:
+        - name: edition
+          in: query
+          schema: { type: string, pattern: '^[a-z][a-z0-9-]{1,29}$' }
+        - name: customerId
+          in: query
+          schema: { type: string, format: uuid }
+        - name: status
+          in: query
+          schema: { type: string, enum: [DRAFT, ISSUED, PAID, VOID] }
+        - name: overdue
+          in: query
+          schema: { type: boolean }
+        - name: cursor
+          in: query
+          description: Curseur composite opaque "instant|uuid"
+          schema: { type: string }
+        - name: limit
+          in: query
+          schema: { type: integer, minimum: 1, maximum: 100, default: 50 }
+      responses:
+        '200':
+          description: Factures paginées (sans historique des paiements)
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/BillingInvoicesPage' }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+    post:
+      summary: Génère un brouillon de facture pour un abonnement et une période (L2, step-up + Idempotency-Key)
+      operationId: createBillingInvoice
+      security:
+        - operatorSession: []
+      parameters:
+        - name: Idempotency-Key
+          in: header
+          required: true
+          schema: { type: string }
+        - name: X-Step-Up-Code
+          in: header
+          required: true
+          schema: { type: string, pattern: '^\d{6}$' }
+        - name: X-CSRF-Token
+          in: header
+          required: true
+          schema: { type: string }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/CreateBillingInvoiceRequest' }
+      responses:
+        '200':
+          description: Brouillon généré (numéro INV-AAAA-%06d)
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/BillingInvoice' }
+        '400': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
+  /operator/billing/invoices/{id}:
+    get:
+      summary: Détail d'une facture avec historique des paiements
+      operationId: getBillingInvoice
+      security:
+        - operatorSession: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        '200':
+          description: Facture et paiements
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/BillingInvoice' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+  /operator/billing/invoices/{id}/issue:
+    post:
+      summary: Émet une facture brouillon (L2, step-up + Idempotency-Key)
+      operationId: issueBillingInvoice
+      security:
+        - operatorSession: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+        - name: Idempotency-Key
+          in: header
+          required: true
+          schema: { type: string }
+        - name: X-Step-Up-Code
+          in: header
+          required: true
+          schema: { type: string, pattern: '^\d{6}$' }
+        - name: X-CSRF-Token
+          in: header
+          required: true
+          schema: { type: string }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/IssueBillingInvoiceRequest' }
+      responses:
+        '200':
+          description: Facture émise (échéance explicite ou +30 jours par défaut)
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/BillingInvoice' }
+        '400': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
+  /operator/billing/invoices/{id}/void:
+    post:
+      summary: Annule une facture brouillon ou émise sans paiement (L2, step-up + Idempotency-Key)
+      operationId: voidBillingInvoice
+      security:
+        - operatorSession: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+        - name: Idempotency-Key
+          in: header
+          required: true
+          schema: { type: string }
+        - name: X-Step-Up-Code
+          in: header
+          required: true
+          schema: { type: string, pattern: '^\d{6}$' }
+        - name: X-CSRF-Token
+          in: header
+          required: true
+          schema: { type: string }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ReasonRequest' }
+      responses:
+        '200':
+          description: Facture annulée (la période est libérée)
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/BillingInvoice' }
+        '400': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
+  /operator/billing/invoices/{id}/payments:
+    post:
+      summary: Enregistre un encaissement manuel sur une facture émise (L2, step-up + Idempotency-Key)
+      operationId: recordBillingPayment
+      security:
+        - operatorSession: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+        - name: Idempotency-Key
+          in: header
+          required: true
+          schema: { type: string }
+        - name: X-Step-Up-Code
+          in: header
+          required: true
+          schema: { type: string, pattern: '^\d{6}$' }
+        - name: X-CSRF-Token
+          in: header
+          required: true
+          schema: { type: string }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/RecordBillingPaymentRequest' }
+      responses:
+        '200':
+          description: Facture mise à jour (paiement partiel ou PAID si solde nul)
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/BillingInvoice' }
+        '400': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
 components:
   securitySchemes:
     operatorSession:
@@ -2366,3 +2790,264 @@ components:
           type: array
           items: { $ref: '#/components/schemas/SupervisionOperation' }
         nextCursor: { type: string, nullable: true }
+    BillingRenewalRevenue:
+      type: object
+      required: [currency, mrrMinor, arrMinor, activeSubscriptions, monthlySubscriptions, yearlySubscriptions]
+      properties:
+        currency: { type: string, pattern: '^[A-Z]{3}$' }
+        mrrMinor: { type: integer, format: int64 }
+        arrMinor: { type: integer, format: int64 }
+        activeSubscriptions: { type: integer }
+        monthlySubscriptions: { type: integer }
+        yearlySubscriptions: { type: integer }
+    BillingCurrencyBalance:
+      type: object
+      required: [currency, invoicedMinor, paidMinor, outstandingMinor, overdueMinor]
+      properties:
+        currency: { type: string, pattern: '^[A-Z]{3}$' }
+        invoicedMinor: { type: integer, format: int64 }
+        paidMinor: { type: integer, format: int64 }
+        outstandingMinor: { type: integer, format: int64 }
+        overdueMinor: { type: integer, format: int64 }
+        collectionRatePercent: { type: number, nullable: true, description: 'Absent si aucun montant facturé' }
+    BillingRecentPayment:
+      type: object
+      required: [id, invoiceId, invoiceNumber, customerName, amountMinor, currency, method, receivedOn, recordedAt]
+      properties:
+        id: { type: string, format: uuid }
+        invoiceId: { type: string, format: uuid }
+        invoiceNumber: { type: string }
+        customerName: { type: string }
+        amountMinor: { type: integer, format: int64 }
+        currency: { type: string, pattern: '^[A-Z]{3}$' }
+        method: { type: string, enum: [BANK_TRANSFER, CASH, CHECK, OTHER] }
+        receivedOn: { type: string, format: date }
+        recordedAt: { type: string, format: date-time }
+    BillingCurrencyPayment:
+      type: object
+      required: [currency, count, totalMinor]
+      properties:
+        currency: { type: string, pattern: '^[A-Z]{3}$' }
+        count: { type: integer }
+        totalMinor: { type: integer, format: int64 }
+    BillingMonthlyActivity:
+      type: object
+      required: [month, currency, invoiceCount, invoicedMinor, paidMinor]
+      properties:
+        month: { type: string, pattern: '^\d{4}-\d{2}$' }
+        currency: { type: string, pattern: '^[A-Z]{3}$' }
+        invoiceCount: { type: integer }
+        invoicedMinor: { type: integer, format: int64, description: 'Total TTC des factures ISSUED/PAID émises dans le mois (UTC)' }
+        paidMinor: { type: integer, format: int64, description: 'Paiements reçus dans le mois (UTC)' }
+    BillingOverview:
+      type: object
+      required: [generatedAt, revenue, plans, subscriptions, invoices, payments, monthly]
+      properties:
+        generatedAt: { type: string, format: date-time }
+        edition: { type: string, nullable: true }
+        revenue:
+          type: array
+          items: { $ref: '#/components/schemas/BillingRenewalRevenue' }
+        plans:
+          type: object
+          required: [total, active, retired]
+          properties:
+            total: { type: integer }
+            active: { type: integer }
+            retired: { type: integer }
+        subscriptions:
+          type: object
+          required: [total, active, ended]
+          properties:
+            total: { type: integer }
+            active: { type: integer }
+            ended: { type: integer }
+        invoices:
+          type: object
+          required: [total, byStatus, overdue, balances]
+          properties:
+            total: { type: integer }
+            byStatus:
+              type: object
+              description: Toujours les clés DRAFT, ISSUED, PAID, VOID (complétées à zéro)
+              additionalProperties: { type: integer }
+            overdue: { type: integer }
+            balances:
+              type: array
+              items: { $ref: '#/components/schemas/BillingCurrencyBalance' }
+        payments:
+          type: object
+          required: [last30d, recent]
+          properties:
+            last30d:
+              type: array
+              items: { $ref: '#/components/schemas/BillingCurrencyPayment' }
+            recent:
+              type: array
+              items: { $ref: '#/components/schemas/BillingRecentPayment' }
+        monthly:
+          type: array
+          description: 6 mois UTC (mois courant inclus), une entrée par devise et par mois
+          items: { $ref: '#/components/schemas/BillingMonthlyActivity' }
+    BillingPlan:
+      type: object
+      required: [id, code, name, currency, interval, unitAmountMinor, taxRateBp, status, createdAt, createdBy]
+      properties:
+        id: { type: string, format: uuid }
+        code: { type: string, pattern: '^[a-z][a-z0-9-]{1,39}$' }
+        name: { type: string }
+        editionCode: { type: string, nullable: true }
+        currency: { type: string, pattern: '^[A-Z]{3}$' }
+        interval: { type: string, enum: [MONTHLY, YEARLY] }
+        unitAmountMinor: { type: integer, format: int64 }
+        taxRateBp: { type: integer, minimum: 0, maximum: 3000 }
+        status: { type: string, enum: [ACTIVE, RETIRED] }
+        createdAt: { type: string, format: date-time }
+        createdBy: { type: string, format: uuid }
+        retiredAt: { type: string, format: date-time, nullable: true }
+        retiredReason: { type: string, nullable: true }
+    BillingSubscription:
+      type: object
+      required: [id, customerId, customerName, planId, planCode, planName, quantity, status, startsOn, createdAt, createdBy, currency, interval, unitAmountMinor, taxRateBp, monthlyRecurringMinor]
+      properties:
+        id: { type: string, format: uuid }
+        customerId: { type: string, format: uuid }
+        customerName: { type: string }
+        planId: { type: string, format: uuid }
+        planCode: { type: string }
+        planName: { type: string }
+        editionCode: { type: string, nullable: true }
+        quantity: { type: integer, minimum: 1, maximum: 1000 }
+        status: { type: string, enum: [ACTIVE, ENDED] }
+        startsOn: { type: string, format: date }
+        endsOn: { type: string, format: date, nullable: true }
+        createdAt: { type: string, format: date-time }
+        createdBy: { type: string, format: uuid }
+        endedAt: { type: string, format: date-time, nullable: true }
+        endedReason: { type: string, nullable: true }
+        currency: { type: string, pattern: '^[A-Z]{3}$' }
+        interval: { type: string, enum: [MONTHLY, YEARLY] }
+        unitAmountMinor: { type: integer, format: int64 }
+        taxRateBp: { type: integer }
+        monthlyRecurringMinor: { type: integer, format: int64, description: 'MRR normalisé (annuel / 12 arrondi HALF_UP)' }
+    BillingPlansPage:
+      type: object
+      required: [items]
+      properties:
+        items:
+          type: array
+          items: { $ref: '#/components/schemas/BillingPlan' }
+        nextCursor: { type: string, nullable: true }
+    BillingSubscriptionsPage:
+      type: object
+      required: [items]
+      properties:
+        items:
+          type: array
+          items: { $ref: '#/components/schemas/BillingSubscription' }
+        nextCursor: { type: string, nullable: true }
+    BillingPayment:
+      type: object
+      required: [id, invoiceId, amountMinor, currency, method, receivedOn, recordedAt, recordedBy]
+      properties:
+        id: { type: string, format: uuid }
+        invoiceId: { type: string, format: uuid }
+        amountMinor: { type: integer, format: int64, minimum: 1 }
+        currency: { type: string, pattern: '^[A-Z]{3}$' }
+        method: { type: string, enum: [BANK_TRANSFER, CASH, CHECK, OTHER] }
+        reference: { type: string, nullable: true }
+        receivedOn: { type: string, format: date }
+        note: { type: string, nullable: true }
+        recordedAt: { type: string, format: date-time }
+        recordedBy: { type: string, format: uuid }
+    BillingInvoice:
+      type: object
+      required: [id, number, subscriptionId, customerId, customerName, planCode, planName, currency, interval, unitAmountMinor, quantity, subtotalMinor, taxRateBp, taxMinor, totalMinor, paidMinor, balanceMinor, periodStart, periodEnd, status, createdAt, createdBy, overdue]
+      properties:
+        id: { type: string, format: uuid }
+        number: { type: string, pattern: '^INV-\d{4}-\d{6}$' }
+        subscriptionId: { type: string, format: uuid }
+        customerId: { type: string, format: uuid }
+        customerName: { type: string }
+        editionCode: { type: string, nullable: true }
+        planCode: { type: string }
+        planName: { type: string }
+        currency: { type: string, pattern: '^[A-Z]{3}$' }
+        interval: { type: string, enum: [MONTHLY, YEARLY] }
+        unitAmountMinor: { type: integer, format: int64 }
+        quantity: { type: integer }
+        subtotalMinor: { type: integer, format: int64 }
+        taxRateBp: { type: integer }
+        taxMinor: { type: integer, format: int64 }
+        totalMinor: { type: integer, format: int64 }
+        paidMinor: { type: integer, format: int64 }
+        balanceMinor: { type: integer, format: int64 }
+        periodStart: { type: string, format: date }
+        periodEnd: { type: string, format: date }
+        status: { type: string, enum: [DRAFT, ISSUED, PAID, VOID] }
+        dueDate: { type: string, format: date, nullable: true }
+        issuedAt: { type: string, format: date-time, nullable: true }
+        paidAt: { type: string, format: date-time, nullable: true }
+        createdAt: { type: string, format: date-time }
+        createdBy: { type: string, format: uuid }
+        voidedAt: { type: string, format: date-time, nullable: true }
+        voidedReason: { type: string, nullable: true }
+        overdue: { type: boolean, description: 'Dérivé : ISSUED, échéance strictement passée, solde > 0' }
+        payments:
+          type: array
+          nullable: true
+          description: Absent des listes ; présent sur le détail et les réponses de mutation
+          items: { $ref: '#/components/schemas/BillingPayment' }
+    BillingInvoicesPage:
+      type: object
+      required: [items]
+      properties:
+        items:
+          type: array
+          items: { $ref: '#/components/schemas/BillingInvoice' }
+        nextCursor: { type: string, nullable: true }
+    CreateBillingPlanRequest:
+      type: object
+      required: [code, name, currency, interval, unitAmountMinor, reason]
+      properties:
+        code: { type: string, maxLength: 40, pattern: '^[a-z][a-z0-9-]{1,39}$' }
+        name: { type: string, maxLength: 120 }
+        editionCode: { type: string, maxLength: 30, nullable: true }
+        currency: { type: string, pattern: '^[A-Z]{3}$' }
+        interval: { type: string, enum: [MONTHLY, YEARLY] }
+        unitAmountMinor: { type: integer, format: int64, minimum: 0, maximum: 100000000000 }
+        taxRateBp: { type: integer, minimum: 0, maximum: 3000, default: 0 }
+        reason: { type: string, minLength: 8, maxLength: 500 }
+    CreateBillingSubscriptionRequest:
+      type: object
+      required: [customerId, planId, reason]
+      properties:
+        customerId: { type: string, format: uuid }
+        planId: { type: string, format: uuid }
+        quantity: { type: integer, minimum: 1, maximum: 1000, default: 1 }
+        startsOn: { type: string, format: date, nullable: true }
+        reason: { type: string, minLength: 8, maxLength: 500 }
+    CreateBillingInvoiceRequest:
+      type: object
+      required: [subscriptionId, periodStart, periodEnd, reason]
+      properties:
+        subscriptionId: { type: string, format: uuid }
+        periodStart: { type: string, format: date }
+        periodEnd: { type: string, format: date }
+        reason: { type: string, minLength: 8, maxLength: 500 }
+    IssueBillingInvoiceRequest:
+      type: object
+      required: [reason]
+      properties:
+        dueDate: { type: string, format: date, nullable: true }
+        reason: { type: string, minLength: 8, maxLength: 500 }
+    RecordBillingPaymentRequest:
+      type: object
+      required: [amountMinor, method, reason]
+      properties:
+        amountMinor: { type: integer, format: int64, minimum: 1 }
+        method: { type: string, enum: [BANK_TRANSFER, CASH, CHECK, OTHER] }
+        reference: { type: string, maxLength: 120, nullable: true }
+        receivedOn: { type: string, format: date, nullable: true }
+        note: { type: string, maxLength: 300, nullable: true }
+        reason: { type: string, minLength: 8, maxLength: 500 }

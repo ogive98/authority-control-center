@@ -18,6 +18,7 @@
 | [CC-ADR-012](CC-ADR-012-telemetrie-commandes-allowlistees.md) | Télémétrie passive et commandes allowlistées signées (enveloppe, nonce, expiration, idempotence) (owner-delegated) | Accepted (2026-12-18) |
 | [CC-ADR-013](CC-ADR-013-registry-gouvernance-manifestes-release.md) | Gouvernance registry par contrat et manifestes de release signés (artéfacts, empreinte, provenance) (owner-delegated) | Accepted (2026-12-18) |
 | [CC-ADR-014](CC-ADR-014-supervision-connexions-operations.md) | Supervision en lecture seule des connexions, commandes et opérations ; alertes calculées, read model dérivé (owner-delegated) | Accepted (2026-12-18) |
+| [CC-ADR-015](CC-ADR-015-facturation-domaine-separe.md) | Facturation : domaine commercial autonome, séparé du métier ERP (offres, abonnements, factures, encaissements manuels, tableau de bord) (owner-delegated) | Accepted (2026-12-19) |
 
 Série « scope legacy AUTHORITY » (ADR-0001…0005, audit Control Center pour AUTHORITY legacy, pilote Fattorie Covelli) : **archivée** dans [`docs/archive/scope-legacy-authority/`](../archive/scope-legacy-authority/) — hors périmètre de ce projet, conservée pour historique uniquement.
 

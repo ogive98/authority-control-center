@@ -300,6 +300,163 @@ export interface ReleaseView {
   events?: ReleaseEvent[];
 }
 
+export interface BillingRenewalRevenue {
+  currency: string;
+  mrrMinor: number;
+  arrMinor: number;
+  activeSubscriptions: number;
+  monthlySubscriptions: number;
+  yearlySubscriptions: number;
+}
+
+export interface BillingCurrencyBalance {
+  currency: string;
+  invoicedMinor: number;
+  paidMinor: number;
+  outstandingMinor: number;
+  overdueMinor: number;
+  collectionRatePercent?: number | null;
+}
+
+export interface BillingRecentPayment {
+  id: string;
+  invoiceId: string;
+  invoiceNumber: string;
+  customerName: string;
+  amountMinor: number;
+  currency: string;
+  method: string;
+  receivedOn: string;
+  recordedAt: string;
+}
+
+export interface BillingOverview {
+  generatedAt: string;
+  edition?: string | null;
+  revenue: BillingRenewalRevenue[];
+  plans: { total: number; active: number; retired: number };
+  subscriptions: { total: number; active: number; ended: number };
+  invoices: {
+    total: number;
+    byStatus: Record<string, number>;
+    overdue: number;
+    balances: BillingCurrencyBalance[];
+  };
+  payments: {
+    last30d: { currency: string; count: number; totalMinor: number }[];
+    recent: BillingRecentPayment[];
+  };
+  monthly: BillingMonthlyActivity[];
+}
+
+export interface BillingMonthlyActivity {
+  month: string;
+  currency: string;
+  invoiceCount: number;
+  invoicedMinor: number;
+  paidMinor: number;
+}
+
+export interface BillingPlanView {
+  id: string;
+  code: string;
+  name: string;
+  editionCode?: string | null;
+  currency: string;
+  interval: 'MONTHLY' | 'YEARLY';
+  unitAmountMinor: number;
+  taxRateBp: number;
+  status: string;
+  createdAt: string;
+  createdBy: string;
+  retiredAt?: string | null;
+  retiredReason?: string | null;
+}
+
+export interface BillingSubscriptionView {
+  id: string;
+  customerId: string;
+  customerName: string;
+  planId: string;
+  planCode: string;
+  planName: string;
+  editionCode?: string | null;
+  quantity: number;
+  status: string;
+  startsOn: string;
+  endsOn?: string | null;
+  createdAt: string;
+  createdBy: string;
+  endedAt?: string | null;
+  endedReason?: string | null;
+  currency: string;
+  interval: string;
+  unitAmountMinor: number;
+  taxRateBp: number;
+  monthlyRecurringMinor: number;
+}
+
+export interface BillingPaymentView {
+  id: string;
+  invoiceId: string;
+  amountMinor: number;
+  currency: string;
+  method: string;
+  reference?: string | null;
+  receivedOn: string;
+  note?: string | null;
+  recordedAt: string;
+  recordedBy: string;
+}
+
+export interface BillingInvoiceView {
+  id: string;
+  number: string;
+  subscriptionId: string;
+  customerId: string;
+  customerName: string;
+  editionCode?: string | null;
+  planCode: string;
+  planName: string;
+  currency: string;
+  interval: string;
+  unitAmountMinor: number;
+  quantity: number;
+  subtotalMinor: number;
+  taxRateBp: number;
+  taxMinor: number;
+  totalMinor: number;
+  paidMinor: number;
+  balanceMinor: number;
+  periodStart: string;
+  periodEnd: string;
+  status: string;
+  dueDate?: string | null;
+  issuedAt?: string | null;
+  paidAt?: string | null;
+  createdAt: string;
+  createdBy: string;
+  voidedAt?: string | null;
+  voidedReason?: string | null;
+  overdue: boolean;
+  payments?: BillingPaymentView[] | null;
+}
+
+export interface BillingPlansPage {
+  items: BillingPlanView[];
+  nextCursor?: string | null;
+}
+
+export interface BillingSubscriptionsPage {
+  items: BillingSubscriptionView[];
+  nextCursor?: string | null;
+}
+
+export interface BillingInvoicesPage {
+  items: BillingInvoiceView[];
+  nextCursor?: string | null;
+}
+
 export interface SupervisionThresholds {
   staleAfterSeconds: number;
   offlineAfterSeconds: number;
@@ -755,6 +912,138 @@ export class ControlApi {
       cursor,
       limit,
     });
+  }
+
+  getBillingOverview(edition: string | null): Observable<BillingOverview> {
+    return this.get<BillingOverview>('/billing/overview', { edition });
+  }
+
+  listBillingPlans(
+    edition: string | null,
+    filters: { status?: string | null } = {},
+    cursor?: string | null,
+    limit = 50,
+  ): Observable<BillingPlansPage> {
+    return this.get<BillingPlansPage>('/billing/plans', {
+      edition,
+      status: filters.status ?? null,
+      cursor,
+      limit,
+    });
+  }
+
+  createBillingPlan(
+    body: {
+      code: string;
+      name: string;
+      editionCode?: string | null;
+      currency: string;
+      interval: string;
+      unitAmountMinor: number;
+      taxRateBp: number;
+      reason: string;
+    },
+    stepUp: string,
+    idempotencyKey: string,
+  ): Observable<BillingPlanView> {
+    return this.post<BillingPlanView>('/billing/plans', body, { stepUp, idempotencyKey });
+  }
+
+  retireBillingPlan(id: string, reason: string, stepUp: string, idempotencyKey: string): Observable<BillingPlanView> {
+    return this.post<BillingPlanView>(`/billing/plans/${id}/retire`, { reason }, { stepUp, idempotencyKey });
+  }
+
+  listBillingSubscriptions(
+    edition: string | null,
+    filters: { customerId?: string | null; status?: string | null } = {},
+    cursor?: string | null,
+    limit = 50,
+  ): Observable<BillingSubscriptionsPage> {
+    return this.get<BillingSubscriptionsPage>('/billing/subscriptions', {
+      edition,
+      customerId: filters.customerId ?? null,
+      status: filters.status ?? null,
+      cursor,
+      limit,
+    });
+  }
+
+  createBillingSubscription(
+    body: { customerId: string; planId: string; quantity: number; startsOn?: string | null; reason: string },
+    stepUp: string,
+    idempotencyKey: string,
+  ): Observable<BillingSubscriptionView> {
+    return this.post<BillingSubscriptionView>('/billing/subscriptions', body, { stepUp, idempotencyKey });
+  }
+
+  endBillingSubscription(
+    id: string,
+    reason: string,
+    stepUp: string,
+    idempotencyKey: string,
+  ): Observable<BillingSubscriptionView> {
+    return this.post<BillingSubscriptionView>(
+      `/billing/subscriptions/${id}/end`,
+      { reason },
+      { stepUp, idempotencyKey },
+    );
+  }
+
+  listBillingInvoices(
+    edition: string | null,
+    filters: { customerId?: string | null; status?: string | null; overdue?: boolean | null } = {},
+    cursor?: string | null,
+    limit = 50,
+  ): Observable<BillingInvoicesPage> {
+    return this.get<BillingInvoicesPage>('/billing/invoices', {
+      edition,
+      customerId: filters.customerId ?? null,
+      status: filters.status ?? null,
+      overdue: filters.overdue === null || filters.overdue === undefined ? null : String(filters.overdue),
+      cursor,
+      limit,
+    });
+  }
+
+  getBillingInvoice(id: string): Observable<BillingInvoiceView> {
+    return this.get<BillingInvoiceView>(`/billing/invoices/${id}`);
+  }
+
+  createBillingInvoice(
+    body: { subscriptionId: string; periodStart: string; periodEnd: string; reason: string },
+    stepUp: string,
+    idempotencyKey: string,
+  ): Observable<BillingInvoiceView> {
+    return this.post<BillingInvoiceView>('/billing/invoices', body, { stepUp, idempotencyKey });
+  }
+
+  issueBillingInvoice(
+    id: string,
+    body: { dueDate?: string | null; reason: string },
+    stepUp: string,
+    idempotencyKey: string,
+  ): Observable<BillingInvoiceView> {
+    return this.post<BillingInvoiceView>(`/billing/invoices/${id}/issue`, body, { stepUp, idempotencyKey });
+  }
+
+  voidBillingInvoice(id: string, reason: string, stepUp: string, idempotencyKey: string): Observable<BillingInvoiceView> {
+    return this.post<BillingInvoiceView>(`/billing/invoices/${id}/void`, { reason }, { stepUp, idempotencyKey });
+  }
+
+  recordBillingPayment(
+    id: string,
+    body: {
+      amountMinor: number;
+      method: string;
+      reference?: string | null;
+      receivedOn?: string | null;
+      note?: string | null;
+      reason: string;
+    },
+    stepUp: string,
+    idempotencyKey: string,
+  ): Observable<BillingInvoiceView> {
+    return this.post<BillingInvoiceView>(`/billing/invoices/${id}/payments`, body, { stepUp, idempotencyKey });
   }
 }
 

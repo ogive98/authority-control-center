@@ -30,6 +30,7 @@ class ArchitectureTest {
                         "com.authority.cc.registry.domain..",
                         "com.authority.cc.releases.domain..",
                         "com.authority.cc.supervision.domain..",
+                        "com.authority.cc.billing.domain..",
                         "com.authority.cc.shared.crypto..",
                         "com.authority.cc.shared.audit.AuditHasher")
                 .should()

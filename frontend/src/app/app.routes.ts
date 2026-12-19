@@ -1,6 +1,7 @@
 import { Routes } from '@angular/router';
 import { authGuard, guestGuard } from './core/auth.guard';
 import { AuditPage } from './pages/audit-page';
+import { BillingPage } from './pages/billing-page';
 import { ClientsPage } from './pages/clients-page';
 import { CommandsPage } from './pages/commands-page';
 import { EditionsPage } from './pages/editions-page';
@@ -31,6 +32,7 @@ export const routes: Routes = [
       { path: 'commands', component: CommandsPage },
       { path: 'registry', component: RegistryPage },
       { path: 'releases', component: ReleasesPage },
+      { path: 'facturation', component: BillingPage },
       { path: 'audit', component: AuditPage },
       { path: 'editions', component: EditionsPage },
     ],

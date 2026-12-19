@@ -22,12 +22,15 @@
 /entitlements            → affectations (lecture/géré en L5.3 ; présente en pilote en lecture)
 /operations/:id          → suivi d'opération (états, approbation, résultat)
 /audit                   → journal d'audit corrélé, filtrable
+/facturation             → facturation (hors pilote, L9.1) : offres, abonnements, factures, encaissements manuels
 /settings                → langue, thème, session
 ```
 
-Les domaines différés (commander, billing, marketplace, IA, etc.) restent absents de la navigation du pilote — aucun lien mort.
+Les domaines différés (commander, marketplace, IA, etc.) restent absents de la navigation du pilote — aucun lien mort.
 
 **Implémenté L8 (`/supervision`, libellé « Supervision »)** : lecture seule — cartes KPI encadrées (connexions avec jauge segmentée et seuils de fraîcheur, commandes avec jauge de taux d'échec et latences, opérations par risque et top types), alertes calculées colorées par sévérité, activité 7 jours en barres, table Connexions filtrable par état, table Opérations filtrable par risque/type, pagination « Charger plus », sélecteur d'édition et Actualiser.
+
+**Implémenté L9.1 (`/facturation`, libellé « Facturation », hors pilote)** : domaine commercial autonome séparé du métier ERP (DEC-014) — bandeau de périmètre avec mention « aucun connecteur de paiement, aucune donnée comptable client » ; 3 cartes KPI encadrées (Revenu récurrent MRR/ARR par devise avec jauge mensuel/annuel ; Factures avec jauge de taux d'encaissement à seuils 90 %/70 %, encours et retard ; Encaissements 30 jours et derniers paiements) ; activité mensuelle 6 mois en barres facturé/encaissé avec sélecteur de devise ; formulaires et tableaux Offres (création, retrait), Abonnements (création, résiliation, MRR normalisé), Factures (brouillon par période, filtres statut/retard) ; panneau détail facture avec historique des paiements et actions contextuelles (émettre, encaisser, annuler) ; pagination « Charger plus », sélecteur d'édition et Actualiser.
 
 ## 2. Navigation et disposition
 
@@ -156,4 +159,4 @@ Mappage erreurs → messages (extrait) : `CC.SESSION_REQUIRED` (session expirée
 
 ## 8. Hors périmètre UX de cette phase
 
-Design détaillé des domaines différés (commander, billing, marketplace, IA, support, notifications) ; écrans agent (pas d'interface) ; personnalisation avancée.
+Design détaillé des domaines différés (commander, marketplace, IA, support, notifications) ; écrans agent (pas d'interface) ; personnalisation avancée. La facturation (`/facturation`) est traitée hors pilote en L9.1 (voir §1 et CC-ADR-015).

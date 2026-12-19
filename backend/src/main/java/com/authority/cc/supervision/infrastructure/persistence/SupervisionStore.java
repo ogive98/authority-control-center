@@ -26,12 +26,16 @@ public class SupervisionStore {
             left join cc_license t_lic on o.target_type = 'LICENSE' and t_lic.id::text = o.target_id
             left join cc_entitlement_assignment t_ent on o.target_type = 'ENTITLEMENT' and t_ent.id::text = o.target_id
             left join cc_release_manifest t_rel on o.target_type = 'RELEASE' and t_rel.id::text = o.target_id
+            left join cc_billing_plan t_bp on o.target_type = 'BILLING_PLAN' and t_bp.id::text = o.target_id
+            left join cc_billing_subscription t_bs on o.target_type = 'BILLING_SUBSCRIPTION' and t_bs.id::text = o.target_id
+            left join cc_billing_invoice t_bi on o.target_type = 'BILLING_INVOICE' and t_bi.id::text = o.target_id
             """;
 
     private static final String OP_EDITION_EXPR = """
             coalesce(case when o.target_type = 'EDITION' then o.target_id end,
                      t_inst.edition_code, t_ins_i.edition_code, t_cmd_i.edition_code,
-                     t_lic.edition_code, t_ent.edition_code, t_rel.edition_code)
+                     t_lic.edition_code, t_ent.edition_code, t_rel.edition_code,
+                     t_bp.edition_code, t_bs.edition_code, t_bi.edition_code)
             """;
 
     private final JdbcClient jdbc;

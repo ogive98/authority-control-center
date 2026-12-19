@@ -48,7 +48,8 @@ Un seul déployable Spring Boot, packages fermés par module (ArchUnit), layout 
 | `agent-gateway` | Surface `/control/v1` consommée par les agents (enrôlement, heartbeat, pulls) | — (contrats) | oui (passif) |
 | `registry`, `releases` | Gouvernance par contrat (déclaration agent fermée, qualification de cycle de vie, manifestes de release signés, pull agent) — sans exécution de déploiement distant | livré en L7 (CC-ADR-013) | livré |
 | `supervision` | Observabilité en lecture seule : états de connexion dérivés, activité commandes (débit, latence, taux d'échec, 7 jours), historique d'opérations, alertes calculées — aucune écriture, aucune table propre | vue dérivée (aucune entité) | livré en L8 (CC-ADR-014) |
-| `notifications`, `alerts`, `billing`, `support`, `ai` | Capacités du pack hors pilote ; AI Gateway non retenu dans le CC (évaluation DEC-013, moteur Runtime ADR-0033) | — | différé |
+| `billing` | Facturation commerciale du Control Center : offres et tarifs, abonnements, factures (brouillon → émise → payée/annulée), encaissements manuels, tableau de bord MRR/ARR/encours — domaine autonome séparé du métier ERP (DEC-014), sans connecteur de paiement ni donnée comptable client | `billing_plan`, `billing_subscription`, `billing_invoice`, `billing_payment` | livré en L9.1 (CC-ADR-015, hors pilote) |
+| `notifications`, `alerts`, `support`, `ai` | Capacités du pack hors pilote ; AI Gateway non retenu dans le CC (évaluation DEC-013, moteur Runtime ADR-0033) ; marketplace/support non commencés | — | différé |
 
 ### Flux principaux (pilote)
 
@@ -66,7 +67,8 @@ Un seul déployable Spring Boot, packages fermés par module (ArchUnit), layout 
 | Clients/tenants référencés, instances gérées, licences, entitlements, opérations, approbations, alertes, identités opérateurs, politiques, audit admin | **CC** (base admin dédiée) | lecture/écriture via ses modules |
 | Tenants, sociétés, utilisateurs, sessions, rôles, données métier, flags/permissions effectifs, audit tenant/control-plane d'AUTHORITY PRO | **Runtime AUTHORITY PRO** | **jamais** (ni SQL, ni API d'admin) |
 | Clés privées de signature, secrets MFA, clés de secours | CC | chiffrés/en coffre ; jamais en logs/exports |
-| Données commerciales / facturation | hors périmètre pilote | non |
+| Données commerciales / facturation du Control Center (offres, abonnements, factures, encaissements manuels) | **CC** (base admin dédiée, V7) | lecture/écriture via le module `billing` ; domaine séparé du métier ERP (DEC-014), aucune donnée comptable cliente, aucun connecteur de paiement (CC-ADR-015) |
+| Données comptables / ERP des clients | **Runtime AUTHORITY PRO** (ou ERP client) | **jamais** |
 
 ## 4. Stack et exigences techniques
 

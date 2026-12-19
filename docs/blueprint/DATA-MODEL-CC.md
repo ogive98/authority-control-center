@@ -94,6 +94,17 @@
 
 Aucune table propre : la supervision (CC-ADR-014) est un **read model dérivé** calculé à la demande sur `cc_installation`, `cc_managed_instance`, `cc_platform_customer`, `cc_installation_telemetry`, `cc_installation_registry`, `cc_command` et `cc_operation`. Les alertes sont calculées (non persistées) ; `cc_alert` reste différé. Aucune migration depuis V6.
 
+### 2.6 quater Facturation (`billing`, V7)
+
+| Table | Colonnes clés | Contraintes / notes |
+|---|---|---|
+| `cc_billing_plan` | `id` (PK), `code` (unique), `name`, `edition_code` (nullable, ref `cc_edition(code)`), `currency` (char(3) `^[A-Z]{3}$`), `interval` (`MONTHLY|YEARLY`), `unit_amount_minor` (≥ 0), `tax_rate_bp` (0..3000), `status` (`ACTIVE|RETIRED`), `created_at`, `created_by`, `retired_at`, `retired_reason` | offre commerciale du Control Center ; `edition_code` nul = offre globale toutes éditions ; index `(created_at DESC, id DESC)` (CC-ADR-015) |
+| `cc_billing_subscription` | `id` (PK), `customer_id` (ref `cc_platform_customer`), `plan_id` (ref `cc_billing_plan`), `edition_code` (nullable, ref `cc_edition(code)`), `quantity` (1..1000), `status` (`ACTIVE|ENDED`), `starts_on`, `ends_on`, `created_at`, `created_by`, `ended_at`, `ended_reason` | snapshot de l'édition de l'offre ; index liste, client, offre ; aucun lien vers une base ERP |
+| `cc_billing_invoice` | `id` (PK), `number` (unique `INV-AAAA-%06d`), `subscription_id`, `customer_id`, `edition_code` (nullable), `plan_code`, `plan_name`, `currency`, `interval`, `unit_amount_minor`, `quantity`, `subtotal_minor`, `tax_rate_bp`, `tax_minor`, `total_minor`, `period_start`, `period_end`, `status` (`DRAFT|ISSUED|PAID|VOID`), `due_date`, `issued_at`, `paid_at`, `created_at`, `created_by`, `voided_at`, `voided_reason` | snapshot complet ; `CHECK (total_minor = subtotal_minor + tax_minor)` et `period_end > period_start` ; index unique partiel `(subscription_id, period_start) WHERE status <> 'VOID'` ; index liste/statut/client ; « en retard » dérivé, jamais stocké |
+| `cc_billing_payment` | `id` (PK), `invoice_id` (ref `cc_billing_invoice`), `amount_minor` (> 0), `currency`, `method` (`BANK_TRANSFER|CASH|CHECK|OTHER`), `reference`, `received_on`, `note`, `recorded_at`, `recorded_by` | encaissement manuel uniquement : aucun connecteur, aucune donnée de carte ; paiements partiels cumulés, dépassement du solde refusé ; index `(invoice_id, recorded_at)` |
+
+États : offre `ACTIVE → RETIRED` ; abonnement `ACTIVE → ENDED` ; facture `DRAFT → ISSUED → PAID`, ou `VOID` depuis `DRAFT`/`ISSUED` sans paiement. Aucune donnée comptable client, aucune écriture hors base admin du CC. La facturation est un domaine séparé du métier ERP (DEC-014, CC-ADR-015).
+
 ### 2.7 Opérations, approbations, audit (`operations`, `audit`)
 
 | Table | Colonnes clés | Notes |
@@ -114,4 +125,4 @@ Aucune table propre : la supervision (CC-ADR-014) est un **read model dérivé**
 
 ## 4. Évolution (hors pilote)
 
-`remote_agent` (identité d'agent étendue), `deployment`, `notification` — tables ajoutées par lots, jamais par refonte (expand/contract). (`command` est livré en V5 via `cc_command`/`cc_command_event`, CC-ADR-012 ; `registry` et `releases` sont livrés en V6 via `cc_installation_registry`, `cc_installation_component`, `cc_component_governance`, `cc_release_manifest`, `cc_release_event`, CC-ADR-013 ; la supervision L8 est une vue dérivée sans table, CC-ADR-014.)
+`remote_agent` (identité d'agent étendue), `deployment`, `notification` — tables ajoutées par lots, jamais par refonte (expand/contract). (`command` est livré en V5 via `cc_command`/`cc_command_event`, CC-ADR-012 ; `registry` et `releases` sont livrés en V6 via `cc_installation_registry`, `cc_installation_component`, `cc_component_governance`, `cc_release_manifest`, `cc_release_event`, CC-ADR-013 ; la supervision L8 est une vue dérivée sans table, CC-ADR-014 ; la facturation L9.1 est livrée en V7 via `cc_billing_plan`, `cc_billing_subscription`, `cc_billing_invoice`, `cc_billing_payment`, CC-ADR-015.)

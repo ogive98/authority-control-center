@@ -282,3 +282,69 @@ export function fmtDurationMs(ms: number | null | undefined): string {
   }
   return fmtLatencySeconds(ms / 1000);
 }
+
+export function fmtMoneyMinor(minor: number | null | undefined, currency: string | null | undefined): string {
+  if (minor === null || minor === undefined) {
+    return '—';
+  }
+  const code = (currency || 'EUR').toUpperCase();
+  try {
+    return new Intl.NumberFormat('fr-FR', {
+      style: 'currency',
+      currency: code,
+      minimumFractionDigits: 2,
+      maximumFractionDigits: 2,
+    }).format(minor / 100);
+  } catch {
+    return `${(minor / 100).toFixed(2)} ${code}`;
+  }
+}
+
+export function fmtIsoDate(value: string | null | undefined): string {
+  if (!value) {
+    return '—';
+  }
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(value);
+  if (!match) {
+    return value;
+  }
+  return `${match[3]}/${match[2]}/${match[1]}`;
+}
+
+export function billingPlanTone(status: string): string {
+  return status === 'ACTIVE' ? 'ok' : 'danger';
+}
+
+export function billingSubscriptionTone(status: string): string {
+  return status === 'ACTIVE' ? 'ok' : 'danger';
+}
+
+export function billingInvoiceTone(status: string): string {
+  switch (status) {
+    case 'PAID':
+      return 'ok';
+    case 'ISSUED':
+      return 'warn';
+    case 'DRAFT':
+      return 'edition';
+    case 'VOID':
+      return 'danger';
+    default:
+      return '';
+  }
+}
+
+export function paymentMethodLabel(method: string): string {
+  switch (method) {
+    case 'BANK_TRANSFER':
+      return 'Virement';
+    case 'CASH':
+      return 'Espèces';
+    case 'CHECK':
+      return 'Chèque';
+    case 'OTHER':
+      return 'Autre';
+    default:
+      return method;
+  }
+}

@@ -45,3 +45,5 @@ cc:
     offline-after: ${CC_TELEMETRY_OFFLINE_AFTER:PT5M}
   supervision:
     command-expiring-window: ${CC_SUPERVISION_COMMAND_EXPIRING:PT5M}
+  billing:
+    default-due-days: ${CC_BILLING_DEFAULT_DUE_DAYS:30}

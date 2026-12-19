@@ -18,7 +18,7 @@
 | **6 — Observabilité / Agent** | L6.1 Télémétrie passive (santé, version, métriques, horodatage) ; L6.2 Commandes allowlistées signées (enveloppe, nonce, expiration, idempotence) + test hors-ligne/reconnexion | Agent passif puis commandes limitées | **Gate 5** |
 | **7 — Registry / releases** | L7.1 Lecture/gouvernance registry par contrat (sans doubler le read model Runtime) ; L7.2 Manifestes de release signés | Gouvernance composants | Gate 5→6 |
 | **8 — Commander / IA** | L8.1 Supervision des connexions/opérations ; L8.2 AI Gateway (évaluation DEC-013) | Hors pilote | — |
-| **9 — Commercial / support** | L9.1 Billing (DEC-014) ; L9.2 Marketplace ; L9.3 Support | Hors pilote | — |
+| **9 — Commercial / support** | L9.1 Billing (DEC-014) ✅ livré (CC-ADR-015) ; L9.2 Marketplace ; L9.3 Support | Hors pilote | — |
 | **10 — Hardening** | Revue sécurité, charge, restauration, runbooks, SLO/SLI, incident, rollback | Production acceptée | **Gate 6** |
 
 ## Détail du lot vertical pilote (L4.1)
