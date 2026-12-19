@@ -2,15 +2,18 @@ services:
   db:
     image: postgres:16-alpine
     environment:
-      POSTGRES_USER: ${CC_DB_USER:-cc}
-      POSTGRES_PASSWORD: ${CC_DB_PASSWORD:-cc}
+      # Superutilisateur du conteneur local seulement ; l'application utilise cc_app (CC-ADR-016).
+      POSTGRES_USER: ${CC_PG_ADMIN_USER:-cc}
+      POSTGRES_PASSWORD: ${CC_PG_PASSWORD:-cc}
       POSTGRES_DB: authority_cc
     ports:
       - "127.0.0.1:5440:5432"
     volumes:
       - cc_pgdata:/var/lib/postgresql/data
+      - ./tools/db/roles.sql:/docker-entrypoint-initdb.d/10-roles.sql:ro
+      - ./tools/db/compose-init.sh:/docker-entrypoint-initdb.d/20-compose-init.sh:ro
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U ${CC_DB_USER:-cc} -d authority_cc"]
+      test: ["CMD-SHELL", "pg_isready -U ${CC_PG_ADMIN_USER:-cc} -d authority_cc"]
       interval: 5s
       timeout: 3s
       retries: 10
@@ -20,11 +23,19 @@ services:
     environment:
       SERVER_ADDRESS: 0.0.0.0
       CC_DB_URL: jdbc:postgresql://db:5432/authority_cc
-      CC_DB_USER: ${CC_DB_USER:-cc}
-      CC_DB_PASSWORD: ${CC_DB_PASSWORD:-cc}
+      # Rôles à privilèges minimaux : cc_app pour l'application, cc_migrator pour Flyway (CC-ADR-016).
+      CC_DB_USER: ${CC_DB_USER:-cc_app}
+      CC_DB_PASSWORD: ${CC_DB_PASSWORD:-cc-app-dev}
+      CC_FLYWAY_USER: ${CC_FLYWAY_USER:-cc_migrator}
+      CC_FLYWAY_PASSWORD: ${CC_FLYWAY_PASSWORD:-cc-migrator-dev}
       CC_MFA_ENCRYPTION_KEY: ${CC_MFA_ENCRYPTION_KEY}
       CC_MFA_CHALLENGE_SECRET: ${CC_MFA_CHALLENGE_SECRET}
+      CC_SIGNING_MASTER_KEY: ${CC_SIGNING_MASTER_KEY}
+      CC_SIGNING_MASTER_KEY_PREVIOUS: ${CC_SIGNING_MASTER_KEY_PREVIOUS:-}
       CC_COOKIE_SECURE: ${CC_COOKIE_SECURE:-false}
+      CC_ENV: ${CC_ENV:-development}
+      # Le frontal nginx transmet X-Forwarded-For / X-Forwarded-Proto (IP réelle, limitation par IP)
+      CC_FORWARD_HEADERS_STRATEGY: ${CC_FORWARD_HEADERS_STRATEGY:-native}
     depends_on:
       db:
         condition: service_healthy

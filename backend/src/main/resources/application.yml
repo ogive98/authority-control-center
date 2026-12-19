@@ -7,12 +7,17 @@ spring:
     password: ${CC_DB_PASSWORD:cc}
   flyway:
     enabled: true
+    # le schéma est migré par un rôle propriétaire distinct du rôle applicatif (tools/db/roles.sql)
+    user: ${CC_FLYWAY_USER:${CC_DB_USER:cc}}
+    password: ${CC_FLYWAY_PASSWORD:${CC_DB_PASSWORD:cc}}
   jackson:
     default-property-inclusion: non_null
 
 server:
   port: ${CC_PORT:8081}
   address: 127.0.0.1
+  # none en accès direct ; native derrière un proxy de confiance (docker-compose, Caddy) pour l'adresse IP réelle du client
+  forward-headers-strategy: ${CC_FORWARD_HEADERS_STRATEGY:none}
   error:
     include-message: never
     include-stacktrace: never
@@ -29,6 +34,8 @@ management:
       show-details: never
 
 cc:
+  # development par défaut ; production active bootstrap/hardening/ProductionSafety
+  env: ${CC_ENV:development}
   security:
     mfa-encryption-key: ${CC_MFA_ENCRYPTION_KEY:}
     mfa-challenge-secret: ${CC_MFA_CHALLENGE_SECRET:}
@@ -37,6 +44,13 @@ cc:
     cookie-secure: ${CC_COOKIE_SECURE:false}
     enrollment-token-ttl: PT24H
     agent-clock-skew: PT5M
+    # clé maîtresse (base64, 32 octets) de chiffrement au repos des clés privées de signature
+    signing-master-key: ${CC_SIGNING_MASTER_KEY:}
+    # clé maîtresse précédente, uniquement le temps d'une rotation
+    signing-master-key-previous: ${CC_SIGNING_MASTER_KEY_PREVIOUS:}
+    # requêtes d'authentification admises par adresse IP et par fenêtre
+    auth-rate-limit: ${CC_AUTH_RATE_LIMIT:10}
+    auth-rate-window: ${CC_AUTH_RATE_WINDOW:PT60S}
   agent:
     command-default-ttl: ${CC_COMMAND_DEFAULT_TTL:PT10M}
     command-max-ttl: ${CC_COMMAND_MAX_TTL:PT1H}

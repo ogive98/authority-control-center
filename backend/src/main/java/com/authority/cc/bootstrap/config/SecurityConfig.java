@@ -3,6 +3,7 @@ package com.authority.cc.bootstrap.config;
 import com.authority.cc.identity.application.SessionService;
 import com.authority.cc.identity.infrastructure.http.SessionAuthFilter;
 import jakarta.servlet.DispatcherType;
+import java.util.List;
 import org.springframework.context.annotation.Bean;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnWebApplication;
 import org.springframework.context.annotation.Configuration;
@@ -12,10 +13,17 @@ import org.springframework.security.config.annotation.web.configurers.AbstractHt
 import org.springframework.security.config.http.SessionCreationPolicy;
 import org.springframework.security.web.SecurityFilterChain;
 import org.springframework.security.web.authentication.UsernamePasswordAuthenticationFilter;
+import org.springframework.security.web.header.Header;
+import org.springframework.security.web.header.writers.StaticHeadersWriter;
 
 @Configuration(proxyBeanMethods = false)
 @ConditionalOnWebApplication(type = ConditionalOnWebApplication.Type.SERVLET)
 public class SecurityConfig {
+
+    /** Même politique que frontend/nginx.conf : Angular injecte ses styles en lignes, d'où « unsafe-inline » pour style-src uniquement. */
+    public static final String CONTENT_SECURITY_POLICY = "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; "
+            + "img-src 'self' data:; font-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'self'; "
+            + "frame-ancestors 'none'; object-src 'none'";
 
     @Bean
     SecurityFilterChain controlCenterSecurity(HttpSecurity http, SessionService sessions) throws Exception {
@@ -64,6 +72,10 @@ public class SecurityConfig {
                                 org.springframework.http.HttpStatus.FORBIDDEN,
                                 "CC.FORBIDDEN",
                                 "Access denied")))
+                .headers(headers -> headers.addHeaderWriter(new StaticHeadersWriter(List.of(
+                        new Header("Content-Security-Policy", CONTENT_SECURITY_POLICY),
+                        new Header("Referrer-Policy", "no-referrer"),
+                        new Header("Permissions-Policy", "camera=(), microphone=(), geolocation=()")))))
                 .addFilterBefore(sessionFilter, UsernamePasswordAuthenticationFilter.class)
                 .build();
     }

@@ -11,7 +11,9 @@
 - **Idempotence** : `Idempotency-Key` obligatoire sur les POST opérateur sensibles ; rejeu d'une clé connue → même résultat sans double effet.
 - **Pagination** : curseur `?cursor=…&limit=…` (défaut 25, max 100), réponse `{ items, nextCursor }`. Jamais de liste non bornée.
 - **Horodatage** : ISO 8601 UTC. Fenêtre de décalage tolérée ±5 min pour les requêtes agent ; l'horloge serveur fait foi.
-- **Auth opérateur** : session cookie `cc_session` (HttpOnly, SameSite=Lax, Secure en prod) + en-tête CSRF ; step-up TOTP (`X-Step-Up-Code` ou champ `stepUpCode` selon route) pour `create`/`revoke`.
+- **Auth opérateur** : session cookie `cc_session` (HttpOnly, SameSite=Strict, Secure en prod) + en-tête CSRF ; step-up TOTP (`X-Step-Up-Code` ou champ `stepUpCode` selon route) pour `create`/`revoke`.
+- **En-têtes de sécurité** (lot L10, CC-ADR-016 ; sans changement de contrat d'API) : toute réponse de l'API porte `Content-Security-Policy` (`default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'; object-src 'none'`), `Referrer-Policy: no-referrer`, `Permissions-Policy: camera=(), microphone=(), geolocation=()`, `X-Content-Type-Options: nosniff` ; le frontal nginx ajoute `X-Frame-Options: DENY` et `Strict-Transport-Security`.
+- **Limitation par IP** (lot L10) : les `POST` de `/control/v1/operator/auth/` sont limités par adresse IP (défaut 10 requêtes par 60 s, configuration serveur) ; au-delà : `429` `CC.RATE_LIMITED` avec en-tête `Retry-After`. L'adresse du client est celle transmise par le proxy (`X-Forwarded-For`) lorsque le service est déployé derrière celui-ci.
 - **Auth agent** : mTLS (certificat d'installation émis à l'enrôlement) + signature de requête Ed25519 : message = `METHOD\npathWithQuery\ntimestampMs\nsha256hex(rawBody)`, en-têtes `X-Installation-Id`, `X-Request-Timestamp`, `X-Request-Signature` ; clé publique enregistrée à l'enrôlement. (Au tout premier pas L4.1, l'enrôlement est authentifié par le seul jeton à usage unique + clé publique fournie ; mTLS complet en L6.1.)
 
 ## 2. Endpoints du pilote

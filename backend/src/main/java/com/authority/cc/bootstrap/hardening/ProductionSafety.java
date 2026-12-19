@@ -1,0 +1,92 @@
+package com.authority.cc.bootstrap.hardening;
+
+import java.util.ArrayList;
+import java.util.List;
+import org.springframework.beans.factory.annotation.Value;
+import org.springframework.boot.ApplicationArguments;
+import org.springframework.boot.ApplicationRunner;
+import org.springframework.context.annotation.Profile;
+import org.springframework.core.annotation.Order;
+import org.springframework.core.env.Environment;
+import org.springframework.jdbc.core.simple.JdbcClient;
+import org.springframework.stereotype.Component;
+
+/** Refuse de démarrer en production (CC_ENV=production) avec une configuration dangereuse. */
+@Component
+@Profile("!verify-audit")
+@Order(Integer.MIN_VALUE + 1)
+public class ProductionSafety implements ApplicationRunner {
+
+    private final Environment env;
+    private final JdbcClient jdbc;
+    private final boolean cookieSecure;
+    private final String dbPassword;
+    private final String mfaKey;
+    private final String challengeSecret;
+    private final String signingMasterKey;
+
+    public ProductionSafety(
+            Environment env,
+            JdbcClient jdbc,
+            @Value("${cc.security.cookie-secure:false}") boolean cookieSecure,
+            @Value("${spring.datasource.password:}") String dbPassword,
+            @Value("${cc.security.mfa-encryption-key:}") String mfaKey,
+            @Value("${cc.security.mfa-challenge-secret:}") String challengeSecret,
+            @Value("${cc.security.signing-master-key:}") String signingMasterKey) {
+        this.env = env;
+        this.jdbc = jdbc;
+        this.cookieSecure = cookieSecure;
+        this.dbPassword = dbPassword;
+        this.mfaKey = mfaKey;
+        this.challengeSecret = challengeSecret;
+        this.signingMasterKey = signingMasterKey;
+    }
+
+    @Override
+    public void run(ApplicationArguments args) {
+        if (!"production".equals(env.getProperty("cc.env"))) {
+            return;
+        }
+        List<String> violations = new ArrayList<>();
+        if (!cookieSecure) {
+            violations.add("cc.security.cookie-secure must be true");
+        }
+        String forwardHeaders = env.getProperty("server.forward-headers-strategy", "none");
+        if (forwardHeaders == null || forwardHeaders.isBlank() || "none".equals(forwardHeaders)) {
+            violations.add("server.forward-headers-strategy must be native or framework behind the TLS proxy");
+        }
+        if (dbPassword == null || dbPassword.isBlank() || "cc".equals(dbPassword) || dbPassword.endsWith("-dev")) {
+            violations.add("spring.datasource.password must not be empty or a development default");
+        }
+        if (mfaKey.equals(challengeSecret) || mfaKey.equals(signingMasterKey) || challengeSecret.equals(signingMasterKey)) {
+            violations.add("CC_MFA_ENCRYPTION_KEY, CC_MFA_CHALLENGE_SECRET and CC_SIGNING_MASTER_KEY must be distinct");
+        }
+
+        Boolean superuser = jdbc.sql("select rolsuper from pg_roles where rolname = current_user")
+                .query(Boolean.class)
+                .single();
+        if (Boolean.TRUE.equals(superuser)) {
+            violations.add("the application database role must not be a superuser");
+        }
+        Long ownedTables = jdbc.sql(
+                        "select count(*) from pg_tables where schemaname = current_schema() and tableowner = current_user")
+                .query(Long.class)
+                .single();
+        if (ownedTables != null && ownedTables > 0) {
+            violations.add("the application database role must not own tables (use tools/db/roles.sql)");
+        }
+        for (String privilege : new String[] {"UPDATE", "DELETE", "TRUNCATE"}) {
+            Boolean granted = jdbc.sql("select has_table_privilege(current_user, 'cc_audit_event', ?)")
+                    .param(privilege)
+                    .query(Boolean.class)
+                    .single();
+            if (!Boolean.FALSE.equals(granted)) {
+                violations.add("the application database role must not have " + privilege + " on cc_audit_event");
+            }
+        }
+
+        if (!violations.isEmpty()) {
+            throw new IllegalStateException("Unsafe production configuration: " + String.join("; ", violations));
+        }
+    }
+}

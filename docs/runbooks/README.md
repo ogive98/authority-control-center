@@ -1,0 +1,17 @@
+# RUNBOOKS D'EXPLOITATION — Control Center
+
+Procédures d'exploitation établies au lot L10 (Gate 6, [CC-ADR-016](../adr/CC-ADR-016-durcissement-gate-6.md)). Elles s'appuient uniquement sur des fonctions livrées et testées ; les limites connues sont indiquées dans chaque runbook.
+
+| Runbook | Usage |
+|---|---|
+| [`BACKUP-RESTORE.md`](BACKUP-RESTORE.md) | sauvegarde quotidienne chiffrée, vérification, restauration |
+| [`INCIDENT-RESPONSE.md`](INCIDENT-RESPONSE.md) | compromission d'installation, de licence ou d'opérateur ; chaîne d'audit rompue |
+| [`RELEASE-ROLLBACK.md`](RELEASE-ROLLBACK.md) | mise en production d'une version, retour arrière |
+| [`KEY-ROTATION.md`](KEY-ROTATION.md) | rotation de la clé maîtresse de signature et des autres clés |
+
+Conventions communes :
+
+- Toutes les commandes d'exploitation se font depuis la racine du projet sur le serveur, pile arrêtée ou démarrée selon le runbook (`docker compose`).
+- Aucun mot de passe ni phrase secrète ne s'écrit en argument de ligne de commande : les procédures utilisent une saisie masquée (`read -rs`) rangée dans une variable d'environnement.
+- Les bases et conteneurs de test sont jetables ; aucune procédure de test ne s'exécute sur la production.
+- Les cibles de service à respecter sont dans [`../hardening/SLO-SLI.md`](../hardening/SLO-SLI.md).

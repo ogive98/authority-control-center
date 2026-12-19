@@ -4,6 +4,7 @@ import com.authority.cc.licensing.infrastructure.persistence.SigningKeyStore;
 import com.authority.cc.licensing.infrastructure.persistence.SigningKeyStore.SigningKeyRecord;
 import com.authority.cc.shared.crypto.Ed25519Keys;
 import com.authority.cc.shared.crypto.Hashing;
+import com.authority.cc.shared.crypto.SigningKeyCrypto;
 import java.security.KeyPair;
 import java.time.Instant;
 import java.time.temporal.ChronoUnit;
@@ -14,14 +15,28 @@ import org.springframework.transaction.annotation.Transactional;
 public class SigningKeyService {
 
     private final SigningKeyStore store;
+    private final SigningKeyCrypto crypto;
 
-    public SigningKeyService(SigningKeyStore store) {
+    public SigningKeyService(SigningKeyStore store, SigningKeyCrypto crypto) {
         this.store = store;
+        this.crypto = crypto;
     }
 
+    /** Clé active, clé privée déchiffrée en mémoire le temps de la signature. */
     @Transactional
     public synchronized SigningKeyRecord current() {
-        return store.findActive().orElseGet(this::generateAndStore);
+        SigningKeyRecord stored = store.findActive().orElseGet(this::generateAndStore);
+        if (stored.privateKey() != null) {
+            return stored;
+        }
+        return new SigningKeyRecord(
+                stored.keyId(),
+                stored.algorithm(),
+                stored.publicKey(),
+                crypto.decrypt(stored.privateKeyEnc()),
+                null,
+                stored.status(),
+                stored.createdAt());
     }
 
     public PublicKeyInfo publicKeyInfo() {
@@ -29,7 +44,24 @@ public class SigningKeyService {
         return new PublicKeyInfo(key.algorithm(), key.keyId(), key.publicKey());
     }
 
-    public record PublicKeyInfo(String algorithm, String keyId, String publicKey) {}
+    /**
+     * Chiffre les clés encore en clair et rechiffre avec la clé maîtresse courante celles qui ont été chiffrées
+     * avec la précédente (rotation de la clé maîtresse).
+     */
+    @Transactional
+    public synchronized int protectKeysAtRest() {
+        int protectedCount = 0;
+        for (SigningKeyRecord record : store.findAll()) {
+            if (record.privateKey() != null) {
+                store.encryptPlaintext(record.keyId(), crypto.encrypt(record.privateKey()));
+                protectedCount++;
+            } else if (crypto.needsReEncrypt(record.privateKeyEnc())) {
+                store.reEncrypt(record.keyId(), crypto.encrypt(crypto.decrypt(record.privateKeyEnc())));
+                protectedCount++;
+            }
+        }
+        return protectedCount;
+    }
 
     private SigningKeyRecord generateAndStore() {
         KeyPair pair = Ed25519Keys.generate();
@@ -37,7 +69,9 @@ public class SigningKeyService {
         String privateKey = Ed25519Keys.encodePrivateKey(pair.getPrivate());
         String keyId = "lic-" + Hashing.sha256Hex(publicKey).substring(0, 16);
         Instant now = Instant.now().truncatedTo(ChronoUnit.MICROS);
-        store.insert(keyId, "ed25519", publicKey, privateKey, now);
-        return new SigningKeyRecord(keyId, "ed25519", publicKey, privateKey, "ACTIVE", now);
+        store.insertEncrypted(keyId, "ed25519", publicKey, crypto.encrypt(privateKey), now);
+        return new SigningKeyRecord(keyId, "ed25519", publicKey, privateKey, null, "ACTIVE", now);
     }
+
+    public record PublicKeyInfo(String algorithm, String keyId, String publicKey) {}
 }

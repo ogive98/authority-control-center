@@ -1,11 +1,15 @@
 package com.authority.cc.migration;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.sql.Connection;
 import java.sql.DriverManager;
 import java.sql.ResultSet;
+import java.sql.SQLException;
 import java.sql.Statement;
 import org.flywaydb.core.Flyway;
 import org.junit.jupiter.api.Test;
@@ -104,6 +108,83 @@ class MigrationQualificationTest {
                 }
                 assertEquals("ADMIN=7,AUDITOR=2,OPERATOR=5", counts.toString());
             }
+            try (ResultSet rs = statement.executeQuery("""
+                    select count(*)
+                    from information_schema.columns c
+                    join pg_attribute a on a.attrelid = 'cc_signing_key'::regclass and a.attname = c.column_name
+                    where c.table_name = 'cc_signing_key' and c.column_name = 'private_key_pkcs8_enc'
+                      and not a.attnotnull
+                    """)) {
+                rs.next();
+                assertEquals(1, rs.getInt(1), "private_key_pkcs8_enc column expected (V8)");
+            }
+            try (ResultSet rs = statement.executeQuery("""
+                    select a.attnotnull from pg_attribute a
+                    where a.attrelid = 'cc_signing_key'::regclass and a.attname = 'private_key_pkcs8'
+                    """)) {
+                rs.next();
+                assertEquals(false, rs.getBoolean(1), "private_key_pkcs8 must be nullable after V8");
+            }
+            try (ResultSet rs = statement.executeQuery(
+                    "select count(*) from pg_constraint where conrelid = 'cc_signing_key'::regclass"
+                            + " and conname = 'cc_signing_key_private_key_present'")) {
+                rs.next();
+                assertEquals(1, rs.getInt(1), "cc_signing_key_private_key_present constraint expected");
+            }
         }
+        verifyLeastPrivilegeRoles();
+    }
+
+    private void verifyLeastPrivilegeRoles() throws Exception {
+        String url = System.getenv("CC_CI_DB_URL");
+        String user = System.getenv("CC_CI_DB_USER");
+        String password = System.getenv("CC_CI_DB_PASSWORD");
+        String appPassword = System.getenv().getOrDefault("CC_CI_APP_DB_PASSWORD", "ci-disposable-app");
+
+        try (Connection connection = DriverManager.getConnection(url, user, password);
+                Statement statement = connection.createStatement()) {
+            boolean canManageRoles;
+            boolean roleExists;
+            try (ResultSet rs = statement.executeQuery(
+                    "select rolsuper or rolcreaterole, exists(select 1 from pg_roles where rolname = 'cc_app')"
+                            + " from pg_roles where rolname = current_user")) {
+                rs.next();
+                canManageRoles = rs.getBoolean(1);
+                roleExists = rs.getBoolean(2);
+            }
+            if (!roleExists) {
+                assertTrue(canManageRoles, "cc_app is missing and the migration role cannot create it (run tools/db/roles.sql)");
+                for (String sql : Files.readString(Path.of("../tools/db/roles.sql")).split(";\\s*\\n\\s*\\n")) {
+                    if (!sql.isBlank()) {
+                        statement.execute(sql);
+                    }
+                }
+                statement.execute("alter database \"" + connection.getCatalog() + "\" owner to cc_migrator");
+            }
+            if (canManageRoles) {
+                statement.execute("alter role cc_app password '" + appPassword + "'");
+            }
+        }
+
+        try (Connection app = DriverManager.getConnection(url, "cc_app", appPassword);
+                Statement statement = app.createStatement()) {
+            statement.executeQuery("select count(*) from cc_audit_event");
+            assertDenied(statement, "update cc_audit_event set actor_id = actor_id");
+            assertDenied(statement, "delete from cc_audit_event");
+            assertDenied(statement, "truncate cc_audit_event");
+            statement.execute("""
+                    insert into cc_audit_event
+                      (id, occurred_at, actor_type, actor_id, action, target_type, target_id, metadata,
+                       correlation_id, prev_hash, hash)
+                    values (gen_random_uuid(), now(), 'TEST', null, 'ROLE_PROBE', null, null, '{}'::jsonb,
+                            null, repeat('0', 64), repeat('0', 64))
+                    """);
+            assertDenied(statement, "alter table cc_audit_event drop constraint cc_audit_event_pkey");
+        }
+    }
+
+    private static void assertDenied(Statement statement, String sql) throws Exception {
+        SQLException denied = assertThrows(SQLException.class, () -> statement.execute(sql), "expected refusal: " + sql);
+        assertEquals("42501", denied.getSQLState(), "expected privilege violation for: " + sql);
     }
 }

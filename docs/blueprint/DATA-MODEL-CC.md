@@ -66,7 +66,7 @@
 |---|---|---|
 | `cc_license` | `id`, `customer_id`, `plan`, `status` (`ISSUED|REVOKED`), `issued_at`, `expires_at`, `grace_days`, `document_version`, `key_id`, `payload_json`, `signature`, `document_hash`, `revoked_at`, `revocation_reason`, `created_by`, `operation_id`, `idempotency_key` (unique) | **droit contractuel seul** : ni modules ni quotas (CC-ADR-004) |
 | `cc_license_event` | `id`, `license_id`, `type` (`ISSUED|ACTIVATED|REVALIDATED|REVOKED|EXPIRED`), `occurred_at`, `metadata`, `correlation_id` | une ligne par transition significative |
-| `cc_signing_key` | `key_id`, `algorithm` (`ed25519`), `public_key`, `status` (`ACTIVE|RETIRED`), `created_at`, `retired_at` | clé privée hors base (env/coffre) ; clé publique publiée au contrat |
+| `cc_signing_key` | `key_id`, `algorithm` (`ed25519`), `public_key`, `private_key_pkcs8` (nullable), `private_key_pkcs8_enc` (nullable), `status` (`ACTIVE|RETIRED`), `created_at`, `retired_at` | clé privée chiffrée en base dans `private_key_pkcs8_enc` (enveloppe `v1:`, AES-256-GCM sous `CC_SIGNING_MASTER_KEY`, hors base) ; `private_key_pkcs8` ne conserve que les clés antérieures à V8, chiffrées puis mises à `NULL` au démarrage ; contrainte `cc_signing_key_private_key_present` (au moins une des deux colonnes) ; clé publique publiée au contrat (CC-ADR-016, V8) |
 
 États dérivés de la licence : `ISSUED` + date → `ACTIVE` / `EXPIRED` ; `GRACE` selon `grace_days` ; `REVOKED` prioritaire.
 
@@ -125,4 +125,4 @@ Aucune table propre : la supervision (CC-ADR-014) est un **read model dérivé**
 
 ## 4. Évolution (hors pilote)
 
-`remote_agent` (identité d'agent étendue), `deployment`, `notification` — tables ajoutées par lots, jamais par refonte (expand/contract). (`command` est livré en V5 via `cc_command`/`cc_command_event`, CC-ADR-012 ; `registry` et `releases` sont livrés en V6 via `cc_installation_registry`, `cc_installation_component`, `cc_component_governance`, `cc_release_manifest`, `cc_release_event`, CC-ADR-013 ; la supervision L8 est une vue dérivée sans table, CC-ADR-014 ; la facturation L9.1 est livrée en V7 via `cc_billing_plan`, `cc_billing_subscription`, `cc_billing_invoice`, `cc_billing_payment`, CC-ADR-015.)
+`remote_agent` (identité d'agent étendue), `deployment`, `notification` — tables ajoutées par lots, jamais par refonte (expand/contract). (`command` est livré en V5 via `cc_command`/`cc_command_event`, CC-ADR-012 ; `registry` et `releases` sont livrés en V6 via `cc_installation_registry`, `cc_installation_component`, `cc_component_governance`, `cc_release_manifest`, `cc_release_event`, CC-ADR-013 ; la supervision L8 est une vue dérivée sans table, CC-ADR-014 ; la facturation L9.1 est livrée en V7 via `cc_billing_plan`, `cc_billing_subscription`, `cc_billing_invoice`, `cc_billing_payment`, CC-ADR-015 ; le durcissement L10 est livré en V8 par élargissement de `cc_signing_key` (`private_key_pkcs8_enc`, contrainte de présence), CC-ADR-016.)

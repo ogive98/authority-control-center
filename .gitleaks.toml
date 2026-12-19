@@ -1,0 +1,13 @@
+[extend]
+useDefault = true
+
+[allowlist]
+description = "Identifiants jetables de la base d'exercice Gate 6 (conteneur local sur le port 5441, recréé à chaque exercice)"
+regexes = [
+  "gate6-disposable",
+  "gate6-app-disposable",
+]
+paths = [
+  "tools/gate6/",
+  "docs/hardening/",
+]

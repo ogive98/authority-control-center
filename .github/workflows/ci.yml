@@ -94,12 +94,21 @@ jobs:
           CREATE ROLE cc_ci LOGIN PASSWORD 'ci-disposable';
           CREATE DATABASE authority_cc_ci OWNER cc_ci;
           SQL
+      - name: Apply least-privilege roles (CC-ADR-016)
+        env:
+          PGPASSWORD: ci-disposable
+        run: |
+          psql -h 127.0.0.1 -U postgres -d authority_cc_ci -v ON_ERROR_STOP=1 -f ../tools/db/roles.sql
+          psql -h 127.0.0.1 -U postgres -d postgres -v ON_ERROR_STOP=1 \
+            -c "ALTER DATABASE authority_cc_ci OWNER TO cc_migrator" \
+            -c "ALTER ROLE cc_app PASSWORD 'ci-disposable-app'"
       - name: Apply and validate Flyway migrations
         working-directory: backend
         env:
           CC_CI_DB_URL: jdbc:postgresql://127.0.0.1:5432/authority_cc_ci
           CC_CI_DB_USER: cc_ci
           CC_CI_DB_PASSWORD: ci-disposable
+          CC_CI_APP_DB_PASSWORD: ci-disposable-app
         run: ./mvnw -B -Dtest=MigrationQualificationTest test
 
   security:

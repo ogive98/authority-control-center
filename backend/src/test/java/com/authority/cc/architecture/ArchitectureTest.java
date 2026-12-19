@@ -32,7 +32,8 @@ class ArchitectureTest {
                         "com.authority.cc.supervision.domain..",
                         "com.authority.cc.billing.domain..",
                         "com.authority.cc.shared.crypto..",
-                        "com.authority.cc.shared.audit.AuditHasher")
+                        "com.authority.cc.shared.audit.AuditHasher",
+                        "com.authority.cc.shared.audit.AuditChainVerifier")
                 .should()
                 .dependOnClassesThat()
                 .resideInAPackage("org.springframework..")
