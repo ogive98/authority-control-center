@@ -7,6 +7,7 @@ const required = [
   'docs/PHASE-0-VALIDATION.md',
   'docs/PHASE-1-VALIDATION.md',
   'docs/PHASE-2-VALIDATION.md',
+  'docs/GATE-6-VALIDATION.md',
   'docs/blueprint/ARCHITECTURE-CC.md',
   'docs/blueprint/DATA-MODEL-CC.md',
   'docs/blueprint/THREAT-MODEL.md',

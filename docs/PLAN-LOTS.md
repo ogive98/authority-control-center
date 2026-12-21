@@ -19,7 +19,7 @@
 | **7 — Registry / releases** | L7.1 Lecture/gouvernance registry par contrat (sans doubler le read model Runtime) ; L7.2 Manifestes de release signés | Gouvernance composants | Gate 5→6 |
 | **8 — Commander / IA** | L8.1 Supervision des connexions/opérations ; L8.2 AI Gateway (évaluation DEC-013) | Hors pilote | — |
 | **9 — Commercial / support** | L9.1 Billing (DEC-014) ✅ livré (CC-ADR-015) ; L9.2 Marketplace ; L9.3 Support | Hors pilote | — |
-| **10 — Hardening** | L10 ✅ livré (CC-ADR-016) : revue sécurité, clé de signature chiffrée (V8), rôles à privilèges minimaux, garde-fou de production, CSP, limitation par IP, vérification hors ligne de l'audit, sauvegarde chiffrée, exercices de restauration / retour arrière et de charge, SLO/SLI, 4 runbooks | Dossier Gate 6 à accepter par le propriétaire ; validation CI distante bloquée par la facturation du compte GitHub | **Gate 6** |
+| **10 — Hardening** | L10 ✅ livré (CC-ADR-016) : revue sécurité, clé de signature chiffrée (V8), rôles à privilèges minimaux, garde-fou de production, CSP, limitation par IP, vérification hors ligne de l'audit, sauvegarde chiffrée, exercices de restauration / retour arrière et de charge, SLO/SLI, 4 runbooks | Dossier Gate 6 accepté le 2026-12-21 ([`GATE-6-VALIDATION.md`](GATE-6-VALIDATION.md), owner-delegated, preuves locales ; CI distante non validée, à rejouer en production) | **Gate 6** |
 
 ## Détail du lot vertical pilote (L4.1)
 

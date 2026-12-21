@@ -1,0 +1,36 @@
+# GATE 6 — Dossier de validation et acceptation (production)
+
+- **Date** : 2026-12-21
+- **Objet** : acceptation du Gate 6 « Production acceptée » du pack (`docs/pack-control-center/docs/ROADMAP-ET-CRITERES.md`) après le lot L10 de durcissement ([CC-ADR-016](adr/CC-ADR-016-durcissement-gate-6.md)).
+- **Décision** : **Gate 6 accepté le 2026-12-21**, décision **owner-delegated** — le propriétaire a demandé le 2026-12-21 d'enchaîner les quatre suites (acceptation Gate 6, lot identité R-21, L9.2 Marketplace, L9.3 Support) sans intervention de sa part, selon les recommandations consignées. L'acceptation repose sur les **preuves locales** produites sur bases jetables ; elle ne vaut pas validation en production.
+- **Périmètre** : Control Center (backend Spring Boot, frontal Angular + nginx, PostgreSQL dédié), toutes éditions AUTHORITY.
+
+## 1. Critères du Gate 6
+
+| Critère (pack) | Preuve | État |
+|---|---|---|
+| Revue sécurité | [`hardening/SECURITY-REVIEW.md`](hardening/SECURITY-REVIEW.md) : 12 constats F-01…F-12 — 9 corrigés (F-01…F-09), 2 acceptés (F-11 jeton de défi MFA, F-12 clés d'environnement), 1 ouvert (F-10 révocation d'opérateur, R-21, traité au lot identité) | couvert |
+| Tests de charge | [`hardening/LOAD-TEST.md`](hardening/LOAD-TEST.md) : `tools/gate6/load.mjs`, 5 scénarios (santé, connexion, battement signé, retrait de licence, session) à 1, 10 et 50 simultanées, 0 erreur ; cibles de latence respectées à charge nominale (10 simultanées) | couvert |
+| Tests de restauration | [`hardening/RESTORE-AND-ROLLBACK-TEST.md`](hardening/RESTORE-AND-ROLLBACK-TEST.md) : `tools/gate6/restore-rollback-test.mjs`, 20 contrôles sur 20 — sauvegarde chiffrée, restauration dans une base vide, rôles réappliqués, audit valide, RTO mesuré 15 s, archive altérée refusée | couvert |
+| Runbooks | [`runbooks/`](runbooks/README.md) : sauvegarde/restauration, réponse à incident, release/rollback, rotation des clés | couvert |
+| SLO/SLI approuvés | [`hardening/SLO-SLI.md`](hardening/SLO-SLI.md) : cibles approuvées (CC-ADR-016, D-L10-07) — disponibilité 99,5 %/mois, connexion p95 < 2 s, battement p95 < 500 ms, retrait licence p95 < 300 ms, RPO 24 h, RTO 4 h ; résultats de référence 437 ms / 180 ms / 48 ms / 0 erreur / 15 s | couvert |
+| Plan de réponse incident | [`runbooks/INCIDENT-RESPONSE.md`](runbooks/INCIDENT-RESPONSE.md) : premières mesures, installation compromise, licence/entitlement frauduleux, opérateur compromis, chaîne d'audit rompue, limites connues | couvert |
+| Rollback et release vérifiés | [`runbooks/RELEASE-ROLLBACK.md`](runbooks/RELEASE-ROLLBACK.md) + exercice de retour arrière : retour arrière par restauration de la sauvegarde pré-mise en production (la version N-1 ne peut plus émettre de licence sur un schéma V8), rôles à privilèges minimaux rejoués après restauration | couvert |
+| Sécurité technique (L10) | `tools/gate6/e2e.mjs` : 42 contrôles sur 42 — en-têtes CSP et sécurité, session MFA/CSRF, limitation par IP (`429 CC.RATE_LIMITED`), clé privée chiffrée AES-256-GCM et rotation de la clé maîtresse, audit en ajout seul pour `cc_app` (SQLSTATE 42501), garde-fou de production (`ProductionSafety`), IP réelle derrière proxy | couvert |
+
+## 2. Limites et conditions (non bloquantes pour les preuves locales)
+
+1. **Validation CI distante absente** : les 5 jobs GitHub Actions échouent avant tout démarrage pour un motif de facturation du compte. Aucune validation CI n'est revendiquée ; les preuves du lot sont locales. La validation CI devra être relancée et constatée (`gh run view`) dès que la facturation est rétablie.
+2. **Preuves non rejouées sur la production** : les exercices ont été exécutés sur un poste de développement avec des bases jetables (conteneur `cc-gate6-pg`). Avant l'ouverture, rejouer en production : une mesure de charge externe à charge nominale, un exercice de restauration sur données réelles, et un contrôle `--verify-audit`.
+3. **F-10 / R-21** : la révocation et la rotation d'identité opérateur (désactivation, réinitialisation mot de passe / TOTP, rotation de la paire Ed25519 et de `CC_MFA_ENCRYPTION_KEY`) restaient ouvertes à la date de l'acceptation ; elles sont traitées par le lot identité suivant (CC-ADR-017) et le registre des risques est mis à jour en conséquence.
+4. **Mesure continue des SLO** : cibles retenues, mais la mesure en continu (tableau de bord, alerte) n'est pas encore en place ; les mesures sont ponctuelles.
+
+## 3. Ce que cette acceptation autorise et n'autorise pas
+
+- **Autorise** : la poursuite des lots suivants (lot identité R-21, L9.2 Marketplace, L9.3 Support) sur bases jetables, sans installation ni test sur la production.
+- **N'autorise pas** : une mise en production sans rejouer les points de la §2 sur l'hébergement cible.
+
+## 4. Fichiers et références
+
+- [CC-ADR-016](adr/CC-ADR-016-durcissement-gate-6.md), [`docs/hardening/`](hardening/), [`docs/runbooks/`](runbooks/), [`docs/PLAN-LOTS.md`](PLAN-LOTS.md), [`docs/RISK-REGISTER.md`](RISK-REGISTER.md)
+- Outils : `tools/gate6/{e2e,load,restore-rollback-test}.mjs`, `tools/backup/cc-backup.sh`, `tools/backup/cc-restore.sh`, `tools/db/roles.sql`

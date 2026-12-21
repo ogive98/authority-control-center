@@ -20,7 +20,7 @@ Plan de contrôle unique de l'écosystème **AUTHORITY** : identité opérateur 
 - [CC-ADR-015](docs/adr/CC-ADR-015-facturation-domaine-separe.md) — facturation : domaine commercial autonome, séparé du métier ERP (offres, abonnements, factures, encaissements manuels, tableau de bord)
 - [CC-ADR-016](docs/adr/CC-ADR-016-durcissement-gate-6.md) — durcissement Gate 6 : clé privée de signature chiffrée en base, rôles PostgreSQL à privilèges minimaux, garde-fou de production, CSP, limitation par IP, vérification hors ligne de l'audit, sauvegarde chiffrée
 
-Dossier de validation, blueprint, contrats et UX : `docs/PHASE-1-VALIDATION.md`, `docs/PHASE-2-VALIDATION.md`, `docs/blueprint/`, `docs/contracts/`, `docs/ux/`. Durcissement (revue de sécurité, SLO, charge, restauration) : `docs/hardening/` ; procédures d'exploitation : `docs/runbooks/`.
+Dossier de validation, blueprint, contrats et UX : `docs/PHASE-1-VALIDATION.md`, `docs/PHASE-2-VALIDATION.md`, `docs/blueprint/`, `docs/contracts/`, `docs/ux/`. Durcissement (revue de sécurité, SLO, charge, restauration) : `docs/hardening/` ; acceptation Gate 6 : `docs/GATE-6-VALIDATION.md` ; procédures d'exploitation : `docs/runbooks/`.
 
 ## Structure
 
