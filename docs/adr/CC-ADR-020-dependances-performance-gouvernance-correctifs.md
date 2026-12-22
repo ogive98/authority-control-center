@@ -57,10 +57,16 @@
 - **Rejetées** : cache de session opérateur (la révocation immédiate et la lecture indexée de `token_hash` priment) ; audit asynchrone ou par lots (l'ordre total et l'intégrité priment ; le verrou consultatif existant est conservé) ; cache de licence ou licence JWT-like (risque de servir une licence révoquée) ; PgBouncer, Redis/Caffeine/Bloom (inutiles à la volumétrie cible et contraires à la simplicité de la pile) ; `lazy-initialization` (risqué sans warm-up et non justifié) ; `verifyBatch` Ed25519 (aucun profil de charge ne le demande) ; cache CDN public des manifestes (endpoints authentifiés, pas de CDN) ; pagination par page/offset (le curseur est conservé) ; ThreadLocal `Cipher` (réutilisation de `Cipher` non nécessaire).
 - **Différées** : `ChangeDetectionStrategy.OnPush` (G5), comparaison A/B des threads virtuels (G7), `@defer` / virtual scrolling / ETag conditionnel (G8) — à réévaluer sur données de production, sans gain démontré à ce stade.
 
+### D-REM-10 — Correctifs du premier passage CI distant (2026-12-22)
+
+- Le premier passage GitHub Actions débloqué (run `51058790343`, commit `c2e407c`) a validé `frontend` et `security` et révélé quatre échecs : `backend/mvnw` non exécutable (mode Git `100644` → `100755`), chemin `../tools/db/roles.sql` erroné dans le job `migrations` (corrigé en `tools/db/roles.sql`), lien Markdown vers l'archive locale ignorée par Git (`docs/adr/README.md`, remplacé par une mention en code), et vulnérabilités HIGH corrigeables dans les images (`pebble` + paquets Ubuntu 26.04 côté backend ; `nginx:1.27.5-alpine` sur Alpine 3.21.3 côté frontend).
+- Images durcies : backend `eclipse-temurin:21.0.13.1_2-jre` avec `apt-get upgrade` et suppression du binaire `pebble` non utilisé ; frontend `nginx:1.31.11-alpine` avec `apk upgrade --no-cache`.
+- Le passage suivant (run `51070967676`, commit `231ff41`) est vert sur les 6 jobs (`documentation`, `frontend`, `security`, `backend`, `migrations`, `images`). Les scans Trivy locaux des paquets OS des deux images reconstruites ne trouvent aucune vulnérabilité HIGH/CRITICAL corrigeable.
+
 ## Conséquences
 
-- Les images Docker et la CI n'utilisent plus de tags flottants pour PostgreSQL, Node.js, Maven, Temurin et nginx ; toute montée de version passe par une PR Dependabot et les tests locaux.
-- La CI distante n'a toujours pas été exécutée (facturation GitHub Actions) : les jobs `migrations` corrigé et `images` ajouté sont validés localement (migration qualifiée sur PostgreSQL 16.16, builds et scans reproduits par les commandes de [`../hardening/PATCH-POLICY.md`](../hardening/PATCH-POLICY.md)) mais aucune validation CI n'est revendiquée avant `gh run view` vert.
+- Les images Docker et la CI n'utilisent plus de tags flottants pour PostgreSQL, Node.js, Maven, Temurin et nginx ; toute montée de version passe par une PR Dependabot et les tests locaux. Les runtimes appliquent les correctifs de sécurité de leur distribution au build (`apt-get upgrade`, `apk upgrade`).
+- La CI distante GitHub Actions est validée le 2026-12-22 par le run `51070967676` (commit `231ff41`) : 6/6 jobs verts, preuve `gh run view`. Le premier passage `51058790343` avait échoué sur quatre causes corrigées par D-REM-10. La validation CI reste à renouveler après chaque évolution et aucune preuve de production n'est revendiquée.
 - Aucune migration V1–V11 modifiée, aucun contrat `/control/v1` modifié, aucune donnée de production touchée.
 
 ## Références

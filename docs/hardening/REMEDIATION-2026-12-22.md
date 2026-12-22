@@ -5,7 +5,7 @@
 - **Politique de maintien** : [`PATCH-POLICY.md`](PATCH-POLICY.md)
 - **Sources** : audit sécurité écosystème fourni le 2026-12-22 (findings E1–E11) et guide de performance associé, confrontés au code du Control Center.
 - **Périmètre** : Control Center uniquement (`backend/`, `frontend/`, `docker-compose.yml`, CI, documentation). Aucune migration Flyway modifiée (V1–V11 figées), aucun contrat `/control/v1` modifié, aucune installation ni aucun test sur la production.
-- **Preuves** : exclusivement locales, sur bases jetables du conteneur `cc-gate6-pg` (PostgreSQL 16.16, port 5441) et build frontend local. La CI distante GitHub Actions reste bloquée par la facturation du compte : aucune validation CI n'est revendiquée sans `gh run view` vert.
+- **Preuves** : locales sur bases jetables du conteneur `cc-gate6-pg` (PostgreSQL 16.16, port 5441) et build frontend local, complétées par la CI distante GitHub Actions. Le premier passage du 2026-12-22 (run `51058790343`, commit `c2e407c`) a révélé quatre échecs corrigés au §6 ; le passage suivant (run `51070967676`, commit `231ff41`) est vert sur les 6 jobs (`gh run view`).
 
 ## 1. Corrections apportées à l'audit
 
@@ -39,7 +39,7 @@ Le durcissement Spring Boot de l'audit (`heapdump.enabled: false`, `base-path`) 
 ### Phase 1 — Mise à niveau des dépendances (commit `573a137`)
 
 - Spring Boot `4.1.4`, Angular framework/`compiler-cli` `22.3.4`, CLI/build `22.3.2`, TypeScript `~6.0.2`, `engines.node` `>=24.24.0 <25`, `.nvmrc` `24.24.0`.
-- Images épinglées : `postgres:16.16-alpine`, `node:24.24-alpine`, `nginx:1.27.5-alpine`, `maven:3.9.16-eclipse-temurin-21`, `eclipse-temurin:21.0.12.1_1-jre` ; CI Node `24.24.0` et PostgreSQL `16.16-alpine`.
+- Images épinglées : `postgres:16.16-alpine`, `node:24.24-alpine`, `nginx:1.31.11-alpine`, `maven:3.9.16-eclipse-temurin-21`, `eclipse-temurin:21.0.13.1_2-jre` ; CI Node `24.24.0` et PostgreSQL `16.16-alpine`. Le runtime backend applique `apt-get upgrade` et retire le binaire `pebble` inutilisé ; le runtime frontend applique `apk upgrade` (voir §6).
 - Actuator : `management.endpoint.heapdump.access: none`.
 - Preuves : tests backend 130/130 (1 ignoré), build Angular réussi, suites E2E 294/294 sur PostgreSQL 16.16, qualification des migrations 11 migrations appliquées/validées sur base neuve.
 
@@ -68,9 +68,12 @@ Le durcissement Spring Boot de l'audit (`heapdump.enabled: false`, `base-path`) 
 | Build frontend | `cd frontend && npm run build` | réussi ; bundle initial 353,83 kB brut / 91,06 kB transféré ; avertissement `EBADENGINE` local (Node v24.19.0 < 24.24.0), build non bloqué |
 | Documentation | `node tools/check-docs.mjs` | OK (liens et fichiers requis) |
 | Configuration Compose | `docker compose config -q` | OK |
-| Configuration nginx | `nginx -t` (image `nginx:1.27.5-alpine`, configuration montée, hôte `backend` résolu) | syntaxe OK |
-| Build image backend | `docker build -t authority-control-center-backend:ci ./backend` | image construite (Maven 3.9.16 de l'image de base, JRE `eclipse-temurin:21.0.12.1_1-jre`) |
-| Build image frontend | `docker build -t authority-control-center-frontend:ci ./frontend` | image construite (`node:24.24-alpine` pour le build, `nginx:1.27.5-alpine` pour le service) |
+| Configuration nginx | `nginx -t` (image `nginx:1.31.11-alpine`, configuration montée, hôte `backend` résolu) | syntaxe OK |
+| Build image backend | `docker build -t authority-control-center-backend:ci ./backend` | image construite (Maven 3.9.16 de l'image de base, JRE `eclipse-temurin:21.0.13.1_2-jre`, paquets Ubuntu mis à jour, `pebble` absent) |
+| Build image frontend | `docker build -t authority-control-center-frontend:ci ./frontend` | image construite (`node:24.24-alpine` pour le build, `nginx:1.31.11-alpine` + `apk upgrade` pour le service) |
+| Scan Trivy image backend (paquets OS) | `aquasec/trivy:0.70.0 image --pkg-types os --severity HIGH,CRITICAL --ignore-unfixed --exit-code 1` | **0 vulnérabilité** (Ubuntu 26.04, 140 paquets) ; `pebble` absent |
+| Scan Trivy image frontend (paquets OS) | même commande sur l'image frontend | **0 vulnérabilité** (Alpine 3.24.4, 72 paquets) |
+| CI distante | GitHub Actions, run `51070967676` (commit `231ff41`) | **6/6 jobs verts** : `documentation`, `frontend`, `security`, `backend`, `migrations`, `images` |
 | Gzip statique | nginx + `main-*.js` + `Accept-Encoding: gzip` | `200`, `Content-Encoding: gzip`, `Vary: Accept-Encoding` |
 | API sans gzip | nginx + `/control/v1/health` (mock) | `200`, aucune `Content-Encoding`, CSP présente, corps complet |
 | Actuator | instance jetable `authority_cc_heapdump`, port 8115 | `health`/`info` 200 ; `/actuator` et `/actuator/heapdump` 401 sans session ; authentifié : `/actuator` liste `health`/`info`, `/actuator/heapdump` et `/actuator/env` **404** |
@@ -107,9 +110,9 @@ Les p95 nominaux restent conformes aux cibles SLO (login < 2 000 ms, heartbeat <
 
 ## 4. Limites et points non couverts
 
-1. **CI distante non validée** : les jobs GitHub Actions n'ont pas pu être exécutés (facturation du compte). Le job `migrations` corrigé et le job `images` sont écrits et leurs équivalents locaux sont passés (migration 1/1 ; configuration Docker/nginx valide) ; aucune affirmation de CI verte n'est faite avant un `gh run view` réussi.
+1. **CI distante** : validée le 2026-12-22 par le run GitHub Actions `51070967676` sur le commit `231ff41` (6/6 jobs verts, preuve `gh run view`). Le premier passage `51058790343` avait échoué sur quatre causes corrigées au §6 ; la CI reste à rejouer après chaque évolution et ne constitue pas une preuve de production.
 2. **Node.js local** : le poste utilise Node v24.19.0, sous le seuil `>=24.24.0` des `engines` ; le build émet un avertissement `EBADENGINE` mais réussit. La CI et l'image Docker utilisent 24.24.0. Mettre le poste à jour via `.nvmrc` (`nvm use`).
-3. **Images Docker** : les images `authority-control-center-backend:ci` et `authority-control-center-frontend:ci` ont été construites localement à partir des images de base épinglées (`postgres:16.16-alpine`, `node:24.24-alpine`, `nginx:1.27.5-alpine`, `maven:3.9.16-eclipse-temurin-21`, `eclipse-temurin:21.0.12.1_1-jre`) ; les scans Trivy d'images prévus par le job CI `images` ne sont pas revendiqués localement (le job les exécutera en CI, ou via les commandes de [`PATCH-POLICY.md`](PATCH-POLICY.md)).
+3. **Images Docker** : les images `authority-control-center-backend:ci` et `authority-control-center-frontend:ci` ont été reconstruites localement à partir des images de base épinglées (`postgres:16.16-alpine`, `node:24.24-alpine`, `nginx:1.31.11-alpine`, `maven:3.9.16-eclipse-temurin-21`, `eclipse-temurin:21.0.13.1_2-jre`). Les scans Trivy locaux portent sur les paquets OS (`--pkg-types os`) : 0 vulnérabilité HIGH/CRITICAL corrigeable et `pebble` absent ; la base Java DB de Trivy (972 Mo) n'a pas été téléchargée localement faute de bande passante. Le job CI `images` a exécuté le scan complet (incluant les jars) et est vert (run `51070967676`).
 4. **Audit ligne à ligne** (V3.3 de l'audit) non réalisé dans cette remédiation ; aucune revue applicative exhaustive n'est revendiquée.
 5. **Exercices en production** non réalisés (interdits par les contraintes) : rejouer charge externe, restauration sur données réelles et `--verify-audit` avant ouverture.
 6. **Performance différée** : `OnPush` (G5), threads virtuels (G7), `@defer`/virtual scrolling/ETag (G8) non implémentés, faute de besoin démontré.
@@ -117,8 +120,21 @@ Les p95 nominaux restent conformes aux cibles SLO (login < 2 000 ms, heartbeat <
 
 ## 5. Fichiers modifiés ou ajoutés
 
-- Backend : `backend/pom.xml`, `backend/src/main/resources/application.yml`, `backend/Dockerfile`, `backend/src/main/java/com/authority/cc/licensing/application/SigningKeyService.java`, `backend/src/test/java/com/authority/cc/licensing/application/SigningKeyServiceTest.java`, projections SQL des 8 dépôts.
+- Backend : `backend/pom.xml`, `backend/src/main/resources/application.yml`, `backend/Dockerfile`, `backend/mvnw` (mode exécutable), `backend/src/main/java/com/authority/cc/licensing/application/SigningKeyService.java`, `backend/src/test/java/com/authority/cc/licensing/application/SigningKeyServiceTest.java`, projections SQL des 8 dépôts.
 - Frontend : `frontend/package.json`, `frontend/package-lock.json`, `frontend/nginx.conf`, `frontend/src/app/app.routes.ts`, `frontend/Dockerfile`.
 - Racine / CI : `docker-compose.yml`, `.nvmrc`, `.github/workflows/ci.yml`, `.github/dependabot.yml`.
 - Outils : `tools/gate6/restore-rollback-test.mjs`.
 - Documentation : `docs/adr/CC-ADR-020-dependances-performance-gouvernance-correctifs.md`, `docs/adr/README.md`, `docs/hardening/PATCH-POLICY.md`, `docs/hardening/REMEDIATION-2026-12-22.md`, `docs/hardening/LOAD-TEST.md`, `docs/hardening/RESTORE-AND-ROLLBACK-TEST.md`, `docs/hardening/SLO-SLI.md`, `docs/blueprint/ARCHITECTURE-CC.md`, `docs/blueprint/THREAT-MODEL.md`, `docs/RISK-REGISTER.md`, `README.md`, `docs/runbooks/BACKUP-RESTORE.md`, `docs/runbooks/RELEASE-ROLLBACK.md`.
+
+## 6. Reprise de la CI distante — 2026-12-22
+
+Le premier passage GitHub Actions débloqué (run `51058790343`, commit `c2e407c`) a confirmé `frontend` et `security` verts et révélé quatre échecs réels, corrigés dans le commit `231ff41` :
+
+| Job | Échec constaté | Correction |
+|---|---|---|
+| `backend` | `./mvnw: Permission denied` (mode `100644` dans Git) | mode exécutable `100755` enregistré dans Git |
+| `migrations` | `psql: ../tools/db/roles.sql: No such file or directory` | chemin corrigé en `tools/db/roles.sql` (racine du dépôt) |
+| `documentation` | lien Markdown vers `docs/archive/scope-legacy-authority/`, dossier ignoré par Git (`archive/` dans `.gitignore`) | archive mentionnée en code, sans lien Markdown |
+| `images` | image backend : 8 HIGH (paquets Ubuntu 26.04 + `pebble` gobinary) ; le scan local a aussi montré 80 HIGH/CRITICAL dans l'ancienne image frontend (`nginx:1.27.5-alpine`, Alpine 3.21.3), non atteinte par le job car le backend échouait avant | backend `eclipse-temurin:21.0.13.1_2-jre` + `apt-get upgrade` + suppression `/usr/bin/pebble` ; frontend `nginx:1.31.11-alpine` + `apk upgrade` |
+
+Le passage suivant (run `51070967676`, commit `231ff41`) est vert sur les 6 jobs (`documentation`, `frontend`, `security`, `backend`, `migrations`, `images`). Les scans Trivy locaux des images reconstruites ne trouvent aucune vulnérabilité HIGH/CRITICAL corrigeable sur les paquets OS (`--pkg-types os`) et le binaire `pebble` n'est plus présent ; le job `images` valide le scan complet en CI.

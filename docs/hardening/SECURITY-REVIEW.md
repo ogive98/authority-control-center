@@ -76,7 +76,7 @@
 
 - **Constat** : aucun point d'API ne permettait de désactiver un opérateur, de réinitialiser son mot de passe ou son secret TOTP, ou de révoquer ses autres sessions ; la seule défense était la révocation des installations, licences et entitlements et l'expiration des sessions (15 minutes).
 - **Correctif** (lot identité L10.1, [CC-ADR-017](../adr/CC-ADR-017-identite-revocation-rotation.md), migration V9) : administration des opérateurs par le rôle `ADMIN` (création, désactivation/réactivation, réinitialisation mot de passe / TOTP, révocation des sessions) avec step-up, motif, idempotence et audit ; changement de mot de passe par l'opérateur avec drapeau `mustChangePassword` bloquant (`403 CC.PASSWORD_CHANGE_REQUIRED`) ; rotation de la paire Ed25519 de signature avec historique public `/keys/history` ; rotation de `CC_MFA_ENCRYPTION_KEY` (clé précédente, rechiffrement au démarrage).
-- **Preuve** : `tools/gate6/identity-e2e.mjs` — 88 contrôles sur 88 sur base jetable ; `tools/gate6/e2e.mjs` rejoué — 42 sur 42. CI distante non revendiquée (facturation).
+- **Preuve** : `tools/gate6/identity-e2e.mjs` — 88 contrôles sur 88 sur base jetable ; `tools/gate6/e2e.mjs` rejoué — 42 sur 42. CI distante verte le 2026-12-22 (run `51070967676`).
 
 ## 3. Points acceptés
 
@@ -91,4 +91,4 @@
 
 ## 5. Vérification distante
 
-- La CI GitHub Actions (5 jobs, dont migration et secret scanning) ne s'exécute pas : les lancements récents échouent avant tout job, pour un motif de facturation du compte. Aucune validation CI n'est donc revendiquée pour ce lot ; les preuves sont locales.
+- La CI GitHub Actions est **verte le 2026-12-22** : run `51070967676` (commit `231ff41`), 6/6 jobs (`documentation`, `frontend`, `security`, `backend`, `migrations`, `images`), preuve `gh run view` ; les échecs antérieurs liés à la facturation du compte puis les quatre causes du premier passage (run `51058790343`) sont corrigés et consignés dans [`REMEDIATION-2026-12-22.md`](REMEDIATION-2026-12-22.md) §6. Les preuves fonctionnelles du lot restent les suites locales sur base jetable.

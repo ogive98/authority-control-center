@@ -20,7 +20,7 @@
 
 ## 2. Limites et conditions (non bloquantes pour les preuves locales)
 
-1. **Validation CI distante absente** : les 5 jobs GitHub Actions échouent avant tout démarrage pour un motif de facturation du compte. Aucune validation CI n'est revendiquée ; les preuves du lot sont locales. La validation CI devra être relancée et constatée (`gh run view`) dès que la facturation est rétablie.
+1. **Validation CI distante** : initialement absente (facturation du compte), elle est **acquise le 2026-12-22** : run GitHub Actions `51070967676` (commit `231ff41`), 6/6 jobs verts (`documentation`, `frontend`, `security`, `backend`, `migrations`, `images`), preuve `gh run view`. La CI ne remplace pas les exercices de production ci-dessous.
 2. **Preuves non rejouées sur la production** : les exercices ont été exécutés sur un poste de développement avec des bases jetables (conteneur `cc-gate6-pg`). Avant l'ouverture, rejouer en production : une mesure de charge externe à charge nominale, un exercice de restauration sur données réelles, et un contrôle `--verify-audit`.
 3. **F-10 / R-21** : la révocation et la rotation d'identité opérateur (désactivation, réinitialisation mot de passe / TOTP, rotation de la paire Ed25519 et de `CC_MFA_ENCRYPTION_KEY`) restaient ouvertes à la date de l'acceptation ; elles ont été **livrées le 2026-12-22** par le lot identité L10.1 ([CC-ADR-017](adr/CC-ADR-017-identite-revocation-rotation.md), migration V9, `tools/gate6/identity-e2e.mjs` 88/88 sur base jetable) et R-21 est clos dans le registre des risques.
 4. **Mesure continue des SLO** : cibles retenues, mais la mesure en continu (tableau de bord, alerte) n'est pas encore en place ; les mesures sont ponctuelles.
