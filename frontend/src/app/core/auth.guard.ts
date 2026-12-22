@@ -1,17 +1,23 @@
 import { inject } from '@angular/core';
-import { CanActivateFn, Router } from '@angular/router';
+import { ActivatedRouteSnapshot, CanActivateFn, Router, RouterStateSnapshot, UrlTree } from '@angular/router';
 import { map } from 'rxjs';
 import { AuthService } from './auth.service';
 
-export const authGuard: CanActivateFn = () => {
+export const authGuard: CanActivateFn = (_route: ActivatedRouteSnapshot, state: RouterStateSnapshot) => {
   const auth = inject(AuthService);
   const router = inject(Router);
-  if (auth.operator()) {
+  const allow = (): boolean | UrlTree => {
+    if (auth.operator()?.mustChangePassword && !state.url.startsWith('/change-password')) {
+      return router.createUrlTree(['/change-password']);
+    }
     return true;
+  };
+  if (auth.operator()) {
+    return allow();
   }
   return auth
     .restore()
-    .pipe(map((authenticated) => (authenticated ? true : router.createUrlTree(['/login']))));
+    .pipe(map((authenticated) => (authenticated ? allow() : router.createUrlTree(['/login']))));
 };
 
 export const guestGuard: CanActivateFn = () => {

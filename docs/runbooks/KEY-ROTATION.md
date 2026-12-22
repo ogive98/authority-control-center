@@ -16,7 +16,15 @@ Fréquence : annuelle, ou immédiate en cas de soupçon de divulgation. **La per
 
 ## 2. Clé de chiffrement MFA `CC_MFA_ENCRYPTION_KEY`
 
-Elle chiffre les secrets TOTP des opérateurs. **Aucun mécanisme de rotation n'est livré** : la remplacer invalide les secrets TOTP enregistrés, sans procédure de ré-enrôlement livrée (R-21). Ne pas la modifier sans le lot d'identité qui apportera cette procédure. La protéger par une sauvegarde hors serveur.
+Elle chiffre les secrets TOTP des opérateurs. Sa rotation est livrée (CC-ADR-017, `CC_MFA_ENCRYPTION_KEY_PREVIOUS`) et testée (`tools/gate6/identity-e2e.mjs`).
+
+1. Générer la nouvelle clé : `openssl rand -base64 32` (distincte des autres clés).
+2. Dans le fichier d'environnement du backend : porter l'ancienne valeur dans `CC_MFA_ENCRYPTION_KEY_PREVIOUS`, puis la nouvelle dans `CC_MFA_ENCRYPTION_KEY`.
+3. Redémarrer le backend. Au démarrage, les secrets TOTP encore chiffrés avec l'ancienne clé sont rechiffrés avec la nouvelle ; le journal indique `MFA secrets re-encrypted with the current key: N` seulement si N > 0. Le déchiffrement essaie la clé courante puis la précédente pendant la transition.
+4. Vérifier une connexion MFA (code TOTP valide) puis vider `CC_MFA_ENCRYPTION_KEY_PREVIOUS` au démarrage suivant : tous les secrets sont désormais sous la nouvelle clé.
+5. En production, la clé précédente (si renseignée) doit rester distincte de `CC_MFA_CHALLENGE_SECRET` et de `CC_SIGNING_MASTER_KEY` (garde-fou `ProductionSafety`).
+
+Fréquence : annuelle, ou immédiate en cas de soupçon de divulgation. Sans la clé précédente, un secret encore chiffré sous l'ancienne clé devient illisible (connexion MFA refusée pour cet opérateur ; réinitialisation TOTP possible par un administrateur). La clé doit être sauvegardée hors du serveur.
 
 ## 3. Secret de défi MFA `CC_MFA_CHALLENGE_SECRET`
 
@@ -40,7 +48,15 @@ Il signe les jetons de défi entre le mot de passe et le code TOTP. Le remplacer
 
 ## 6. Paire de clés Ed25519 de signature
 
-**Non livrée.** Une seule paire est générée, à la première utilisation ; aucun outil ne la renouvelle ni ne publie une nouvelle clé. En cas de soupçon de compromission de la clé privée elle-même : arrêter le backend et appliquer [`INCIDENT-RESPONSE.md`](INCIDENT-RESPONSE.md) ; la rotation de cette paire fait partie du lot d'identité à planifier (R-21).
+Rotation livrée (CC-ADR-017) par la console ou l'API, réservée au rôle `ADMIN`, avec code TOTP (step-up), motif obligatoire et clé d'idempotence.
+
+1. Dans la console : **Opérateurs** → **Clés de signature** → **Rotation** (motif + code TOTP). Par API : `POST /control/v1/operator/signing-keys/rotate` (`X-Step-Up-Code`, `Idempotency-Key`, `{"reason":"…"}`).
+2. La clé active passe `RETIRED` (date et motif de retrait conservés) et une nouvelle paire Ed25519 est générée et chiffrée en base ; aucune fenêtre sans clé active. La réponse donne `newKeyId` (nouvelle clé) et `previousKeyId` (ancienne).
+3. Vérifier : **Clés de signature** (ou `GET /control/v1/operator/signing-keys` / `GET /control/v1/keys/history`) montre une seule clé `ACTIVE` et l'ancienne `RETIRED` ; `GET /control/v1/keys/license` sert la nouvelle clé publique.
+4. Les documents émis avant la rotation restent vérifiables avec la clé historique de leur `keyId` (publiée dans `/keys/history`) ; les nouveaux documents (licences, entitlements, commandes, manifestes) sont signés par la nouvelle clé. Les agents et outils de vérification doivent accepter la clé publiée pour le `keyId` du document.
+5. En cas de soupçon de compromission de la clé privée elle-même : exécuter la rotation immédiatement (elle rend l'ancienne clé inutilisable pour signer) puis suivre [`INCIDENT-RESPONSE.md`](INCIDENT-RESPONSE.md).
+
+Fréquence : annuelle, ou immédiate en cas de compromission. L'opération est tracée (`SIGNING_KEY_ROTATE`, audit `SIGNING_KEY_ROTATED`, risque L3).
 
 ## 7. Récapitulatif
 
@@ -50,5 +66,5 @@ Il signe les jetons de défi entre le mot de passe et le code TOTP. Le remplacer
 | `CC_MFA_CHALLENGE_SECRET` | remplacement simple | livré |
 | `CC_BACKUP_PASSPHRASE` | nouvelle sauvegarde | livré |
 | Mot de passe `cc_app`, `cc_migrator` | `\password` puis `.env` | livré |
-| `CC_MFA_ENCRYPTION_KEY` | invalide les secrets TOTP | non livré (R-21) |
-| Paire Ed25519 de signature | — | non livré (R-21) |
+| `CC_MFA_ENCRYPTION_KEY` | clé précédente acceptée, rechiffrement au démarrage | livré, testé (CC-ADR-017) |
+| Paire Ed25519 de signature | rotation par l'administrateur (L3), historique public des clés | livré, testé (CC-ADR-017) |

@@ -69,4 +69,21 @@ class MfaCryptoTest {
         MfaCrypto crypto = MfaCrypto.fromBase64(encoded);
         assertEquals("ok", crypto.decrypt(crypto.encrypt("ok")));
     }
+
+    @Test
+    void decryptsWithPreviousKeyAndReportsReEncryptionNeed() {
+        byte[] previousKey = new byte[32];
+        Arrays.fill(previousKey, (byte) 9);
+        MfaCrypto previous = new MfaCrypto(previousKey);
+        String legacy = previous.encrypt("JBSWY3DPEHPK3PXP");
+
+        MfaCrypto rotated = new MfaCrypto(KEY, java.util.List.of(previousKey));
+        assertEquals("JBSWY3DPEHPK3PXP", rotated.decrypt(legacy));
+        assertTrue(rotated.needsReEncrypt(legacy));
+        String reEncrypted = rotated.encrypt(rotated.decrypt(legacy));
+        assertEquals("JBSWY3DPEHPK3PXP", rotated.decrypt(reEncrypted));
+        assertTrue(!rotated.needsReEncrypt(reEncrypted));
+        assertTrue(!rotated.needsReEncrypt(null));
+        assertThrows(IllegalArgumentException.class, () -> new MfaCrypto(KEY).decrypt(legacy));
+    }
 }

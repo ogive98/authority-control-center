@@ -18,7 +18,7 @@
 | F-07 | Moyenne | Aucun contrôle automatique n'empêchait de démarrer en production avec un cookie non sécurisé, un superutilisateur ou des valeurs par défaut. | Corrigé (`ProductionSafety`) |
 | F-08 | Moyenne | Le coût de hachage BCrypt des connexions anonymes n'était borné que par e-mail. | Corrigé (limitation par IP avant tout hachage) |
 | F-09 | Moyenne | La charge n'avait jamais été mesurée. | Corrigé (`tools/gate6/load.mjs`, rapport de charge) |
-| F-10 | Moyenne | Aucune voie de révocation ou de réinitialisation d'un opérateur compromis (mot de passe, secret TOTP, sessions autres que la sienne). | **Ouvert** — reporté (R-21) |
+| F-10 | Moyenne | Aucune voie de révocation ou de réinitialisation d'un opérateur compromis (mot de passe, secret TOTP, sessions autres que la sienne). | Corrigé — lot identité L10.1 (CC-ADR-017, V9) : administration des opérateurs, changement de mot de passe obligatoire, rotation Ed25519 et `CC_MFA_ENCRYPTION_KEY` ; `tools/gate6/identity-e2e.mjs` 88/88 |
 | F-11 | Faible | Le jeton de défi MFA est réutilisable pendant sa durée de vie de 5 minutes. | Accepté (voir §3) |
 | F-12 | Faible | Clés dans l'environnement, sans coffre à secrets. | Accepté et tracé (R-12) |
 
@@ -74,7 +74,9 @@
 
 ### F-10 — Révocation d'un opérateur
 
-- Aucun point d'API ne permet de désactiver un opérateur, de réinitialiser son mot de passe ou son secret TOTP, ou de révoquer ses autres sessions. Le provisionnement (CLI) ne crée que le premier opérateur. En cas de compromission d'un opérateur unique, les mesures disponibles sont la révocation des installations, licences et entitlements, et l'attente de l'expiration des sessions (15 minutes). Reporté au prochain lot d'identité (R-21).
+- **Constat** : aucun point d'API ne permettait de désactiver un opérateur, de réinitialiser son mot de passe ou son secret TOTP, ou de révoquer ses autres sessions ; la seule défense était la révocation des installations, licences et entitlements et l'expiration des sessions (15 minutes).
+- **Correctif** (lot identité L10.1, [CC-ADR-017](../adr/CC-ADR-017-identite-revocation-rotation.md), migration V9) : administration des opérateurs par le rôle `ADMIN` (création, désactivation/réactivation, réinitialisation mot de passe / TOTP, révocation des sessions) avec step-up, motif, idempotence et audit ; changement de mot de passe par l'opérateur avec drapeau `mustChangePassword` bloquant (`403 CC.PASSWORD_CHANGE_REQUIRED`) ; rotation de la paire Ed25519 de signature avec historique public `/keys/history` ; rotation de `CC_MFA_ENCRYPTION_KEY` (clé précédente, rechiffrement au démarrage).
+- **Preuve** : `tools/gate6/identity-e2e.mjs` — 88 contrôles sur 88 sur base jetable ; `tools/gate6/e2e.mjs` rejoué — 42 sur 42. CI distante non revendiquée (facturation).
 
 ## 3. Points acceptés
 

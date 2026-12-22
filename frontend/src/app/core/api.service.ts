@@ -594,6 +594,57 @@ export interface SecureOptions {
   idempotencyKey?: string;
 }
 
+export interface OperatorAdminView {
+  id: string;
+  email: string;
+  displayName: string;
+  roles: string[];
+  status: 'ACTIVE' | 'DISABLED';
+  mustChangePassword: boolean;
+  createdAt: string;
+  passwordChangedAt?: string | null;
+  disabledAt?: string | null;
+  disabledReason?: string | null;
+  activeSessions: number;
+}
+
+export interface OperatorCreatedView {
+  operator: OperatorAdminView;
+  totpSecret?: string | null;
+  totpUri?: string | null;
+  recoveryCodes: string[];
+}
+
+export interface OperatorTotpResetView {
+  operator: OperatorAdminView;
+  totpSecret?: string | null;
+  totpUri?: string | null;
+  recoveryCodes: string[];
+}
+
+export interface SessionsRevokedView {
+  operatorId: string;
+  revokedSessions: number;
+}
+
+export interface PublicKeyHistoryItem {
+  keyId: string;
+  algorithm: string;
+  publicKey: string;
+  status: 'ACTIVE' | 'RETIRED';
+  createdAt: string;
+  retiredAt?: string | null;
+}
+
+export interface SigningKeyRotationView {
+  newKeyId: string;
+  algorithm: string;
+  publicKey: string;
+  status: string;
+  createdAt: string;
+  previousKeyId?: string | null;
+}
+
 @Injectable({ providedIn: 'root' })
 export class ControlApi {
   private readonly http = inject(HttpClient);
@@ -1044,6 +1095,90 @@ export class ControlApi {
     idempotencyKey: string,
   ): Observable<BillingInvoiceView> {
     return this.post<BillingInvoiceView>(`/billing/invoices/${id}/payments`, body, { stepUp, idempotencyKey });
+  }
+
+  listOperators(): Observable<OperatorAdminView[]> {
+    return this.get<OperatorAdminView[]>('/operators');
+  }
+
+  createOperator(
+    body: {
+      email: string;
+      displayName: string;
+      roles: string[];
+      temporaryPassword: string;
+      reason: string;
+    },
+    stepUp: string,
+    idempotencyKey: string,
+  ): Observable<OperatorCreatedView> {
+    return this.post<OperatorCreatedView>('/operators', body, { stepUp, idempotencyKey });
+  }
+
+  disableOperator(
+    id: string,
+    reason: string,
+    stepUp: string,
+    idempotencyKey: string,
+  ): Observable<OperatorAdminView> {
+    return this.post<OperatorAdminView>(`/operators/${id}/disable`, { reason }, { stepUp, idempotencyKey });
+  }
+
+  enableOperator(
+    id: string,
+    reason: string,
+    stepUp: string,
+    idempotencyKey: string,
+  ): Observable<OperatorAdminView> {
+    return this.post<OperatorAdminView>(`/operators/${id}/enable`, { reason }, { stepUp, idempotencyKey });
+  }
+
+  resetOperatorPassword(
+    id: string,
+    newPassword: string,
+    reason: string,
+    stepUp: string,
+    idempotencyKey: string,
+  ): Observable<OperatorAdminView> {
+    return this.post<OperatorAdminView>(
+      `/operators/${id}/reset-password`,
+      { newPassword, reason },
+      { stepUp, idempotencyKey },
+    );
+  }
+
+  resetOperatorTotp(
+    id: string,
+    reason: string,
+    stepUp: string,
+    idempotencyKey: string,
+  ): Observable<OperatorTotpResetView> {
+    return this.post<OperatorTotpResetView>(`/operators/${id}/reset-totp`, { reason }, { stepUp, idempotencyKey });
+  }
+
+  revokeOperatorSessions(
+    id: string,
+    reason: string,
+    stepUp: string,
+    idempotencyKey: string,
+  ): Observable<SessionsRevokedView> {
+    return this.post<SessionsRevokedView>(
+      `/operators/${id}/revoke-sessions`,
+      { reason },
+      { stepUp, idempotencyKey },
+    );
+  }
+
+  listSigningKeys(): Observable<PublicKeyHistoryItem[]> {
+    return this.get<PublicKeyHistoryItem[]>('/signing-keys');
+  }
+
+  rotateSigningKey(
+    reason: string,
+    stepUp: string,
+    idempotencyKey: string,
+  ): Observable<SigningKeyRotationView> {
+    return this.post<SigningKeyRotationView>('/signing-keys/rotate', { reason }, { stepUp, idempotencyKey });
   }
 }
 

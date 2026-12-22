@@ -1,12 +1,12 @@
 # CONTRATS `/control/v1` — proposition Gate 1
 
-- **Date** : 2026-12-19 (v0.7.0-draft — facturation autonome séparée du métier ERP : offres, abonnements, factures, encaissements manuels, tableau de bord ; v0.6.0-draft : supervision en lecture seule : connexions, commandes, opérations, alertes calculées ; v0.5.0-draft : registry par contrat, manifestes de release signés)
+- **Date** : 2026-12-22 (v0.8.0-draft — identité R-21 : administration des opérateurs, mot de passe obligatoire, rotation de la paire Ed25519 et de `CC_MFA_ENCRYPTION_KEY`, historique public des clés ; v0.7.0-draft : facturation autonome séparée du métier ERP : offres, abonnements, factures, encaissements manuels, tableau de bord ; v0.6.0-draft : supervision en lecture seule : connexions, commandes, opérations, alertes calculées ; v0.5.0-draft : registry par contrat, manifestes de release signés)
 - **Spec machine** : `control-v1.openapi.yaml` (OpenAPI 3.1, versionnée dans le dépôt, test de dérive en CI au lot L3.3/L4.1).
 - **Base** : `/control/v1`. Compatibilité **N/N-1** (ajouts additifs uniquement, dépréciation annoncée). Aucun legacy (CC-ADR-009).
 
 ## 1. Conventions
 
-- **Erreurs** : RFC 9457 `application/problem+json`, `type` = `urn:authority-cc:problem:<kind>`, `code` stable (`CC.SESSION_REQUIRED`, `CC.STEP_UP_REQUIRED`, `CC.ENROLLMENT_TOKEN_INVALID`, `CC.INSTALLATION_REVOKED`, `CC.SIGNATURE_INVALID`, `CC.SIGNATURE_TIMESTAMP_SKEW`, `CC.INSTALLATION_UNKNOWN`, `CC.IDEMPOTENCY_REQUIRED`, `CC.COMMAND_EXPIRED`, `CC.NOT_FOUND`, `CC.CONFLICT`, `CC.VALIDATION_FAILED`, `CC.RATE_LIMITED`…), `traceId`, `instance`, `status`, `title`, `detail` (sans secret).
+- **Erreurs** : RFC 9457 `application/problem+json`, `type` = `urn:authority-cc:problem:<kind>`, `code` stable (`CC.SESSION_REQUIRED`, `CC.STEP_UP_REQUIRED`, `CC.ENROLLMENT_TOKEN_INVALID`, `CC.INSTALLATION_REVOKED`, `CC.SIGNATURE_INVALID`, `CC.SIGNATURE_TIMESTAMP_SKEW`, `CC.INSTALLATION_UNKNOWN`, `CC.IDEMPOTENCY_REQUIRED`, `CC.COMMAND_EXPIRED`, `CC.NOT_FOUND`, `CC.CONFLICT`, `CC.VALIDATION_FAILED`, `CC.RATE_LIMITED`, `CC.PASSWORD_CHANGE_REQUIRED`, `CC.OPERATOR_DISABLED`, `CC.FORBIDDEN`…), `traceId`, `instance`, `status`, `title`, `detail` (sans secret).
 - **Corrélation** : en-tête `X-Request-Id` accepté ou généré ; renvoyé dans la réponse et inscrit dans l'audit (`correlation_id`).
 - **Idempotence** : `Idempotency-Key` obligatoire sur les POST opérateur sensibles ; rejeu d'une clé connue → même résultat sans double effet.
 - **Pagination** : curseur `?cursor=…&limit=…` (défaut 25, max 100), réponse `{ items, nextCursor }`. Jamais de liste non bornée.
@@ -24,6 +24,7 @@
 |---|---|---|---|
 | GET | `/control/v1/keys/license` | aucune | `{ algorithm: "ed25519", keyId, publicKey (SPKI base64) }` pour vérifier les documents |
 | GET | `/control/v1/keys/release` | aucune | Alias de `/keys/license` pour vérifier les manifestes de release (même clé, même réponse) |
+| GET | `/control/v1/keys/history` | aucune | Historique public des clés Ed25519 : `[{ keyId, algorithm, publicKey, status (ACTIVE\|RETIRED), createdAt, retiredAt }]` (une seule clé `ACTIVE`, les précédentes restent publiées pour vérifier les documents émis avant rotation) |
 
 ### Agent (instance → CC, sortant)
 
@@ -47,7 +48,17 @@
 | POST | `/control/v1/operator/auth/mfa/verify` | défi MFA | Code TOTP → session cookie + CSRF |
 | POST | `/control/v1/operator/auth/recovery` | — | Clé de secours → session + nouveau lot de 3 clés (affiché une fois) |
 | POST | `/control/v1/operator/auth/logout` | session | Révoque la session |
-| GET | `/control/v1/operator/me` | session | Opérateur courant + permissions |
+| POST | `/control/v1/operator/auth/password` | session (drapeau de changement obligatoire toléré) | Change le mot de passe de l'opérateur courant (`currentPassword`, `newPassword` 12..200, CSRF) → `204` ; autre session révoquée, session courante conservée ; `401 CC.INVALID_CREDENTIALS` si le mot de passe actuel est faux ; lève le drapeau `mustChangePassword` |
+| GET | `/control/v1/operator/me` | session | Opérateur courant + permissions (drapeau `mustChangePassword` inclus) ; **seules** routes accessibles avec le drapeau actif : `/me`, `/auth/password`, `/auth/logout` — sinon `403 CC.PASSWORD_CHANGE_REQUIRED` |
+| GET | `/control/v1/operator/operators` | session ADMIN | Liste des opérateurs : `{ id, email, displayName, roles, status (ACTIVE\|DISABLED), mustChangePassword, createdAt, passwordChangedAt, disabledAt, disabledReason, activeSessions }` |
+| POST | `/control/v1/operator/operators` | session ADMIN + step-up + `Idempotency-Key` | Crée un opérateur (L2, `OPERATOR_CREATE`) : e-mail minuscule validé, `displayName` 1..120, rôles ⊆ {`OPERATOR`,`ADMIN`,`AUDITOR`}, mot de passe temporaire 12..200, `mustChangePassword=true`, secret TOTP + lot de 3 clés de secours **affichés une seule fois** ; rejeu → vue sans secrets ; e-mail déjà pris → `409` |
+| POST | `/control/v1/operator/operators/{id}/disable` | session ADMIN + step-up + `Idempotency-Key` | Désactive un opérateur (L2, `OPERATOR_DISABLE`), motif obligatoire ; révoque toutes ses sessions ; `409` si soi-même, déjà désactivé ou dernier administrateur actif |
+| POST | `/control/v1/operator/operators/{id}/enable` | session ADMIN + step-up + `Idempotency-Key` | Réactive un opérateur `DISABLED` (L2, `OPERATOR_ENABLE`) ; `409` s'il est déjà actif |
+| POST | `/control/v1/operator/operators/{id}/reset-password` | session ADMIN + step-up + `Idempotency-Key` | Réinitialise le mot de passe (`newPassword` 12..200, motif) : L2, `OPERATOR_PASSWORD_RESET` ; `mustChangePassword=true`, toutes les sessions révoquées |
+| POST | `/control/v1/operator/operators/{id}/reset-totp` | session ADMIN + step-up + `Idempotency-Key` | Réinitialise le TOTP (motif) : L2, `OPERATOR_TOTP_RESET` ; nouveau secret + nouveau lot de 3 clés de secours affichés une seule fois, clés de secours non utilisées consommées, sessions révoquées ; rejeu sans secrets |
+| POST | `/control/v1/operator/operators/{id}/revoke-sessions` | session ADMIN + step-up + `Idempotency-Key` | Révoque toutes les sessions de l'opérateur (L2, `OPERATOR_REVOKE_SESSIONS`) → `{ operatorId, revokedSessions }` ; rejeu → même décompte |
+| GET | `/control/v1/operator/signing-keys` | session ADMIN | Historique des clés de signature : `[{ keyId, algorithm, publicKey, status (ACTIVE\|RETIRED), createdAt, retiredAt }]` |
+| POST | `/control/v1/operator/signing-keys/rotate` | session ADMIN + step-up + `Idempotency-Key` | Retire la clé `ACTIVE` et génère une nouvelle paire Ed25519 (L3, `SIGNING_KEY_ROTATE`, cible `SIGNING_KEY`, motif) → `{ newKeyId, algorithm, publicKey, status, createdAt, previousKeyId }` ; rejeu → même vue sans nouvelle rotation |
 | POST | `/control/v1/operator/customers` | session + step-up | Crée un client |
 | GET | `/control/v1/operator/customers` | session | Liste paginée |
 | GET | `/control/v1/operator/customers/{id}` | session | Détail client + tenants |
@@ -239,6 +250,17 @@ Le Runtime reste décideur final (Access) ; l'entitlement ne contient jamais de 
 - **Paiements** : `BANK_TRANSFER|CASH|CHECK|OTHER`, montant > 0 ≤ solde (409 sinon), date de réception ≤ aujourd'hui (défaut aujourd'hui), devise de la facture. Paiements partiels cumulés ; solde nul → `PAID` + `paidAt`. Annulation refusée si un paiement existe.
 - **Idempotence / audit** : `Idempotency-Key` obligatoire sur les 8 mutations (rejeu avant step-up ; même clé pour un autre type d'opération → 409) ; opérations `BILLING_PLAN_CREATE` (L1), `BILLING_PLAN_RETIRE` (L2), `BILLING_SUBSCRIPTION_CREATE`/`_END` (L2), `BILLING_INVOICE_CREATE`/`_ISSUE`/`_VOID` (L2), `BILLING_PAYMENT_RECORD` (L2), audit corrélé `BILLING_*` ; rattachement d'édition en supervision via la cible.
 - **Paramètre mal typé** (UUID/date/booléen) : 400 `CC.VALIDATION_FAILED` « Invalid request parameter ».
+
+### 3.7 Identité : révocation, réinitialisation et rotation (CC-ADR-017)
+
+- **Migration V9 additive** : `cc_operator.disabled_at`, `disabled_reason`, `password_changed_at`, `must_change_password` (défaut `FALSE`) ; `cc_signing_key.retired_at`, `retired_reason`. Les clés retirées sont conservées pour l'historique public.
+- **Mot de passe obligatoire** : un opérateur créé ou réinitialisé porte `mustChangePassword=true` ; toute route opérateur autre que `/me`, `/auth/password`, `/auth/logout` répond `403 CC.PASSWORD_CHANGE_REQUIRED`. `POST /operator/auth/password` exige CSRF ; mot de passe actuel faux → `401 CC.INVALID_CREDENTIALS` (audit `OPERATOR_PASSWORD_CHANGE_FAILED`), nouveau mot de passe hors 12..200 ou identique → `400`, succès → `204` + révocation des **autres** sessions (session courante conservée). Le principal est rechargé à chaque requête : le changement prend effet immédiatement.
+- **Administration des opérateurs (rôle ADMIN, `403 CC.FORBIDDEN` sinon)** : toutes les mutations portent CSRF, `Idempotency-Key` (`400 CC.IDEMPOTENCY_REQUIRED`), step-up (`403 CC.STEP_UP_REQUIRED`), motif 8..500 ; rejeu avant step-up → `200` même résultat, clé réutilisée pour une autre opération → `409 CC.CONFLICT`. Opérations `L2` : `OPERATOR_CREATE`, `OPERATOR_DISABLE`, `OPERATOR_ENABLE`, `OPERATOR_PASSWORD_RESET`, `OPERATOR_TOTP_RESET`, `OPERATOR_REVOKE_SESSIONS` ; audits `OPERATOR_CREATED`, `OPERATOR_DISABLED`, `OPERATOR_ENABLED`, `OPERATOR_PASSWORD_RESET`, `OPERATOR_TOTP_RESET`, `OPERATOR_SESSIONS_REVOKED` (aucun secret en clair). Référence d'idempotence `operator:<uuid>` (ou `operator-sessions:<uuid>:<count>` pour la révocation des sessions).
+- **Règles de sécurité** : se désactiver soi-même → `409` ; désactiver le dernier administrateur actif → `409` ; désactiver un opérateur déjà désactivé → `409` ; réactiver un opérateur actif → `409` ; connexion sur compte désactivé → `403 CC.OPERATOR_DISABLED` (échec audité). Désactivation, réinitialisation mot de passe / TOTP et révocation des sessions révoquent **toutes** les sessions de l'opérateur cible. La réinitialisation TOTP consomme toutes les clés de secours non utilisées et en émet un nouveau lot de 3.
+- **Secrets affichés une seule fois** : création et réinitialisation TOTP renvoient `totpSecret`, `totpUri` et `recoveryCodes` ; le rejeu d'idempotence renvoie la vue avec `null`/liste vide (aucun secret restitué).
+- **Rotation Ed25519** : `POST /operator/signing-keys/rotate` (ADMIN, step-up, motif, `Idempotency-Key`) retire la clé `ACTIVE` (`RETIRED`, `retired_at`, `retired_reason`) et génère une nouvelle paire chiffrée en base ; `keyId` = `lic-` + 16 premiers hex du SHA-256 de la clé publique. Opération `L3`, `SIGNING_KEY_ROTATE`, cible `SIGNING_KEY`, référence `signing-key:<nouveauKeyId>`, audit `SIGNING_KEY_ROTATED` (`operationId`, `newKeyId`, `previousKeyId`). Les nouveaux documents sont signés par la clé active ; les anciens restent vérifiables avec la clé historique de leur `keyId` (`GET /keys/history`).
+- **Rotation `CC_MFA_ENCRYPTION_KEY`** : `CC_MFA_ENCRYPTION_KEY_PREVIOUS` facultative acceptée en déchiffrement ; au démarrage, les secrets TOTP encore chiffrés sous l'ancienne clé sont rechiffrés avec la clé courante (journal si compte > 0). En production, la clé précédente doit rester distincte de `CC_MFA_CHALLENGE_SECRET` et de `CC_SIGNING_MASTER_KEY`.
+- **Limite** : les `POST /operator/auth/password` comptent dans la limitation par IP des `POST /operator/auth/`.
 
 ## 4. Événements (contrats documentés, livraison différée — DEC-007)
 

@@ -38,6 +38,8 @@ cc:
   env: ${CC_ENV:development}
   security:
     mfa-encryption-key: ${CC_MFA_ENCRYPTION_KEY:}
+    # clé MFA précédente, uniquement le temps d'une rotation (rechiffrement des secrets TOTP au démarrage)
+    mfa-encryption-key-previous: ${CC_MFA_ENCRYPTION_KEY_PREVIOUS:}
     mfa-challenge-secret: ${CC_MFA_CHALLENGE_SECRET:}
     mfa-challenge-ttl: PT5M
     session-ttl: PT15M

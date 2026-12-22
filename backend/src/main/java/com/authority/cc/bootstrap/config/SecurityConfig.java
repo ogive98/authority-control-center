@@ -58,6 +58,7 @@ public class SecurityConfig {
                                 HttpMethod.GET,
                                 "/control/v1/keys/license",
                                 "/control/v1/keys/release",
+                                "/control/v1/keys/history",
                                 "/control/v1/installations/current/license",
                                 "/control/v1/installations/current/entitlements",
                                 "/control/v1/installations/current/commands",

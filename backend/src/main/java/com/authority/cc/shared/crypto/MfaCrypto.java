@@ -5,6 +5,7 @@ import java.security.MessageDigest;
 import java.security.spec.AlgorithmParameterSpec;
 import java.util.Arrays;
 import java.util.Base64;
+import java.util.List;
 import javax.crypto.Cipher;
 import javax.crypto.spec.GCMParameterSpec;
 import javax.crypto.spec.SecretKeySpec;
@@ -15,27 +16,43 @@ public final class MfaCrypto {
     private static final int IV_LENGTH = 12;
     private static final int TAG_BITS = 128;
 
-    private final SecretKeySpec key;
+    private final SecretKeySpec current;
+    private final List<SecretKeySpec> previous;
 
     public MfaCrypto(byte[] keyBytes) {
-        if (keyBytes == null || keyBytes.length != 32) {
-            throw new IllegalArgumentException("MFA encryption key must be 32 bytes");
-        }
-        this.key = new SecretKeySpec(keyBytes, "AES");
+        this(keyBytes, List.of());
+    }
+
+    /** Clé courante + clés précédentes acceptées en déchiffrement uniquement (rotation de la clé MFA). */
+    public MfaCrypto(byte[] currentKey, List<byte[]> previousKeys) {
+        this.current = aesKey(currentKey);
+        this.previous = previousKeys.stream().map(MfaCrypto::aesKey).toList();
     }
 
     public static MfaCrypto fromBase64(String base64Key) {
+        return new MfaCrypto(decodeKey(base64Key));
+    }
+
+    public static byte[] decodeKey(String base64Key) {
         if (base64Key == null || base64Key.isBlank()) {
             throw new IllegalArgumentException("MFA encryption key is missing");
         }
-        return new MfaCrypto(Base64.getDecoder().decode(base64Key.trim()));
+        try {
+            byte[] decoded = Base64.getDecoder().decode(base64Key.trim());
+            if (decoded.length != 32) {
+                throw new IllegalArgumentException("MFA encryption key must be 32 bytes");
+            }
+            return decoded;
+        } catch (IllegalArgumentException e) {
+            throw new IllegalArgumentException("MFA encryption key must be base64, 32 bytes");
+        }
     }
 
     public String encrypt(String plaintext) {
         try {
             byte[] iv = Hashing.randomBytes(IV_LENGTH);
             Cipher cipher = Cipher.getInstance("AES/GCM/NoPadding");
-            cipher.init(Cipher.ENCRYPT_MODE, key, (AlgorithmParameterSpec) new GCMParameterSpec(TAG_BITS, iv));
+            cipher.init(Cipher.ENCRYPT_MODE, current, (AlgorithmParameterSpec) new GCMParameterSpec(TAG_BITS, iv));
             byte[] ciphertext = cipher.doFinal(plaintext.getBytes(StandardCharsets.UTF_8));
             byte[] combined = new byte[IV_LENGTH + ciphertext.length];
             System.arraycopy(iv, 0, combined, 0, IV_LENGTH);
@@ -46,25 +63,54 @@ public final class MfaCrypto {
         }
     }
 
+    /** Déchiffre avec la clé courante, puis avec la précédente (rotation de la clé MFA). */
     public String decrypt(String value) {
         if (value == null || !value.startsWith(PREFIX)) {
             throw new IllegalArgumentException("Unsupported MFA ciphertext envelope");
         }
+        for (SecretKeySpec key : allKeys()) {
+            String plaintext = tryDecrypt(value, key);
+            if (plaintext != null) {
+                return plaintext;
+            }
+        }
+        throw new IllegalArgumentException("MFA decryption failed");
+    }
+
+    public boolean needsReEncrypt(String value) {
+        return value != null && value.startsWith(PREFIX) && tryDecrypt(value, current) == null;
+    }
+
+    private static String tryDecrypt(String value, SecretKeySpec key) {
         try {
             byte[] combined = Base64.getDecoder().decode(value.substring(PREFIX.length()));
             if (combined.length <= IV_LENGTH) {
-                throw new IllegalArgumentException("MFA ciphertext too short");
+                return null;
             }
             byte[] iv = Arrays.copyOfRange(combined, 0, IV_LENGTH);
             byte[] ciphertext = Arrays.copyOfRange(combined, IV_LENGTH, combined.length);
             Cipher cipher = Cipher.getInstance("AES/GCM/NoPadding");
             cipher.init(Cipher.DECRYPT_MODE, key, (AlgorithmParameterSpec) new GCMParameterSpec(TAG_BITS, iv));
             return new String(cipher.doFinal(ciphertext), StandardCharsets.UTF_8);
-        } catch (IllegalArgumentException e) {
-            throw e;
         } catch (Exception e) {
-            throw new IllegalArgumentException("MFA decryption failed", e);
+            return null;
         }
+    }
+
+    private List<SecretKeySpec> allKeys() {
+        SecretKeySpec[] all = new SecretKeySpec[previous.size() + 1];
+        all[0] = current;
+        for (int i = 0; i < previous.size(); i++) {
+            all[i + 1] = previous.get(i);
+        }
+        return List.of(all);
+    }
+
+    private static SecretKeySpec aesKey(byte[] keyBytes) {
+        if (keyBytes == null || keyBytes.length != 32) {
+            throw new IllegalArgumentException("MFA encryption key must be 32 bytes");
+        }
+        return new SecretKeySpec(keyBytes, "AES");
     }
 
     public static boolean equalsConstantTime(byte[] a, byte[] b) {

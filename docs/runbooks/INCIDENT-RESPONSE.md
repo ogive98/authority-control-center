@@ -2,7 +2,7 @@
 
 - **Objet** : contenir puis traiter un incident de sécurité du Control Center.
 - **Principe** : contenir d'abord (révoquer, arrêter), conserver les preuves (audit, journaux, sauvegarde), puis rétablir. Toute action d'opérateur est tracée dans l'audit avec motif obligatoire.
-- **Limites connues** : voir §6. Elles sont aussi au registre des risques (R-12, R-21).
+- **Limites connues** : voir §6. Elles sont aussi au registre des risques (R-12).
 
 ## 1. Premières mesures, quel que soit l'incident
 
@@ -32,10 +32,17 @@
 
 ## 4. Opérateur compromis
 
-1. **Révocation des moyens d'action** : révoquer les installations et licences modifiées ou suspectées, à partir d'une session légitime.
-2. **Attente de l'expiration des sessions** : une session dure 15 minutes ; elle n'est pas prolongée sans requête. Les actions protégées exigent un code TOTP frais.
-3. **Sur suspicious forte** : arrêter le backend (`docker compose stop backend`). Le service est alors indisponible pour tous.
-4. Rétablissement : restaurer la dernière sauvegarde saine ([`BACKUP-RESTORE.md`](BACKUP-RESTORE.md)) si des données ont été modifiées. Le mot de passe et le secret TOTP d'un opérateur ne peuvent pas être réinitialisés par une fonction livrée (§6).
+Les moyens de révocation sont livrés (CC-ADR-017) : administration des opérateurs (rôle `ADMIN`, code TOTP, motif) dans **Opérateurs** ou par API sous `/control/v1/operator/operators/**`.
+
+1. **Désactiver le compte** : **Opérateurs** → **Désactiver** (`POST /control/v1/operator/operators/{id}/disable`) — toutes ses sessions sont révoquées immédiatement, toute connexion renvoie `403 CC.OPERATOR_DISABLED`. L'opérateur ne peut pas se désactiver lui-même ; le dernier administrateur actif ne peut pas être désactivé (utiliser d'abord un autre administrateur).
+2. **Si le mot de passe est suspecté** : **Réinitialiser le mot de passe** (`…/reset-password`) — impose un changement à la prochaine connexion et révoque toutes les sessions. Si le compte reste actif, l'opérateur peut aussi changer son mot de passe depuis la console (`POST /control/v1/operator/auth/password`).
+3. **Si le second facteur est suspecté** (application TOTP ou clés de secours copiées) : **Réinitialiser le TOTP** (`…/reset-totp`) — nouveau secret et nouveau lot de 3 clés de secours affichés une seule fois, anciennes clés de secours invalidées, toutes les sessions révoquées.
+4. **Révoquer les sessions seules** (`…/revoke-sessions`) si seul le poste/session est suspecté : renvoie le nombre de sessions révoquées.
+5. **Révocation des moyens d'action** : révoquer les installations, licences et entitlements modifiés ou suspectés, à partir d'une session légitime.
+6. **Clé de signature suspectée** : exécuter la rotation Ed25519 ([`KEY-ROTATION.md`](KEY-ROTATION.md) §6) ; si `CC_MFA_ENCRYPTION_KEY` ou `CC_SIGNING_MASTER_KEY` sont suspectées, exécuter leur rotation (§1 et §2).
+7. **Sur suspicion forte** : arrêter le backend (`docker compose stop backend`). Le service est alors indisponible pour tous.
+8. **Rétablissement** : restaurer la dernière sauvegarde saine ([`BACKUP-RESTORE.md`](BACKUP-RESTORE.md)) si des données ont été modifiées, puis vérifier `--verify-audit`.
+9. Toutes les mesures sont tracées : opérations `OPERATOR_DISABLE`, `OPERATOR_PASSWORD_RESET`, `OPERATOR_TOTP_RESET`, `OPERATOR_REVOKE_SESSIONS`, `SIGNING_KEY_ROTATE` et audits `OPERATOR_DISABLED`, `OPERATOR_PASSWORD_RESET`, `OPERATOR_TOTP_RESET`, `OPERATOR_SESSIONS_REVOKED`, `SIGNING_KEY_ROTATED` (aucun secret en clair).
 
 ## 5. Chaîne d'audit rompue
 
@@ -52,7 +59,8 @@
 |---|---|
 | Révoquer une installation, une licence, un entitlement, un jeton d'enrôlement, un manifeste de release, une commande | livré (console et API) |
 | Arrêter le service | livré (`docker compose stop backend`) |
-| Désactiver un opérateur, réinitialiser son mot de passe ou son secret TOTP, révoquer ses sessions | **non livré** (R-21) |
-| Renouveler la paire de clés Ed25519 de signature | **non livré** ([`KEY-ROTATION.md`](KEY-ROTATION.md)) |
+| Désactiver un opérateur, réinitialiser son mot de passe ou son secret TOTP, révoquer ses sessions | livré (CC-ADR-017 ; console **Opérateurs**, API `/control/v1/operator/operators/**`, rôle ADMIN + step-up) |
+| Renouveler la paire de clés Ed25519 de signature | livré (CC-ADR-017 ; console **Opérateurs** → **Clés de signature**, API `/control/v1/operator/signing-keys/rotate`) |
+| Renouveler `CC_MFA_ENCRYPTION_KEY` | livré (CC-ADR-017 ; [`KEY-ROTATION.md`](KEY-ROTATION.md) §2) |
 
-Devant un besoin non livré, ne pas improviser de modification manuelle de la base : arrêter le service, conserver les preuves et planifier le lot d'identité correspondant.
+Devant un besoin hors de cette liste, ne pas improviser de modification manuelle de la base : arrêter le service, conserver les preuves et planifier le lot correspondant.

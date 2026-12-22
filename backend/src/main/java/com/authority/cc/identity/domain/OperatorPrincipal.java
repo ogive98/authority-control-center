@@ -8,7 +8,12 @@ import java.util.Set;
 import java.util.UUID;
 
 public record OperatorPrincipal(
-        UUID operatorId, UUID sessionId, String email, String displayName, Set<OperatorRole> roles)
+        UUID operatorId,
+        UUID sessionId,
+        String email,
+        String displayName,
+        Set<OperatorRole> roles,
+        boolean mustChangePassword)
         implements Principal {
 
     @Override

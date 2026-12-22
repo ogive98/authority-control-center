@@ -106,6 +106,14 @@ input {
   font-size: 0.8rem;
   opacity: 0.75;
 }
+.cc-who a {
+  font-size: 0.78rem;
+  color: #9be7df;
+  text-decoration: none;
+}
+.cc-who a:hover {
+  text-decoration: underline;
+}
 .cc-who button {
   background: transparent;
   border: 1px solid rgba(242, 251, 252, 0.4);

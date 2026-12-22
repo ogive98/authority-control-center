@@ -18,7 +18,8 @@ import org.springframework.stereotype.Repository;
 public class OperatorStore {
 
     private static final String OPERATOR_COLUMNS =
-            "id, email, display_name, password_hash, totp_secret_enc, roles, status, created_at";
+            "id, email, display_name, password_hash, totp_secret_enc, roles, status, created_at, "
+                    + "disabled_at, disabled_reason, must_change_password, password_changed_at";
 
     private static final RowMapper<Operator> OPERATOR_MAPPER = (rs, rowNum) -> new Operator(
             rs.getObject("id", UUID.class),
@@ -28,7 +29,11 @@ public class OperatorStore {
             rs.getString("totp_secret_enc"),
             readRoles(rs),
             rs.getString("status"),
-            rs.getTimestamp("created_at").toInstant());
+            rs.getTimestamp("created_at").toInstant(),
+            nullableInstant(rs, "disabled_at"),
+            rs.getString("disabled_reason"),
+            rs.getBoolean("must_change_password"),
+            nullableInstant(rs, "password_changed_at"));
 
     private static final RowMapper<SessionRecord> SESSION_MAPPER = (rs, rowNum) -> {
         Operator operator = new Operator(
@@ -39,7 +44,11 @@ public class OperatorStore {
                 rs.getString("totp_secret_enc"),
                 readRoles(rs),
                 rs.getString("status"),
-                rs.getTimestamp("created_at").toInstant());
+                rs.getTimestamp("created_at").toInstant(),
+                nullableInstant(rs, "disabled_at"),
+                rs.getString("disabled_reason"),
+                rs.getBoolean("must_change_password"),
+                nullableInstant(rs, "password_changed_at"));
         Timestamp revoked = rs.getTimestamp("revoked_at");
         return new SessionRecord(
                 rs.getObject("session_id", UUID.class),
@@ -77,11 +86,43 @@ public class OperatorStore {
                 .optional();
     }
 
+    public List<Operator> findAll() {
+        return jdbc.sql("select " + OPERATOR_COLUMNS + " from cc_operator order by created_at, id")
+                .query(OPERATOR_MAPPER)
+                .list();
+    }
+
+    public List<OperatorSummary> listSummaries(Instant now) {
+        return jdbc.sql("""
+                select o.id, o.email, o.display_name, o.roles, o.status, o.created_at,
+                       o.disabled_at, o.disabled_reason, o.must_change_password, o.password_changed_at,
+                       (select count(*) from cc_operator_session s
+                         where s.operator_id = o.id and s.revoked_at is null and s.expires_at > ?) as active_sessions
+                from cc_operator o
+                order by o.created_at desc, o.id desc
+                """)
+                .param(Timestamp.from(now))
+                .query((rs, rowNum) -> new OperatorSummary(
+                        rs.getObject("id", UUID.class),
+                        rs.getString("email"),
+                        rs.getString("display_name"),
+                        readRoles(rs),
+                        rs.getString("status"),
+                        rs.getTimestamp("created_at").toInstant(),
+                        nullableInstant(rs, "disabled_at"),
+                        rs.getString("disabled_reason"),
+                        rs.getBoolean("must_change_password"),
+                        nullableInstant(rs, "password_changed_at"),
+                        rs.getLong("active_sessions")))
+                .list();
+    }
+
     public void insert(Operator operator) {
         jdbc.sql("""
                 insert into cc_operator
-                  (id, email, display_name, password_hash, totp_secret_enc, roles, status, created_at, updated_at)
-                values (?, ?, ?, ?, ?, string_to_array(?, ','), ?, ?, ?)
+                  (id, email, display_name, password_hash, totp_secret_enc, roles, status,
+                   must_change_password, created_at, updated_at)
+                values (?, ?, ?, ?, ?, string_to_array(?, ','), ?, ?, ?, ?)
                 """)
                 .params(
                         operator.id(),
@@ -91,8 +132,61 @@ public class OperatorStore {
                         operator.totpSecretEnc(),
                         String.join(",", operator.roles()),
                         operator.status(),
+                        operator.mustChangePassword(),
                         Timestamp.from(operator.createdAt()),
                         Timestamp.from(operator.createdAt()))
+                .update();
+    }
+
+    public int updatePassword(UUID id, String passwordHash, boolean mustChangePassword, Instant now) {
+        return jdbc.sql("""
+                        update cc_operator
+                        set password_hash = ?, must_change_password = ?, password_changed_at = ?, updated_at = ?
+                        where id = ?
+                        """)
+                .params(passwordHash, mustChangePassword, Timestamp.from(now), Timestamp.from(now), id)
+                .update();
+    }
+
+    public int updateTotpSecret(UUID id, String totpSecretEnc, Instant now) {
+        return jdbc.sql("update cc_operator set totp_secret_enc = ?, updated_at = ? where id = ?")
+                .params(totpSecretEnc, Timestamp.from(now), id)
+                .update();
+    }
+
+    public int disable(UUID id, String reason, Instant now) {
+        return jdbc.sql("""
+                        update cc_operator
+                        set status = 'DISABLED', disabled_at = ?, disabled_reason = ?, updated_at = ?
+                        where id = ? and status = 'ACTIVE'
+                        """)
+                .params(Timestamp.from(now), reason, Timestamp.from(now), id)
+                .update();
+    }
+
+    public int enable(UUID id, Instant now) {
+        return jdbc.sql("""
+                        update cc_operator
+                        set status = 'ACTIVE', disabled_at = null, disabled_reason = null, updated_at = ?
+                        where id = ? and status = 'DISABLED'
+                        """)
+                .params(Timestamp.from(now), id)
+                .update();
+    }
+
+    public long countActiveAdmins() {
+        return jdbc.sql("select count(*) from cc_operator where status = 'ACTIVE' and 'ADMIN' = any(roles)")
+                .query(Long.class)
+                .single();
+    }
+
+    public int consumeAllUnusedRecoveryCodes(UUID operatorId, Instant now) {
+        return jdbc.sql("""
+                        update cc_operator_recovery_code
+                        set used_at = ?
+                        where operator_id = ? and used_at is null
+                        """)
+                .params(Timestamp.from(now), operatorId)
                 .update();
     }
 
@@ -128,7 +222,10 @@ public class OperatorStore {
                        s.revoked_at as revoked_at,
                        o.id as operator_id, o.email as email, o.display_name as display_name,
                        o.password_hash as password_hash, o.totp_secret_enc as totp_secret_enc,
-                       o.roles as roles, o.status as status, o.created_at as created_at
+                       o.roles as roles, o.status as status, o.created_at as created_at,
+                       o.disabled_at as disabled_at, o.disabled_reason as disabled_reason,
+                       o.must_change_password as must_change_password,
+                       o.password_changed_at as password_changed_at
                 from cc_operator_session s
                 join cc_operator o on o.id = s.operator_id
                 where s.token_hash = ?
@@ -141,6 +238,26 @@ public class OperatorStore {
     public void revokeSession(UUID sessionId, Instant revokedAt) {
         jdbc.sql("update cc_operator_session set revoked_at = ? where id = ? and revoked_at is null")
                 .params(Timestamp.from(revokedAt), sessionId)
+                .update();
+    }
+
+    public int revokeAllSessions(UUID operatorId, Instant now) {
+        return jdbc.sql("""
+                        update cc_operator_session
+                        set revoked_at = ?
+                        where operator_id = ? and revoked_at is null and expires_at > ?
+                        """)
+                .params(Timestamp.from(now), operatorId, Timestamp.from(now))
+                .update();
+    }
+
+    public int revokeOtherSessions(UUID operatorId, UUID keepSessionId, Instant now) {
+        return jdbc.sql("""
+                        update cc_operator_session
+                        set revoked_at = ?
+                        where operator_id = ? and id <> ? and revoked_at is null and expires_at > ?
+                        """)
+                .params(Timestamp.from(now), operatorId, keepSessionId, Timestamp.from(now))
                 .update();
     }
 
@@ -208,6 +325,11 @@ public class OperatorStore {
                 .update();
     }
 
+    private static Instant nullableInstant(ResultSet rs, String column) throws SQLException {
+        Timestamp timestamp = rs.getTimestamp(column);
+        return timestamp == null ? null : timestamp.toInstant();
+    }
+
     private static List<String> readRoles(ResultSet rs) throws SQLException {
         Array array = rs.getArray("roles");
         if (array == null) {
@@ -222,6 +344,19 @@ public class OperatorStore {
         }
         return List.of();
     }
+
+    public record OperatorSummary(
+            UUID id,
+            String email,
+            String displayName,
+            List<String> roles,
+            String status,
+            Instant createdAt,
+            Instant disabledAt,
+            String disabledReason,
+            boolean mustChangePassword,
+            Instant passwordChangedAt,
+            long activeSessions) {}
 
     public record SessionRecord(
             UUID sessionId, String csrfHash, Instant expiresAt, Instant revokedAt, Operator operator) {}

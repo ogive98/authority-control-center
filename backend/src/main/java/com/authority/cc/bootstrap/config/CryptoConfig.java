@@ -14,11 +14,16 @@ import org.springframework.context.annotation.Configuration;
 public class CryptoConfig {
 
     @Bean
-    MfaCrypto mfaCrypto(@Value("${cc.security.mfa-encryption-key:}") String keyBase64) {
+    MfaCrypto mfaCrypto(
+            @Value("${cc.security.mfa-encryption-key:}") String keyBase64,
+            @Value("${cc.security.mfa-encryption-key-previous:}") String previousKeyBase64) {
         if (keyBase64 == null || keyBase64.isBlank()) {
             throw new IllegalStateException("CC_MFA_ENCRYPTION_KEY is required (base64, 32 bytes)");
         }
-        return MfaCrypto.fromBase64(keyBase64);
+        List<byte[]> previous = previousKeyBase64 == null || previousKeyBase64.isBlank()
+                ? List.of()
+                : List.of(MfaCrypto.decodeKey(previousKeyBase64));
+        return new MfaCrypto(MfaCrypto.decodeKey(keyBase64), previous);
     }
 
     @Bean

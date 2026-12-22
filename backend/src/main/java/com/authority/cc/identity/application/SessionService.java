@@ -138,7 +138,12 @@ public class SessionService {
             }
         }
         return new OperatorPrincipal(
-                operator.id(), sessionId, operator.email(), operator.displayName(), Set.copyOf(roles));
+                operator.id(),
+                sessionId,
+                operator.email(),
+                operator.displayName(),
+                Set.copyOf(roles),
+                operator.mustChangePassword());
     }
 
     public record IssuedSession(

@@ -22,6 +22,7 @@ public class ProductionSafety implements ApplicationRunner {
     private final boolean cookieSecure;
     private final String dbPassword;
     private final String mfaKey;
+    private final String mfaPreviousKey;
     private final String challengeSecret;
     private final String signingMasterKey;
 
@@ -31,6 +32,7 @@ public class ProductionSafety implements ApplicationRunner {
             @Value("${cc.security.cookie-secure:false}") boolean cookieSecure,
             @Value("${spring.datasource.password:}") String dbPassword,
             @Value("${cc.security.mfa-encryption-key:}") String mfaKey,
+            @Value("${cc.security.mfa-encryption-key-previous:}") String mfaPreviousKey,
             @Value("${cc.security.mfa-challenge-secret:}") String challengeSecret,
             @Value("${cc.security.signing-master-key:}") String signingMasterKey) {
         this.env = env;
@@ -38,6 +40,7 @@ public class ProductionSafety implements ApplicationRunner {
         this.cookieSecure = cookieSecure;
         this.dbPassword = dbPassword;
         this.mfaKey = mfaKey;
+        this.mfaPreviousKey = mfaPreviousKey;
         this.challengeSecret = challengeSecret;
         this.signingMasterKey = signingMasterKey;
     }
@@ -60,6 +63,11 @@ public class ProductionSafety implements ApplicationRunner {
         }
         if (mfaKey.equals(challengeSecret) || mfaKey.equals(signingMasterKey) || challengeSecret.equals(signingMasterKey)) {
             violations.add("CC_MFA_ENCRYPTION_KEY, CC_MFA_CHALLENGE_SECRET and CC_SIGNING_MASTER_KEY must be distinct");
+        }
+        if (mfaPreviousKey != null && !mfaPreviousKey.isBlank() && !mfaPreviousKey.equals(mfaKey)) {
+            if (mfaPreviousKey.equals(challengeSecret) || mfaPreviousKey.equals(signingMasterKey)) {
+                violations.add("CC_MFA_ENCRYPTION_KEY_PREVIOUS must be distinct from CC_MFA_CHALLENGE_SECRET and CC_SIGNING_MASTER_KEY");
+            }
         }
 
         Boolean superuser = jdbc.sql("select rolsuper from pg_roles where rolname = current_user")

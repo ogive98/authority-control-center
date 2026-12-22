@@ -65,7 +65,7 @@ recreateDatabase(database);
 applyRoles(database);
 const env = backendEnv({ database, secrets, port: 8101 });
 
-await t.run('provisionnement (migrations V1–V8 par cc_migrator)', async () => {
+await t.run('provisionnement (migrations V1–V9 par cc_migrator)', async () => {
   applyRoles(database);
   const provisioned = provisionOperator({ env, email, password });
   applyRoles(database);
@@ -73,9 +73,9 @@ await t.run('provisionnement (migrations V1–V8 par cc_migrator)', async () => 
   state.totpSecret = provisioned.totpSecret;
   t.check('secret TOTP transmis sans affichage', provisioned.totpSecret.length >= 16);
   t.check('codes de secours générés', provisioned.recoveryCodes.length >= 3, `${provisioned.recoveryCodes.length} codes`);
-  t.check('migrations V1 à V8 appliquées',
-    psql(database, "select string_agg(version, ',' order by installed_rank) from flyway_schema_history where success") === '1,2,3,4,5,6,7,8',
-    psql(database, "select string_agg(version, ',' order by installed_rank) from flyway_schema_history"));
+  t.check('migrations V1 à V9 appliquées',
+    psql(database, "select string_agg(version, ',' order by installed_rank) from flyway_schema_history where success") === '1,2,3,4,5,6,7,8,9',
+    psql(database, "select string_agg(version, ',' order by installed_rank) from flyway_schema_history where success"));
   t.check('tables possédées par cc_migrator',
     psql(database, "select count(*) from pg_tables where schemaname = 'public' and tableowner <> 'cc_migrator'") === '0');
   t.check('cc_app ne peut pas modifier l\'audit (refus 42501)',

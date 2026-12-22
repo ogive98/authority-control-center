@@ -3,6 +3,7 @@ package com.authority.cc.identity.application;
 import com.authority.cc.identity.application.SessionService.AuthenticatedSession;
 import com.authority.cc.identity.application.SessionService.IssuedSession;
 import com.authority.cc.identity.domain.Operator;
+import com.authority.cc.identity.domain.OperatorPrincipal;
 import com.authority.cc.identity.infrastructure.persistence.OperatorStore;
 import com.authority.cc.identity.infrastructure.persistence.OperatorStore.RecoveryCodeRecord;
 import com.authority.cc.shared.audit.AuditService;
@@ -14,6 +15,7 @@ import com.authority.cc.shared.crypto.Totp;
 import com.authority.cc.shared.error.ApiException;
 import java.time.Duration;
 import java.time.Instant;
+import java.time.temporal.ChronoUnit;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -223,6 +225,52 @@ public class AuthService {
                 operator.id().toString(),
                 Map.of("sessionId", issued.principal().sessionId().toString()));
         return new RecoveryResult(issued, newCodes);
+    }
+
+    /** Changement de mot de passe par l'opérateur lui-même ; révoque ses autres sessions actives. */
+    @Transactional(noRollbackFor = ApiException.class)
+    public int changePassword(OperatorPrincipal principal, String currentPassword, String newPassword) {
+        Operator operator = store.findById(principal.operatorId())
+                .orElseThrow(() -> new ApiException(
+                        HttpStatus.UNAUTHORIZED, "CC.SESSION_REQUIRED", "Authentication required"));
+        String current = currentPassword == null ? "" : currentPassword;
+        boolean currentOk = current.length() <= 200 && passwordEncoder.matches(current, operator.passwordHash());
+        if (!currentOk) {
+            passwordEncoder.matches(current.isEmpty() ? "x" : current, dummyHash);
+            audit.append(
+                    "OPERATOR",
+                    operator.id().toString(),
+                    "OPERATOR_PASSWORD_CHANGE_FAILED",
+                    "OPERATOR",
+                    operator.id().toString(),
+                    Map.of("reason", "INVALID_CURRENT_PASSWORD"));
+            throw new ApiException(HttpStatus.UNAUTHORIZED, "CC.INVALID_CREDENTIALS", "Current password is invalid");
+        }
+        if (newPassword == null || newPassword.length() < 12 || newPassword.length() > 200) {
+            throw new ApiException(
+                    HttpStatus.BAD_REQUEST,
+                    "CC.VALIDATION_FAILED",
+                    "New password must contain 12 to 200 characters");
+        }
+        if (passwordEncoder.matches(newPassword, operator.passwordHash())) {
+            throw new ApiException(
+                    HttpStatus.BAD_REQUEST,
+                    "CC.VALIDATION_FAILED",
+                    "New password must differ from the current password");
+        }
+        Instant now = Instant.now().truncatedTo(ChronoUnit.MICROS);
+        store.updatePassword(operator.id(), passwordEncoder.encode(newPassword), false, now);
+        int revokedOthers = store.revokeOtherSessions(operator.id(), principal.sessionId(), now);
+        audit.append(
+                "OPERATOR",
+                operator.id().toString(),
+                "OPERATOR_PASSWORD_CHANGED",
+                "OPERATOR",
+                operator.id().toString(),
+                Map.of(
+                        "sessionId", principal.sessionId().toString(),
+                        "revokedOtherSessions", Integer.toString(revokedOthers)));
+        return revokedOthers;
     }
 
     public void logout(AuthenticatedSession session, String ipAddress) {

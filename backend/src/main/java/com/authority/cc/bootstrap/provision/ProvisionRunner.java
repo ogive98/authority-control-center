@@ -74,7 +74,11 @@ public class ProvisionRunner implements ApplicationRunner {
                 mfaCrypto.encrypt(totpSecret),
                 List.of(OperatorRole.ADMIN.name()),
                 Operator.STATUS_ACTIVE,
-                now);
+                now,
+                null,
+                null,
+                false,
+                null);
         store.insert(operator);
 
         List<String> recoveryCodes = RecoveryCodes.generateBatch();

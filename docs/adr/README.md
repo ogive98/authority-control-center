@@ -20,6 +20,7 @@
 | [CC-ADR-014](CC-ADR-014-supervision-connexions-operations.md) | Supervision en lecture seule des connexions, commandes et opérations ; alertes calculées, read model dérivé (owner-delegated) | Accepted (2026-12-18) |
 | [CC-ADR-015](CC-ADR-015-facturation-domaine-separe.md) | Facturation : domaine commercial autonome, séparé du métier ERP (offres, abonnements, factures, encaissements manuels, tableau de bord) (owner-delegated) | Accepted (2026-12-19) |
 | [CC-ADR-016](CC-ADR-016-durcissement-gate-6.md) | Durcissement Gate 6 : clé privée de signature chiffrée en base, rôles PostgreSQL à privilèges minimaux, garde-fou de production, CSP, limitation par IP, vérification hors ligne de l'audit, sauvegarde chiffrée et exercices (choix du lot et des options par le propriétaire, conception owner-delegated) | Accepted (2026-12-19) |
+| [CC-ADR-017](CC-ADR-017-identite-revocation-rotation.md) | Identité : révocation, réinitialisation et rotation (dette R-21, suite de F-10) — administration des opérateurs, changement de mot de passe obligatoire, rotation de la paire Ed25519 et de `CC_MFA_ENCRYPTION_KEY` (owner-delegated) | Accepted (2026-12-22) |
 
 Série « scope legacy AUTHORITY » (ADR-0001…0005, audit Control Center pour AUTHORITY legacy, pilote Fattorie Covelli) : **archivée** dans [`docs/archive/scope-legacy-authority/`](../archive/scope-legacy-authority/) — hors périmètre de ce projet, conservée pour historique uniquement.
 

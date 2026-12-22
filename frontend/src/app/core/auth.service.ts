@@ -7,6 +7,7 @@ export interface OperatorView {
   email: string;
   displayName: string;
   roles: string[];
+  mustChangePassword: boolean;
 }
 
 export interface SessionResponse {
@@ -94,6 +95,20 @@ export class AuthService {
       );
   }
 
+  changePassword(currentPassword: string, newPassword: string): Observable<void> {
+    return this.http
+      .post<void>(
+        `${BASE}/auth/password`,
+        { currentPassword, newPassword },
+        { headers: { 'X-CSRF-Token': this.csrfToken } },
+      )
+      .pipe(tap(() => this.markPasswordChanged()));
+  }
+
+  markPasswordChanged(): void {
+    this.operator.update((operator) => (operator ? { ...operator, mustChangePassword: false } : operator));
+  }
+
   clear(): void {
     this.operator.set(null);
     this.permissions.set([]);
@@ -115,6 +130,12 @@ export class AuthService {
 export function problemMessage(error: unknown): string {
   if (error instanceof HttpErrorResponse) {
     const problem = error.error as Problem | null;
+    if (problem?.code === 'CC.OPERATOR_DISABLED') {
+      return 'Compte opérateur désactivé. Contactez un administrateur.';
+    }
+    if (problem?.code === 'CC.PASSWORD_CHANGE_REQUIRED') {
+      return 'Vous devez changer votre mot de passe avant d’utiliser la console.';
+    }
     if (problem?.code === 'CC.INVALID_CREDENTIALS') {
       return 'E-mail ou mot de passe incorrect.';
     }

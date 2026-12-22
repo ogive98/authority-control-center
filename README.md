@@ -19,6 +19,7 @@ Plan de contrôle unique de l'écosystème **AUTHORITY** : identité opérateur 
 - [CC-ADR-014](docs/adr/CC-ADR-014-supervision-connexions-operations.md) — supervision en lecture seule (connexions, commandes, opérations, alertes calculées)
 - [CC-ADR-015](docs/adr/CC-ADR-015-facturation-domaine-separe.md) — facturation : domaine commercial autonome, séparé du métier ERP (offres, abonnements, factures, encaissements manuels, tableau de bord)
 - [CC-ADR-016](docs/adr/CC-ADR-016-durcissement-gate-6.md) — durcissement Gate 6 : clé privée de signature chiffrée en base, rôles PostgreSQL à privilèges minimaux, garde-fou de production, CSP, limitation par IP, vérification hors ligne de l'audit, sauvegarde chiffrée
+- [CC-ADR-017](docs/adr/CC-ADR-017-identite-revocation-rotation.md) — identité : révocation, réinitialisation et rotation (R-21) — administration des opérateurs, mot de passe obligatoire, rotation de la paire Ed25519 et de `CC_MFA_ENCRYPTION_KEY`
 
 Dossier de validation, blueprint, contrats et UX : `docs/PHASE-1-VALIDATION.md`, `docs/PHASE-2-VALIDATION.md`, `docs/blueprint/`, `docs/contracts/`, `docs/ux/`. Durcissement (revue de sécurité, SLO, charge, restauration) : `docs/hardening/` ; acceptation Gate 6 : `docs/GATE-6-VALIDATION.md` ; procédures d'exploitation : `docs/runbooks/`.
 
@@ -26,7 +27,7 @@ Dossier de validation, blueprint, contrats et UX : `docs/PHASE-1-VALIDATION.md`,
 
 ```
 backend/   Spring Boot 4.1.2 / Java 21 — identité opérateur MFA, audit chaîné, health (port 8081)
-frontend/  Angular 22.3.2 — connexion opérateur MFA + console : Supervision (accueil), Clients, Instances (télémétrie, registre déclaré), Licences, Entitlements, Commandes, Registre, Releases, Facturation, Audit, Éditions, sélecteur d'édition et vue consolidée « Toutes éditions »
+frontend/  Angular 22.3.2 — connexion opérateur MFA + console : Supervision (accueil), Clients, Instances (télémétrie, registre déclaré), Licences, Entitlements, Commandes, Registre, Releases, Facturation, Audit, Éditions, Opérateurs (ADMIN, clés de signature), changement de mot de passe, sélecteur d'édition et vue consolidée « Toutes éditions »
 docs/      ADR, blueprint, contrats, UX, validations, hardening, runbooks
 tools/     contrôles documentaires, rôles PostgreSQL (db), sauvegarde et restauration (backup), tests de bout en bout, charge et retour arrière (gate6)
 ```
@@ -72,6 +73,7 @@ node tools/check-docs.mjs          # liens et présences documentaires
 
 # Tests de durcissement (base jetable dédiée obligatoire : conteneur PostgreSQL sur le port 5441, jamais la production)
 node tools/gate6/e2e.mjs                   # 42 contrôles : en-têtes, session MFA, CSRF, limitation par IP, clé chiffrée, audit, garde-fou
+node tools/gate6/identity-e2e.mjs          # 88 contrôles : opérateurs (désactivation, réinitialisations, sessions), mot de passe obligatoire, rotation Ed25519 et clé MFA
 node tools/gate6/restore-rollback-test.mjs # restauration d'une sauvegarde chiffrée et retour arrière (construit la version précédente)
 node tools/gate6/load.mjs                  # charge : santé, connexion, battement et retrait signés, lecture (1, 10, 50 simultanées)
 ```
@@ -88,6 +90,8 @@ CI GitHub Actions : `.github/workflows/ci.yml` (documentation, frontend, backend
 - Aucune clé ni table partagée avec un autre système (CC-ADR-009).
 - Lot L10 (CC-ADR-016) : clé privée de signature chiffrée en base (AES-256-GCM sous `CC_SIGNING_MASTER_KEY`, rotation avec clé précédente) ; l'application se connecte avec le rôle `cc_app` (ni superutilisateur ni propriétaire, audit en ajout seul) et les migrations avec `cc_migrator` (`tools/db/roles.sql`) ; démarrage refusé en production (`CC_ENV=production`) si la configuration est dangereuse ; CSP et en-têtes de sécurité ; IP réelle derrière proxy (`CC_FORWARD_HEADERS_STRATEGY=native`) et limitation par IP des routes d'authentification (`429 CC.RATE_LIMITED`) ; contrôle hors ligne de l'audit : `java -jar <jar> --verify-audit` ; sauvegarde chiffrée : `tools/backup/cc-backup.sh` et `tools/backup/cc-restore.sh` (procédures dans `docs/runbooks/`).
 
+- Lot L10.1 (CC-ADR-017, R-21) : administration des opérateurs par le rôle `ADMIN` (création, désactivation/réactivation, réinitialisation mot de passe / TOTP, révocation des sessions, step-up + motif + idempotence + audit) ; changement de mot de passe obligatoire (`mustChangePassword`, `403 CC.PASSWORD_CHANGE_REQUIRED`) ; rotation de la paire Ed25519 de signature (historique public `GET /control/v1/keys/history`) ; rotation de `CC_MFA_ENCRYPTION_KEY` via `CC_MFA_ENCRYPTION_KEY_PREVIOUS` et rechiffrement au démarrage des secrets TOTP.
+
 ## Lots suivants
 
 - **L4.1** verticale pilote : clients/tenants de référence, instances, jetons d'enrôlement, licence signée Ed25519, agent passif (enrôlement, heartbeat, pull licence), révocations, audit corrélé
@@ -96,4 +100,4 @@ CI GitHub Actions : `.github/workflows/ci.yml` (documentation, frontend, backend
 - **L7** ✅ gouvernance registry par contrat (déclaration agent fermée, vue agrégée, qualification de cycle de vie) et manifestes de release signés Ed25519 (édition/canal, artéfacts avec empreinte SHA-256, provenance, pull agent STABLE/BETA) — sans exécution de déploiement distant (CC-ADR-013)
 - **L8** ✅ supervision en lecture seule des connexions (états dérivés, seuils de fraîcheur), commandes (débit, latence, taux d'échec, activité 7 jours) et opérations (historique, filtres risque/type), alertes calculées — read model dérivé sans nouvelle table (CC-ADR-014) ; L8.2 évaluation DEC-013 AI Gateway : non retenu dans le CC, moteur Runtime, gouvernance par contrat différée (`docs/blueprint/EVALUATION-DEC-013-AI-GATEWAY.md`)
 - **L9** ✅ (hors pilote) L9.1 facturation : domaine commercial autonome séparé du métier ERP (DEC-014, CC-ADR-015) — offres/tarifs (TVA unique 0..30 %), abonnements, factures à numérotation annuelle `INV-AAAA-%06d` (brouillon → émise → payée/annulée, unicité de période non annulée), encaissements manuels (virement/chèque/espèces/autre, partiels, sans dépassement), tableau de bord MRR/ARR/encours/taux d'encaissement/activité 6 mois ; aucun connecteur de paiement, aucune donnée comptable ERP ; L9.2 Marketplace et L9.3 Support non commencés
-- **L10** ✅ durcissement Gate 6 (CC-ADR-016) : revue de sécurité (12 constats : 9 corrigés, 2 acceptés, 1 ouvert), clé privée de signature chiffrée (V8), rôles à privilèges minimaux, garde-fou de production, CSP, limitation par IP, vérification hors ligne de l'audit, sauvegarde chiffrée, exercices de restauration / retour arrière (20 contrôles, RTO 15 s) et de charge (cibles SLO respectées à charge nominale), 4 runbooks ; suites possibles : révocation et rotation d'identité opérateur (R-21), L9.2 Marketplace, L9.3 Support
+- **L10** ✅ durcissement Gate 6 (CC-ADR-016) : revue de sécurité (12 constats : 10 corrigés après L10.1, 2 acceptés), clé privée de signature chiffrée (V8), rôles à privilèges minimaux, garde-fou de production, CSP, limitation par IP, vérification hors ligne de l'audit, sauvegarde chiffrée, exercices de restauration / retour arrière (20 contrôles, RTO 15 s) et de charge (cibles SLO respectées à charge nominale), 4 runbooks ; **L10.1** ✅ identité R-21 (CC-ADR-017, V9) : F-10 corrigé (administration des opérateurs, mot de passe obligatoire, rotation Ed25519 et clé MFA) ; suites possibles : L9.2 Marketplace, L9.3 Support

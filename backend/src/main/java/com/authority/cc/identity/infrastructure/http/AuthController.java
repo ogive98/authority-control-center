@@ -73,6 +73,15 @@ public class AuthController {
                 result.recoveryCodes()));
     }
 
+    @PostMapping("/password")
+    public ResponseEntity<Void> changePassword(
+            @Valid @RequestBody ChangePasswordRequest request, HttpServletRequest http) {
+        AuthenticatedSession session = SessionContext.require(http);
+        sessions.requireCsrf(http, session);
+        authService.changePassword(session.principal(), request.currentPassword(), request.newPassword());
+        return ResponseEntity.noContent().build();
+    }
+
     @PostMapping("/logout")
     public ResponseEntity<Void> logout(HttpServletRequest http, HttpServletResponse response) {
         AuthenticatedSession session = SessionContext.require(http);
@@ -97,6 +106,9 @@ public class AuthController {
     public record RecoveryRequest(
             @NotBlank @Size(max = 254) String email, @NotBlank @Size(max = 40) String recoveryCode) {}
 
+    public record ChangePasswordRequest(
+            @NotBlank @Size(max = 200) String currentPassword, @NotBlank @Size(max = 200) String newPassword) {}
+
     public record SessionResponse(
             OperatorView operator, List<String> permissions, String csrfToken, Instant expiresAt) {}
 
@@ -107,13 +119,14 @@ public class AuthController {
             Instant expiresAt,
             List<String> recoveryCodes) {}
 
-    public record OperatorView(UUID id, String email, String displayName, List<String> roles) {
+    public record OperatorView(UUID id, String email, String displayName, List<String> roles, boolean mustChangePassword) {
         public static OperatorView from(OperatorPrincipal principal) {
             return new OperatorView(
                     principal.operatorId(),
                     principal.email(),
                     principal.displayName(),
-                    principal.roles().stream().map(Enum::name).sorted().toList());
+                    principal.roles().stream().map(Enum::name).sorted().toList(),
+                    principal.mustChangePassword());
         }
     }
 }

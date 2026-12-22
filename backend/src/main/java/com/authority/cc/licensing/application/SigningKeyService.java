@@ -8,6 +8,8 @@ import com.authority.cc.shared.crypto.SigningKeyCrypto;
 import java.security.KeyPair;
 import java.time.Instant;
 import java.time.temporal.ChronoUnit;
+import java.util.ArrayList;
+import java.util.List;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -36,12 +38,41 @@ public class SigningKeyService {
                 crypto.decrypt(stored.privateKeyEnc()),
                 null,
                 stored.status(),
-                stored.createdAt());
+                stored.createdAt(),
+                stored.retiredAt(),
+                stored.retiredReason());
     }
 
     public PublicKeyInfo publicKeyInfo() {
         SigningKeyRecord key = current();
         return new PublicKeyInfo(key.algorithm(), key.keyId(), key.publicKey());
+    }
+
+    /** Toutes les clés publiques, y compris les clés retirées (vérification des documents déjà signés). */
+    public List<PublicKeyHistoryItem> publicKeyHistory() {
+        List<PublicKeyHistoryItem> items = new ArrayList<>();
+        for (SigningKeyRecord record : store.findAll()) {
+            items.add(new PublicKeyHistoryItem(
+                    record.keyId(),
+                    record.algorithm(),
+                    record.publicKey(),
+                    record.status(),
+                    record.createdAt(),
+                    record.retiredAt()));
+        }
+        return items;
+    }
+
+    /** Retire la clé active et en génère une nouvelle (CC-ADR-017). */
+    @Transactional
+    public synchronized Rotation rotate(String reason) {
+        Instant now = Instant.now().truncatedTo(ChronoUnit.MICROS);
+        SigningKeyRecord previous = store.findActive().orElse(null);
+        if (previous != null) {
+            store.retire(previous.keyId(), reason, now);
+        }
+        SigningKeyRecord next = generateAndStore();
+        return new Rotation(previous == null ? null : previous.keyId(), next);
     }
 
     /**
@@ -70,8 +101,13 @@ public class SigningKeyService {
         String keyId = "lic-" + Hashing.sha256Hex(publicKey).substring(0, 16);
         Instant now = Instant.now().truncatedTo(ChronoUnit.MICROS);
         store.insertEncrypted(keyId, "ed25519", publicKey, crypto.encrypt(privateKey), now);
-        return new SigningKeyRecord(keyId, "ed25519", publicKey, privateKey, null, "ACTIVE", now);
+        return new SigningKeyRecord(keyId, "ed25519", publicKey, privateKey, null, "ACTIVE", now, null, null);
     }
 
     public record PublicKeyInfo(String algorithm, String keyId, String publicKey) {}
+
+    public record PublicKeyHistoryItem(
+            String keyId, String algorithm, String publicKey, String status, Instant createdAt, Instant retiredAt) {}
+
+    public record Rotation(String previousKeyId, SigningKeyRecord next) {}
 }

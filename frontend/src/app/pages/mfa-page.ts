@@ -130,6 +130,10 @@ export class MfaPage {
     this.mode.set('recovery');
   }
 
+  private afterLoginUrl(): string {
+    return this.auth.operator()?.mustChangePassword ? '/change-password' : '/';
+  }
+
   submitTotp(): void {
     if (this.loading()) {
       return;
@@ -146,7 +150,7 @@ export class MfaPage {
     this.loading.set(true);
     this.error.set('');
     this.auth.verifyMfa(token, this.code().trim()).subscribe({
-      next: () => void this.router.navigateByUrl('/'),
+      next: () => void this.router.navigateByUrl(this.afterLoginUrl()),
       error: (err) => {
         this.error.set(problemMessage(err));
         this.loading.set(false);
@@ -167,7 +171,7 @@ export class MfaPage {
     this.auth.recovery(this.recoveryEmail(), this.recoveryCode().trim()).subscribe({
       next: () => {
         this.recoveryCode.set('');
-        void this.router.navigateByUrl('/');
+        void this.router.navigateByUrl(this.afterLoginUrl());
       },
       error: (err) => {
         this.error.set(problemMessage(err));

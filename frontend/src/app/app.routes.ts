@@ -2,6 +2,7 @@ import { Routes } from '@angular/router';
 import { authGuard, guestGuard } from './core/auth.guard';
 import { AuditPage } from './pages/audit-page';
 import { BillingPage } from './pages/billing-page';
+import { ChangePasswordPage } from './pages/change-password-page';
 import { ClientsPage } from './pages/clients-page';
 import { CommandsPage } from './pages/commands-page';
 import { EditionsPage } from './pages/editions-page';
@@ -10,6 +11,7 @@ import { InstancesPage } from './pages/instances-page';
 import { LicensesPage } from './pages/licenses-page';
 import { LoginPage } from './pages/login-page';
 import { MfaPage } from './pages/mfa-page';
+import { OperatorsPage } from './pages/operators-page';
 import { RegistryPage } from './pages/registry-page';
 import { ReleasesPage } from './pages/releases-page';
 import { ShellPage } from './pages/shell-page';
@@ -35,6 +37,8 @@ export const routes: Routes = [
       { path: 'facturation', component: BillingPage },
       { path: 'audit', component: AuditPage },
       { path: 'editions', component: EditionsPage },
+      { path: 'change-password', component: ChangePasswordPage },
+      { path: 'operateurs', component: OperatorsPage },
     ],
   },
   { path: '**', redirectTo: '' },

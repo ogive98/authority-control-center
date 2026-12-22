@@ -9,14 +9,35 @@ public final class OperatorGuard {
     private OperatorGuard() {}
 
     public static void requireWrite(OperatorPrincipal principal) {
-        if (principal == null || !principal.permissions().contains("write")) {
+        requireSession(principal);
+        if (!principal.permissions().contains("write")) {
             throw new ApiException(HttpStatus.FORBIDDEN, "CC.FORBIDDEN", "Operator lacks write permission");
         }
     }
 
     public static void requireRead(OperatorPrincipal principal) {
-        if (principal == null || !principal.permissions().contains("read")) {
+        requireSession(principal);
+        if (!principal.permissions().contains("read")) {
             throw new ApiException(HttpStatus.FORBIDDEN, "CC.FORBIDDEN", "Operator lacks read permission");
+        }
+    }
+
+    public static void requireAdmin(OperatorPrincipal principal) {
+        requireSession(principal);
+        if (!principal.permissions().contains("admin")) {
+            throw new ApiException(HttpStatus.FORBIDDEN, "CC.FORBIDDEN", "Operator lacks admin permission");
+        }
+    }
+
+    private static void requireSession(OperatorPrincipal principal) {
+        if (principal == null) {
+            throw new ApiException(HttpStatus.UNAUTHORIZED, "CC.SESSION_REQUIRED", "Authentication required");
+        }
+        if (principal.mustChangePassword()) {
+            throw new ApiException(
+                    HttpStatus.FORBIDDEN,
+                    "CC.PASSWORD_CHANGE_REQUIRED",
+                    "Password change is required before using the console");
         }
     }
 }

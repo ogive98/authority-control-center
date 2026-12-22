@@ -131,6 +131,21 @@ class MigrationQualificationTest {
                 rs.next();
                 assertEquals(1, rs.getInt(1), "cc_signing_key_private_key_present constraint expected");
             }
+            try (ResultSet rs = statement.executeQuery("""
+                    select
+                      (select count(*) from information_schema.columns
+                        where table_name = 'cc_operator'
+                          and column_name in ('disabled_at', 'disabled_reason', 'password_changed_at', 'must_change_password')),
+                      (select is_nullable from information_schema.columns
+                        where table_name = 'cc_operator' and column_name = 'must_change_password'),
+                      (select count(*) from information_schema.columns
+                        where table_name = 'cc_signing_key' and column_name in ('retired_at', 'retired_reason'))
+                    """)) {
+                rs.next();
+                assertEquals(4, rs.getInt(1), "V9 operator columns expected");
+                assertEquals("NO", rs.getString(2), "must_change_password must be not null (V9)");
+                assertEquals(2, rs.getInt(3), "V9 signing key columns expected");
+            }
         }
         verifyLeastPrivilegeRoles();
     }

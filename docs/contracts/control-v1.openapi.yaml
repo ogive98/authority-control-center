@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: AUTHORITY PRO Control Center — Control API (draft Gate 1)
-  version: 0.7.0-draft
+  version: 0.8.0-draft
   description: >
     Contrat brouillon de la verticale pilote (gate 1). Endpoints agent et opérateur
     autour de la licence, des entitlements séparés, de l'enrôlement et du heartbeat.
@@ -22,6 +22,12 @@ info:
     offres et tarifs, abonnements, factures (brouillon/émise/payée/annulée),
     encaissements manuels sans connecteur de paiement, tableau de bord
     MRR/ARR/encours/taux d'encaissement/activité 6 mois.
+    L10.1 (R-21, CC-ADR-017) : administration des opérateurs par le rôle ADMIN
+    (création, désactivation/réactivation, réinitialisation mot de passe/TOTP,
+    révocation des sessions), changement de mot de passe obligatoire
+    (mustChangePassword, CC.PASSWORD_CHANGE_REQUIRED), rotation de la paire
+    Ed25519 de signature avec historique public (/keys/history) et de
+    CC_MFA_ENCRYPTION_KEY (clé précédente acceptée, rechiffrement au démarrage).
 servers:
   - url: /control/v1
 paths:
@@ -58,6 +64,19 @@ paths:
           content:
             application/json:
               schema: { $ref: '#/components/schemas/KeyInfo' }
+  /keys/history:
+    get:
+      summary: Historique public des clés Ed25519 de signature (active et retirées)
+      operationId: getKeyHistory
+      security: []
+      responses:
+        '200':
+          description: Clés de signature (une seule ACTIVE)
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/PublicKeyHistoryItem' }
   /installations/enroll:
     post:
       summary: Enrôle une installation avec un jeton à usage unique
@@ -294,6 +313,29 @@ paths:
           description: Session révoquée
         '401': { $ref: '#/components/responses/Problem' }
         '403': { $ref: '#/components/responses/Problem' }
+  /operator/auth/password:
+    post:
+      summary: Change le mot de passe de l'opérateur courant (lève mustChangePassword, révoque les autres sessions)
+      operationId: changeOperatorPassword
+      security:
+        - operatorSession: []
+      parameters:
+        - name: X-CSRF-Token
+          in: header
+          required: true
+          schema: { type: string }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ChangePasswordRequest' }
+      responses:
+        '204':
+          description: Mot de passe changé
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/Problem' }
   /operator/me:
     get:
       summary: Opérateur courant et permissions
@@ -1858,7 +1900,238 @@ paths:
         '403': { $ref: '#/components/responses/Problem' }
         '404': { $ref: '#/components/responses/Problem' }
         '409': { $ref: '#/components/responses/Problem' }
+  /operator/operators:
+    get:
+      summary: Liste des opérateurs (rôle ADMIN)
+      operationId: listOperators
+      security:
+        - operatorSession: []
+      responses:
+        '200':
+          description: Opérateurs
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/OperatorAdminView' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+    post:
+      summary: Crée un opérateur (L2, ADMIN, step-up + Idempotency-Key) ; TOTP et clés de secours affichés une seule fois
+      operationId: createOperator
+      security:
+        - operatorSession: []
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+        - $ref: '#/components/parameters/StepUpCode'
+        - $ref: '#/components/parameters/CsrfToken'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/CreateOperatorRequest' }
+      responses:
+        '200':
+          description: 'Opérateur créé (rejeu : vue sans secrets)'
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/OperatorCreatedView' }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
+  /operator/operators/{id}/disable:
+    post:
+      summary: Désactive un opérateur et révoque toutes ses sessions (L2, ADMIN, step-up + Idempotency-Key)
+      operationId: disableOperator
+      security:
+        - operatorSession: []
+      parameters:
+        - $ref: '#/components/parameters/OperatorId'
+        - $ref: '#/components/parameters/IdempotencyKey'
+        - $ref: '#/components/parameters/StepUpCode'
+        - $ref: '#/components/parameters/CsrfToken'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ReasonRequest' }
+      responses:
+        '200':
+          description: Opérateur désactivé
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/OperatorAdminView' }
+        '400': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
+  /operator/operators/{id}/enable:
+    post:
+      summary: Réactive un opérateur désactivé (L2, ADMIN, step-up + Idempotency-Key)
+      operationId: enableOperator
+      security:
+        - operatorSession: []
+      parameters:
+        - $ref: '#/components/parameters/OperatorId'
+        - $ref: '#/components/parameters/IdempotencyKey'
+        - $ref: '#/components/parameters/StepUpCode'
+        - $ref: '#/components/parameters/CsrfToken'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ReasonRequest' }
+      responses:
+        '200':
+          description: Opérateur réactivé
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/OperatorAdminView' }
+        '400': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
+  /operator/operators/{id}/reset-password:
+    post:
+      summary: Réinitialise le mot de passe d'un opérateur, impose son changement et révoque ses sessions (L2, ADMIN)
+      operationId: resetOperatorPassword
+      security:
+        - operatorSession: []
+      parameters:
+        - $ref: '#/components/parameters/OperatorId'
+        - $ref: '#/components/parameters/IdempotencyKey'
+        - $ref: '#/components/parameters/StepUpCode'
+        - $ref: '#/components/parameters/CsrfToken'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ResetOperatorPasswordRequest' }
+      responses:
+        '200':
+          description: Mot de passe réinitialisé (mustChangePassword=true)
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/OperatorAdminView' }
+        '400': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
+  /operator/operators/{id}/reset-totp:
+    post:
+      summary: 'Réinitialise le TOTP d''un opérateur : nouveau secret et nouveau lot de clés de secours (L2, ADMIN)'
+      operationId: resetOperatorTotp
+      security:
+        - operatorSession: []
+      parameters:
+        - $ref: '#/components/parameters/OperatorId'
+        - $ref: '#/components/parameters/IdempotencyKey'
+        - $ref: '#/components/parameters/StepUpCode'
+        - $ref: '#/components/parameters/CsrfToken'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ReasonRequest' }
+      responses:
+        '200':
+          description: TOTP réinitialisé (secrets affichés une seule fois ; rejeu sans secrets)
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/OperatorTotpResetView' }
+        '400': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
+  /operator/operators/{id}/revoke-sessions:
+    post:
+      summary: Révoque toutes les sessions d'un opérateur (L2, ADMIN, step-up + Idempotency-Key)
+      operationId: revokeOperatorSessions
+      security:
+        - operatorSession: []
+      parameters:
+        - $ref: '#/components/parameters/OperatorId'
+        - $ref: '#/components/parameters/IdempotencyKey'
+        - $ref: '#/components/parameters/StepUpCode'
+        - $ref: '#/components/parameters/CsrfToken'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ReasonRequest' }
+      responses:
+        '200':
+          description: Sessions révoquées
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/SessionsRevokedView' }
+        '400': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
+  /operator/signing-keys:
+    get:
+      summary: Historique des clés de signature Ed25519 (rôle ADMIN)
+      operationId: listSigningKeys
+      security:
+        - operatorSession: []
+      responses:
+        '200':
+          description: Clés de signature (une seule ACTIVE)
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/PublicKeyHistoryItem' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+  /operator/signing-keys/rotate:
+    post:
+      summary: Retire la clé active et génère une nouvelle paire Ed25519 (L3, ADMIN, step-up + Idempotency-Key)
+      operationId: rotateSigningKey
+      security:
+        - operatorSession: []
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+        - $ref: '#/components/parameters/StepUpCode'
+        - $ref: '#/components/parameters/CsrfToken'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ReasonRequest' }
+      responses:
+        '200':
+          description: 'Nouvelle clé active (rejeu : même vue, previousKeyId nul)'
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/SigningKeyRotationView' }
+        '400': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
 components:
+  parameters:
+    OperatorId:
+      name: id
+      in: path
+      required: true
+      schema: { type: string, format: uuid }
+    IdempotencyKey:
+      name: Idempotency-Key
+      in: header
+      required: true
+      schema: { type: string }
+    StepUpCode:
+      name: X-Step-Up-Code
+      in: header
+      required: true
+      schema: { type: string, pattern: '^\d{6}$' }
+    CsrfToken:
+      name: X-CSRF-Token
+      in: header
+      required: true
+      schema: { type: string }
   securitySchemes:
     operatorSession:
       type: apiKey
@@ -1899,12 +2172,15 @@ components:
         time: { type: string, format: date-time }
     OperatorView:
       type: object
-      required: [id, email, displayName, roles]
+      required: [id, email, displayName, roles, mustChangePassword]
       properties:
         id: { type: string, format: uuid }
         email: { type: string, format: email }
         displayName: { type: string }
         roles: { type: array, items: { type: string } }
+        mustChangePassword:
+          type: boolean
+          description: Drapeau de changement obligatoire (toute route opérateur autre que /me, /auth/password, /auth/logout → 403 CC.PASSWORD_CHANGE_REQUIRED)
     LoginRequest:
       type: object
       required: [email, password]
@@ -3051,3 +3327,96 @@ components:
         receivedOn: { type: string, format: date, nullable: true }
         note: { type: string, maxLength: 300, nullable: true }
         reason: { type: string, minLength: 8, maxLength: 500 }
+    ChangePasswordRequest:
+      type: object
+      required: [currentPassword, newPassword]
+      properties:
+        currentPassword: { type: string, maxLength: 200 }
+        newPassword: { type: string, minLength: 12, maxLength: 200 }
+    OperatorAdminView:
+      type: object
+      required: [id, email, displayName, roles, status, mustChangePassword, createdAt, activeSessions]
+      properties:
+        id: { type: string, format: uuid }
+        email: { type: string, format: email }
+        displayName: { type: string }
+        roles: { type: array, items: { type: string, enum: [OPERATOR, ADMIN, AUDITOR] } }
+        status: { type: string, enum: [ACTIVE, DISABLED] }
+        mustChangePassword: { type: boolean }
+        createdAt: { type: string, format: date-time }
+        passwordChangedAt: { type: string, format: date-time, nullable: true }
+        disabledAt: { type: string, format: date-time, nullable: true }
+        disabledReason: { type: string, nullable: true }
+        activeSessions: { type: integer, minimum: 0 }
+    OperatorCreatedView:
+      type: object
+      required: [operator, recoveryCodes]
+      properties:
+        operator: { $ref: '#/components/schemas/OperatorAdminView' }
+        totpSecret:
+          type: string
+          nullable: true
+          description: Secret TOTP affiché une seule fois (nul au rejeu)
+        totpUri:
+          type: string
+          nullable: true
+          description: URI otpauth affichée une seule fois (nulle au rejeu)
+        recoveryCodes:
+          type: array
+          items: { type: string }
+          description: Lot de 3 clés de secours affiché une seule fois (vide au rejeu)
+    OperatorTotpResetView:
+      type: object
+      required: [operator, recoveryCodes]
+      properties:
+        operator: { $ref: '#/components/schemas/OperatorAdminView' }
+        totpSecret: { type: string, nullable: true }
+        totpUri: { type: string, nullable: true }
+        recoveryCodes:
+          type: array
+          items: { type: string }
+    SessionsRevokedView:
+      type: object
+      required: [operatorId, revokedSessions]
+      properties:
+        operatorId: { type: string, format: uuid }
+        revokedSessions: { type: integer, minimum: 0 }
+    CreateOperatorRequest:
+      type: object
+      required: [email, displayName, roles, temporaryPassword, reason]
+      properties:
+        email: { type: string, format: email, maxLength: 254 }
+        displayName: { type: string, minLength: 1, maxLength: 120 }
+        roles:
+          type: array
+          minItems: 1
+          items: { type: string, enum: [OPERATOR, ADMIN, AUDITOR] }
+        temporaryPassword: { type: string, minLength: 12, maxLength: 200 }
+        reason: { type: string, minLength: 8, maxLength: 500 }
+    ResetOperatorPasswordRequest:
+      type: object
+      required: [newPassword, reason]
+      properties:
+        newPassword: { type: string, minLength: 12, maxLength: 200 }
+        reason: { type: string, minLength: 8, maxLength: 500 }
+    PublicKeyHistoryItem:
+      type: object
+      required: [keyId, algorithm, publicKey, status, createdAt]
+      properties:
+        keyId: { type: string }
+        algorithm: { type: string, enum: [ed25519] }
+        publicKey: { type: string, description: SPKI base64 }
+        status: { type: string, enum: [ACTIVE, RETIRED] }
+        createdAt: { type: string, format: date-time }
+        retiredAt: { type: string, format: date-time, nullable: true }
+    SigningKeyRotationView:
+      type: object
+      required: [newKeyId, algorithm, publicKey, status, createdAt]
+      properties:
+        newKeyId: { type: string }
+        algorithm: { type: string, enum: [ed25519] }
+        publicKey: { type: string, description: SPKI base64 }
+        status: { type: string, enum: [ACTIVE] }
+        createdAt: { type: string, format: date-time }
+        previousKeyId: { type: string, nullable: true, description: Nul au rejeu idempotent }
+

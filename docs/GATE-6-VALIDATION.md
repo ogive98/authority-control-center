@@ -9,7 +9,7 @@
 
 | Critère (pack) | Preuve | État |
 |---|---|---|
-| Revue sécurité | [`hardening/SECURITY-REVIEW.md`](hardening/SECURITY-REVIEW.md) : 12 constats F-01…F-12 — 9 corrigés (F-01…F-09), 2 acceptés (F-11 jeton de défi MFA, F-12 clés d'environnement), 1 ouvert (F-10 révocation d'opérateur, R-21, traité au lot identité) | couvert |
+| Revue sécurité | [`hardening/SECURITY-REVIEW.md`](hardening/SECURITY-REVIEW.md) : 12 constats F-01…F-12 — 9 corrigés au lot L10 (F-01…F-09), F-10 corrigé par le lot identité L10.1 (CC-ADR-017), 2 acceptés (F-11 jeton de défi MFA, F-12 clés d'environnement) | couvert |
 | Tests de charge | [`hardening/LOAD-TEST.md`](hardening/LOAD-TEST.md) : `tools/gate6/load.mjs`, 5 scénarios (santé, connexion, battement signé, retrait de licence, session) à 1, 10 et 50 simultanées, 0 erreur ; cibles de latence respectées à charge nominale (10 simultanées) | couvert |
 | Tests de restauration | [`hardening/RESTORE-AND-ROLLBACK-TEST.md`](hardening/RESTORE-AND-ROLLBACK-TEST.md) : `tools/gate6/restore-rollback-test.mjs`, 20 contrôles sur 20 — sauvegarde chiffrée, restauration dans une base vide, rôles réappliqués, audit valide, RTO mesuré 15 s, archive altérée refusée | couvert |
 | Runbooks | [`runbooks/`](runbooks/README.md) : sauvegarde/restauration, réponse à incident, release/rollback, rotation des clés | couvert |
@@ -22,7 +22,7 @@
 
 1. **Validation CI distante absente** : les 5 jobs GitHub Actions échouent avant tout démarrage pour un motif de facturation du compte. Aucune validation CI n'est revendiquée ; les preuves du lot sont locales. La validation CI devra être relancée et constatée (`gh run view`) dès que la facturation est rétablie.
 2. **Preuves non rejouées sur la production** : les exercices ont été exécutés sur un poste de développement avec des bases jetables (conteneur `cc-gate6-pg`). Avant l'ouverture, rejouer en production : une mesure de charge externe à charge nominale, un exercice de restauration sur données réelles, et un contrôle `--verify-audit`.
-3. **F-10 / R-21** : la révocation et la rotation d'identité opérateur (désactivation, réinitialisation mot de passe / TOTP, rotation de la paire Ed25519 et de `CC_MFA_ENCRYPTION_KEY`) restaient ouvertes à la date de l'acceptation ; elles sont traitées par le lot identité suivant (CC-ADR-017) et le registre des risques est mis à jour en conséquence.
+3. **F-10 / R-21** : la révocation et la rotation d'identité opérateur (désactivation, réinitialisation mot de passe / TOTP, rotation de la paire Ed25519 et de `CC_MFA_ENCRYPTION_KEY`) restaient ouvertes à la date de l'acceptation ; elles ont été **livrées le 2026-12-22** par le lot identité L10.1 ([CC-ADR-017](adr/CC-ADR-017-identite-revocation-rotation.md), migration V9, `tools/gate6/identity-e2e.mjs` 88/88 sur base jetable) et R-21 est clos dans le registre des risques.
 4. **Mesure continue des SLO** : cibles retenues, mais la mesure en continu (tableau de bord, alerte) n'est pas encore en place ; les mesures sont ponctuelles.
 
 ## 3. Ce que cette acceptation autorise et n'autorise pas

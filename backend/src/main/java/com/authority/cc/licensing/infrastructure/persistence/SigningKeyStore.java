@@ -18,7 +18,9 @@ public class SigningKeyStore {
             String privateKey,
             String privateKeyEnc,
             String status,
-            Instant createdAt) {}
+            Instant createdAt,
+            Instant retiredAt,
+            String retiredReason) {}
 
     private static final RowMapper<SigningKeyRecord> MAPPER = (rs, rowNum) -> new SigningKeyRecord(
             rs.getString("key_id"),
@@ -27,10 +29,12 @@ public class SigningKeyStore {
             rs.getString("private_key_pkcs8"),
             rs.getString("private_key_pkcs8_enc"),
             rs.getString("status"),
-            rs.getTimestamp("created_at").toInstant());
+            rs.getTimestamp("created_at").toInstant(),
+            rs.getTimestamp("retired_at") == null ? null : rs.getTimestamp("retired_at").toInstant(),
+            rs.getString("retired_reason"));
 
     private static final String COLUMNS =
-            "key_id, algorithm, public_key, private_key_pkcs8, private_key_pkcs8_enc, status, created_at";
+            "key_id, algorithm, public_key, private_key_pkcs8, private_key_pkcs8_enc, status, created_at, retired_at, retired_reason";
 
     private final JdbcClient jdbc;
 
@@ -44,8 +48,15 @@ public class SigningKeyStore {
                 .optional();
     }
 
+    public Optional<SigningKeyRecord> findByKeyId(String keyId) {
+        return jdbc.sql("select " + COLUMNS + " from cc_signing_key where key_id = ?")
+                .params(keyId)
+                .query(MAPPER)
+                .optional();
+    }
+
     public List<SigningKeyRecord> findAll() {
-        return jdbc.sql("select " + COLUMNS + " from cc_signing_key order by created_at")
+        return jdbc.sql("select " + COLUMNS + " from cc_signing_key order by created_at, key_id")
                 .query(MAPPER)
                 .list();
     }
@@ -57,6 +68,15 @@ public class SigningKeyStore {
                 values (?, ?, ?, ?, 'ACTIVE', ?)
                 """)
                 .params(keyId, algorithm, publicKey, privateKeyEnc, Timestamp.from(createdAt))
+                .update();
+    }
+
+    public int retire(String keyId, String reason, Instant retiredAt) {
+        return jdbc.sql("""
+                        update cc_signing_key set status = 'RETIRED', retired_at = ?, retired_reason = ?
+                        where key_id = ? and status = 'ACTIVE'
+                        """)
+                .params(Timestamp.from(retiredAt), reason, keyId)
                 .update();
     }
 
