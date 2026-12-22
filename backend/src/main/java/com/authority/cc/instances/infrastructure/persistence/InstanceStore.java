@@ -53,6 +53,10 @@ public class InstanceStore {
             instantOrNull(rs, "revoked_at"),
             rs.getString("revoked_reason"));
 
+    private static final String INSTALLATION_COLUMNS =
+            "id, instance_id, machine_fingerprint, public_key, app_version, platform, hostname, status,"
+                    + " enrolled_at, last_seen_at, last_health, last_clock_skew_ms, revoked_at, revoked_reason";
+
     private final JdbcClient jdbc;
 
     public InstanceStore(JdbcClient jdbc) {
@@ -207,14 +211,15 @@ public class InstanceStore {
     }
 
     public Optional<Installation> findInstallationById(UUID id) {
-        return jdbc.sql("select * from cc_installation where id = ?")
+        return jdbc.sql("select " + INSTALLATION_COLUMNS + " from cc_installation where id = ?")
                 .param(id)
                 .query(INSTALLATION_MAPPER)
                 .optional();
     }
 
     public List<Installation> listInstallationsByInstance(UUID instanceId) {
-        return jdbc.sql("select * from cc_installation where instance_id = ? order by enrolled_at desc")
+        return jdbc.sql("select " + INSTALLATION_COLUMNS
+                        + " from cc_installation where instance_id = ? order by enrolled_at desc")
                 .param(instanceId)
                 .query(INSTALLATION_MAPPER)
                 .list();

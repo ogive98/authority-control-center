@@ -27,7 +27,7 @@ public class SigningKeyService {
     /** Clé active, clé privée déchiffrée en mémoire le temps de la signature. */
     @Transactional
     public synchronized SigningKeyRecord current() {
-        SigningKeyRecord stored = store.findActive().orElseGet(this::generateAndStore);
+        SigningKeyRecord stored = activeOrGenerated();
         if (stored.privateKey() != null) {
             return stored;
         }
@@ -43,9 +43,15 @@ public class SigningKeyService {
                 stored.retiredReason());
     }
 
-    public PublicKeyInfo publicKeyInfo() {
-        SigningKeyRecord key = current();
+    /** Clé publique active, sans déchiffrement de la clé privée. */
+    @Transactional
+    public synchronized PublicKeyInfo publicKeyInfo() {
+        SigningKeyRecord key = activeOrGenerated();
         return new PublicKeyInfo(key.algorithm(), key.keyId(), key.publicKey());
+    }
+
+    private SigningKeyRecord activeOrGenerated() {
+        return store.findActive().orElseGet(this::generateAndStore);
     }
 
     /** Toutes les clés publiques, y compris les clés retirées (vérification des documents déjà signés). */

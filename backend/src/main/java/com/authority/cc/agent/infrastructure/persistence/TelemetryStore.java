@@ -22,6 +22,9 @@ public class TelemetryStore {
     private static final TypeReference<List<Map<String, Object>>> LIST_TYPE = new TypeReference<>() {};
     private static final TypeReference<Map<String, Object>> MAP_TYPE = new TypeReference<>() {};
 
+    private static final String COLUMNS =
+            "installation_id, instance_id, app_version, health, components, metrics, collected_at, received_at, clock_skew_ms";
+
     private final JdbcClient jdbc;
     private final ObjectMapper json;
     private final RowMapper<TelemetrySnapshot> mapper;
@@ -107,16 +110,15 @@ public class TelemetryStore {
     }
 
     public Optional<TelemetrySnapshot> findByInstallation(UUID installationId) {
-        return jdbc.sql("select * from cc_installation_telemetry where installation_id = ?")
+        return jdbc.sql("select " + COLUMNS + " from cc_installation_telemetry where installation_id = ?")
                 .param(installationId)
                 .query(mapper)
                 .optional();
     }
 
     public List<TelemetrySnapshot> listByInstance(UUID instanceId) {
-        return jdbc.sql("""
-                select * from cc_installation_telemetry where instance_id = ? order by received_at desc
-                """)
+        return jdbc.sql("select " + COLUMNS
+                        + " from cc_installation_telemetry where instance_id = ? order by received_at desc")
                 .param(instanceId)
                 .query(mapper)
                 .list();

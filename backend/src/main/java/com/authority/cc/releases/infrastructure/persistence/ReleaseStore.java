@@ -23,6 +23,11 @@ public class ReleaseStore {
     private static final TypeReference<List<Artifact>> ARTIFACTS_TYPE = new TypeReference<>() {};
     private static final TypeReference<Map<String, Object>> MAP_TYPE = new TypeReference<>() {};
 
+    private static final String COLUMNS =
+            "id, operation_id, edition_code, version, channel, min_supported_version, notes, artifacts,"
+                    + " manifest_version, key_id, document, document_hash, status, published_at, published_by,"
+                    + " revoked_at, revoked_reason";
+
     private final JdbcClient jdbc;
     private final ObjectMapper json;
     private final RowMapper<ReleaseManifest> mapper;
@@ -99,7 +104,7 @@ public class ReleaseStore {
     }
 
     public Optional<ReleaseManifest> findById(UUID id) {
-        return jdbc.sql("select * from cc_release_manifest where id = ?")
+        return jdbc.sql("select " + COLUMNS + " from cc_release_manifest where id = ?")
                 .param(id)
                 .query(mapper)
                 .optional();
@@ -124,7 +129,7 @@ public class ReleaseStore {
             String version,
             String channel,
             String status) {
-        StringBuilder sql = new StringBuilder("select * from cc_release_manifest where 1 = 1");
+        StringBuilder sql = new StringBuilder("select " + COLUMNS + " from cc_release_manifest where 1 = 1");
         List<Object> params = new ArrayList<>();
         if (editionCode != null) {
             sql.append(" and (edition_code = ? or edition_code is null)");
@@ -162,8 +167,8 @@ public class ReleaseStore {
     }
 
     public Optional<ReleaseManifest> latestApplicable(String editionCode, String channel) {
-        return jdbc.sql("""
-                select * from cc_release_manifest
+        return jdbc.sql("select " + COLUMNS + """
+                 from cc_release_manifest
                 where status = 'PUBLISHED' and channel = ? and (edition_code = ? or edition_code is null)
                 order by published_at desc, id desc
                 limit 1

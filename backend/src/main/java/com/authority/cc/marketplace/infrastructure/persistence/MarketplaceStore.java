@@ -303,7 +303,10 @@ public class MarketplaceStore {
                 + " v.status as v_status, v.published_at as v_published_at, v.key_id as v_key_id,"
                 + " v.document_hash as v_document_hash, v.document::text as v_document, v.id as v_id"
                 + LISTING_FROM
-                + " join lateral (select * from cc_marketplace_version iv where iv.listing_id = l.id"
+                + " join lateral (select iv.id, iv.version, iv.min_app_version, iv.max_app_version,"
+                + " iv.artifact_name, iv.artifact_sha256, iv.artifact_size_bytes, iv.release_notes, iv.status,"
+                + " iv.published_at, iv.key_id, iv.document_hash, iv.document"
+                + " from cc_marketplace_version iv where iv.listing_id = l.id"
                 + " and iv.status = 'PUBLISHED' order by iv.published_at desc, iv.id desc limit 1) v on true"
                 + " where l.status = 'PUBLISHED' and p.status = 'ACTIVE'");
         java.util.List<Object> params = new java.util.ArrayList<>();

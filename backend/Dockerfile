@@ -12,4 +12,4 @@ RUN useradd --system --uid 10001 cc
 USER cc
 COPY --from=build /build/target/authority-control-center-backend-*.jar /app/app.jar
 EXPOSE 8081
-ENTRYPOINT ["java", "-jar", "/app/app.jar"]
+ENTRYPOINT ["java", "-XX:MaxRAMPercentage=75", "-jar", "/app/app.jar"]

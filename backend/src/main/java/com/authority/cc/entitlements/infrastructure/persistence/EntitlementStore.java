@@ -22,6 +22,11 @@ public class EntitlementStore {
 
     private static final TypeReference<Map<String, Object>> MAP_TYPE = new TypeReference<>() {};
 
+    private static final String COLUMNS =
+            "id, customer_id, instance_id, edition_code, status, effective_from, expires_at,"
+                    + " assignment_version, key_id, document, document_hash, assigned_by, assigned_at,"
+                    + " revoked_at, revoked_reason";
+
     private final JdbcClient jdbc;
     private final ObjectMapper json;
     private final RowMapper<EntitlementAssignment> mapper;
@@ -117,15 +122,15 @@ public class EntitlementStore {
     }
 
     public Optional<EntitlementAssignment> findById(UUID id) {
-        return jdbc.sql("select * from cc_entitlement_assignment where id = ?")
+        return jdbc.sql("select " + COLUMNS + " from cc_entitlement_assignment where id = ?")
                 .param(id)
                 .query(mapper)
                 .optional();
     }
 
     public Optional<EntitlementAssignment> findAssignedByInstance(UUID instanceId) {
-        return jdbc.sql("""
-                select * from cc_entitlement_assignment
+        return jdbc.sql("select " + COLUMNS + """
+                 from cc_entitlement_assignment
                 where instance_id = ? and status = 'ASSIGNED'
                 order by assignment_version desc limit 1
                 """)
@@ -145,7 +150,7 @@ public class EntitlementStore {
     }
 
     public List<EntitlementAssignment> list(Instant before, int limit, String editionCode, UUID instanceId) {
-        StringBuilder sql = new StringBuilder("select * from cc_entitlement_assignment where 1 = 1");
+        StringBuilder sql = new StringBuilder("select " + COLUMNS + " from cc_entitlement_assignment where 1 = 1");
         List<Object> params = new ArrayList<>();
         if (editionCode != null) {
             sql.append(" and edition_code = ?");

@@ -20,6 +20,7 @@ services:
 
   backend:
     build: ./backend
+    mem_limit: 1g
     environment:
       SERVER_ADDRESS: 0.0.0.0
       CC_DB_URL: jdbc:postgresql://db:5432/authority_cc

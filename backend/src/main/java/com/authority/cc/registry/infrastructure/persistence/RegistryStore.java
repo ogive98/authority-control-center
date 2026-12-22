@@ -15,6 +15,8 @@ import org.springframework.stereotype.Repository;
 @Repository
 public class RegistryStore {
 
+    private static final String GOVERNANCE_COLUMNS = "component_key, lifecycle, note, updated_at, updated_by";
+
     private final JdbcClient jdbc;
 
     public RegistryStore(JdbcClient jdbc) {
@@ -165,7 +167,7 @@ public class RegistryStore {
     }
 
     public Optional<GovernanceRecord> findGovernance(String key) {
-        return jdbc.sql("select * from cc_component_governance where component_key = ?")
+        return jdbc.sql("select " + GOVERNANCE_COLUMNS + " from cc_component_governance where component_key = ?")
                 .param(key)
                 .query((rs, rowNum) -> mapGovernance(rs))
                 .optional();
@@ -173,7 +175,7 @@ public class RegistryStore {
 
     public Map<String, GovernanceRecord> allGovernance() {
         Map<String, GovernanceRecord> out = new LinkedHashMap<>();
-        for (GovernanceRecord record : jdbc.sql("select * from cc_component_governance")
+        for (GovernanceRecord record : jdbc.sql("select " + GOVERNANCE_COLUMNS + " from cc_component_governance")
                 .query((rs, rowNum) -> mapGovernance(rs))
                 .list()) {
             out.put(record.key(), record);

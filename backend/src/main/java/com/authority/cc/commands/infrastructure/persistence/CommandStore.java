@@ -20,6 +20,15 @@ import tools.jackson.databind.ObjectMapper;
 public class CommandStore {
 
     private static final TypeReference<Map<String, Object>> MAP_TYPE = new TypeReference<>() {};
+    private static final String COLUMNS =
+            "id, operation_id, installation_id, instance_id, command_type, schema_version, issued_at,"
+                    + " expires_at, nonce, idempotency_key, parameters, policy_context, key_id, document,"
+                    + " document_hash, status, delivered_at, completed_at, result, created_by, created_at";
+    private static final String C_COLUMNS =
+            "c.id, c.operation_id, c.installation_id, c.instance_id, c.command_type, c.schema_version,"
+                    + " c.issued_at, c.expires_at, c.nonce, c.idempotency_key, c.parameters, c.policy_context,"
+                    + " c.key_id, c.document, c.document_hash, c.status, c.delivered_at, c.completed_at,"
+                    + " c.result, c.created_by, c.created_at";
 
     private final JdbcClient jdbc;
     private final ObjectMapper json;
@@ -104,7 +113,7 @@ public class CommandStore {
     }
 
     public Optional<Command> findById(UUID id) {
-        return jdbc.sql("select * from cc_command where id = ?").param(id).query(mapper).optional();
+        return jdbc.sql("select " + COLUMNS + " from cc_command where id = ?").param(id).query(mapper).optional();
     }
 
     public List<Command> list(
@@ -115,7 +124,7 @@ public class CommandStore {
             UUID installationId,
             String status) {
         StringBuilder sql = new StringBuilder(
-                "select c.* from cc_command c join cc_managed_instance i on i.id = c.instance_id where 1 = 1");
+                "select " + C_COLUMNS + " from cc_command c join cc_managed_instance i on i.id = c.instance_id where 1 = 1");
         List<Object> params = new ArrayList<>();
         if (editionCode != null) {
             sql.append(" and i.edition_code = ?");
@@ -163,8 +172,8 @@ public class CommandStore {
     }
 
     public List<Command> findDeliverable(UUID installationId, Instant now, int limit) {
-        return jdbc.sql("""
-                select * from cc_command
+        return jdbc.sql("select " + COLUMNS + """
+                 from cc_command
                 where installation_id = ? and status in ('ISSUED', 'DELIVERED') and expires_at > ?
                 order by issued_at, id limit ?
                 """)
