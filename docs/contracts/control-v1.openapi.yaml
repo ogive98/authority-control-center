@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: AUTHORITY PRO Control Center — Control API (draft Gate 1)
-  version: 0.9.0-draft
+  version: 0.10.0-draft
   description: >
     Contrat brouillon de la verticale pilote (gate 1). Endpoints agent et opérateur
     autour de la licence, des entitlements séparés, de l'enrôlement et du heartbeat.
@@ -33,6 +33,14 @@ info:
     sécurité et certification, manifeste de version signé Ed25519 (clés optionnelles
     nulles omises), catalogue opérateur, droits par client/instance/offre et
     catalogue agent filtré par édition, droits et compatibilité applicative.
+    L9.3 (CC-ADR-019) : Support & Customer Success — tickets (numérotation
+    SUP-AAAA-%06d) avec SLA dérivés par priorité (P1–P4), affectation, priorité,
+    commentaires, cycle de vie OPEN/IN_PROGRESS/WAITING_CUSTOMER/RESOLVED/CLOSED,
+    satisfaction unique, diagnostic en lecture seule des données déjà reçues
+    (télémétrie, registry) sous consentement temporaire (≤ 7 jours, révocable,
+    un seul actif par ticket/instance, audits SUPPORT_DIAGNOSTIC_VIEWED),
+    interventions déclarées, articles INTERNAL/CUSTOMER, historique client et
+    tableau de bord. Aucune donnée métier ERP, aucune session distante.
 servers:
   - url: /control/v1
 paths:
@@ -2564,6 +2572,531 @@ paths:
         '403': { $ref: '#/components/responses/Problem' }
         '404': { $ref: '#/components/responses/Problem' }
         '409': { $ref: '#/components/responses/Problem' }
+  /operator/support/overview:
+    get:
+      summary: Tableau de bord Support (lecture seule)
+      operationId: getSupportOverview
+      security:
+        - operatorSession: []
+      responses:
+        '200':
+          description: Synthèse Support
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/SupportOverview' }
+        '401': { $ref: '#/components/responses/Problem' }
+  /operator/support/incidents:
+    get:
+      summary: Tickets incidents ouverts (P1/P2 non résolus ni clôturés) paginés
+      operationId: listSupportIncidents
+      security:
+        - operatorSession: []
+      parameters:
+        - name: cursor
+          in: query
+          schema: { type: string }
+        - name: limit
+          in: query
+          schema: { type: integer, minimum: 1, maximum: 100, default: 50 }
+      responses:
+        '200':
+          description: Liste paginée de tickets
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/SupportTicketsPage' }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+  /operator/support/tickets:
+    get:
+      summary: Tickets Support paginés (createdAt décroissant)
+      operationId: listSupportTickets
+      security:
+        - operatorSession: []
+      parameters:
+        - name: status
+          in: query
+          schema: { type: string, enum: [OPEN, IN_PROGRESS, WAITING_CUSTOMER, RESOLVED, CLOSED] }
+        - name: priority
+          in: query
+          schema: { type: string, enum: [P1, P2, P3, P4] }
+        - name: customerId
+          in: query
+          schema: { type: string, format: uuid }
+        - name: instanceId
+          in: query
+          schema: { type: string, format: uuid }
+        - name: assignedTo
+          in: query
+          schema: { type: string, format: uuid }
+        - name: cursor
+          in: query
+          schema: { type: string }
+        - name: limit
+          in: query
+          schema: { type: integer, minimum: 1, maximum: 100, default: 50 }
+      responses:
+        '200':
+          description: Liste paginée de tickets
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/SupportTicketsPage' }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+    post:
+      summary: Crée un ticket Support (L1, idempotent via Idempotency-Key)
+      operationId: createSupportTicket
+      security:
+        - operatorSession: []
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+        - $ref: '#/components/parameters/StepUpCode'
+        - $ref: '#/components/parameters/CsrfToken'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/SupportCreateTicketRequest' }
+      responses:
+        '200':
+          description: Ticket créé (ou existant si rejeu du même Idempotency-Key)
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/SupportTicketDetail' }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
+  /operator/support/tickets/{id}:
+    get:
+      summary: Détail d'un ticket Support (événements, consentements, interventions)
+      operationId: getSupportTicket
+      security:
+        - operatorSession: []
+      parameters:
+        - $ref: '#/components/parameters/OperatorId'
+      responses:
+        '200':
+          description: Détail du ticket
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/SupportTicketDetail' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+  /operator/support/tickets/{id}/assign:
+    post:
+      summary: Assigne un ticket à un opérateur actif (L2)
+      operationId: assignSupportTicket
+      security:
+        - operatorSession: []
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+        - $ref: '#/components/parameters/StepUpCode'
+        - $ref: '#/components/parameters/CsrfToken'
+        - $ref: '#/components/parameters/OperatorId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/SupportAssignRequest' }
+      responses:
+        '200':
+          description: Ticket assigné
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/SupportTicketDetail' }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
+  /operator/support/tickets/{id}/priority:
+    post:
+      summary: Change la priorité et recalcule les échéances SLA (L2)
+      operationId: changeSupportTicketPriority
+      security:
+        - operatorSession: []
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+        - $ref: '#/components/parameters/StepUpCode'
+        - $ref: '#/components/parameters/CsrfToken'
+        - $ref: '#/components/parameters/OperatorId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/SupportPriorityRequest' }
+      responses:
+        '200':
+          description: Priorité modifiée
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/SupportTicketDetail' }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
+  /operator/support/tickets/{id}/comments:
+    post:
+      summary: Ajoute un commentaire au ticket (L1)
+      operationId: commentSupportTicket
+      security:
+        - operatorSession: []
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+        - $ref: '#/components/parameters/StepUpCode'
+        - $ref: '#/components/parameters/CsrfToken'
+        - $ref: '#/components/parameters/OperatorId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/SupportCommentRequest' }
+      responses:
+        '200':
+          description: Commentaire ajouté
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/SupportTicketDetail' }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
+  /operator/support/tickets/{id}/status:
+    post:
+      summary: Change le statut du ticket selon les transitions autorisées (L2)
+      operationId: changeSupportTicketStatus
+      security:
+        - operatorSession: []
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+        - $ref: '#/components/parameters/StepUpCode'
+        - $ref: '#/components/parameters/CsrfToken'
+        - $ref: '#/components/parameters/OperatorId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/SupportStatusRequest' }
+      responses:
+        '200':
+          description: Statut modifié
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/SupportTicketDetail' }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
+  /operator/support/tickets/{id}/satisfaction:
+    post:
+      summary: Enregistre la satisfaction du ticket (L1, unique)
+      operationId: recordSupportSatisfaction
+      security:
+        - operatorSession: []
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+        - $ref: '#/components/parameters/StepUpCode'
+        - $ref: '#/components/parameters/CsrfToken'
+        - $ref: '#/components/parameters/OperatorId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/SupportSatisfactionRequest' }
+      responses:
+        '200':
+          description: Satisfaction enregistrée
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/SupportTicketDetail' }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
+  /operator/support/tickets/{id}/diagnostics:
+    get:
+      summary: Diagnostic en lecture seule sous consentement actif (audité)
+      operationId: getSupportDiagnostics
+      description: >
+        Renvoie, pour chaque consentement de diagnostic ACTIVE et dans sa fenêtre
+        (≤ 7 jours), la télémétrie et/ou le registry déjà reçus pour l'instance
+        selon le périmètre. Chaque lecture est auditée SUPPORT_DIAGNOSTIC_VIEWED.
+      security:
+        - operatorSession: []
+      parameters:
+        - $ref: '#/components/parameters/OperatorId'
+      responses:
+        '200':
+          description: Diagnostic du ticket
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/SupportDiagnostics' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+  /operator/support/tickets/{id}/diagnostic-consents:
+    post:
+      summary: Accorde un consentement de diagnostic temporaire (L2, ≤ 7 jours)
+      operationId: grantSupportDiagnosticConsent
+      security:
+        - operatorSession: []
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+        - $ref: '#/components/parameters/StepUpCode'
+        - $ref: '#/components/parameters/CsrfToken'
+        - $ref: '#/components/parameters/OperatorId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/SupportConsentRequest' }
+      responses:
+        '200':
+          description: Consentement accordé
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/SupportConsent' }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
+  /operator/support/diagnostic-consents/{id}/revoke:
+    post:
+      summary: Révoque un consentement de diagnostic ACTIVE (L2)
+      operationId: revokeSupportDiagnosticConsent
+      security:
+        - operatorSession: []
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+        - $ref: '#/components/parameters/StepUpCode'
+        - $ref: '#/components/parameters/CsrfToken'
+        - $ref: '#/components/parameters/OperatorId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/SupportReasonRequest' }
+      responses:
+        '200':
+          description: Consentement révoqué
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/SupportConsent' }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
+  /operator/support/tickets/{id}/interventions:
+    post:
+      summary: Déclare une intervention PLANNED (L1)
+      operationId: createSupportIntervention
+      security:
+        - operatorSession: []
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+        - $ref: '#/components/parameters/StepUpCode'
+        - $ref: '#/components/parameters/CsrfToken'
+        - $ref: '#/components/parameters/OperatorId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/SupportInterventionRequest' }
+      responses:
+        '200':
+          description: Intervention créée
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/SupportIntervention' }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
+  /operator/support/interventions/{id}/complete:
+    post:
+      summary: Clôture une intervention PLANNED avec compte rendu (L2)
+      operationId: completeSupportIntervention
+      security:
+        - operatorSession: []
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+        - $ref: '#/components/parameters/StepUpCode'
+        - $ref: '#/components/parameters/CsrfToken'
+        - $ref: '#/components/parameters/OperatorId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/SupportCompleteInterventionRequest' }
+      responses:
+        '200':
+          description: Intervention clôturée
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/SupportIntervention' }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
+  /operator/support/interventions/{id}/cancel:
+    post:
+      summary: Annule une intervention PLANNED (L2)
+      operationId: cancelSupportIntervention
+      security:
+        - operatorSession: []
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+        - $ref: '#/components/parameters/StepUpCode'
+        - $ref: '#/components/parameters/CsrfToken'
+        - $ref: '#/components/parameters/OperatorId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/SupportReasonRequest' }
+      responses:
+        '200':
+          description: Intervention annulée
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/SupportIntervention' }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
+  /operator/support/customers/{customerId}/history:
+    get:
+      summary: Historique Support d'un client
+      operationId: getSupportCustomerHistory
+      security:
+        - operatorSession: []
+      parameters:
+        - name: customerId
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        '200':
+          description: Historique client
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/SupportCustomerHistory' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+  /operator/support/articles:
+    get:
+      summary: Articles de la base de connaissance paginés (createdAt décroissant)
+      operationId: listSupportArticles
+      security:
+        - operatorSession: []
+      parameters:
+        - name: audience
+          in: query
+          schema: { type: string, enum: [INTERNAL, CUSTOMER] }
+        - name: status
+          in: query
+          schema: { type: string, enum: [DRAFT, PUBLISHED, WITHDRAWN] }
+        - name: cursor
+          in: query
+          schema: { type: string }
+        - name: limit
+          in: query
+          schema: { type: integer, minimum: 1, maximum: 100, default: 50 }
+      responses:
+        '200':
+          description: Liste paginée d'articles
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/SupportArticlesPage' }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+    post:
+      summary: Crée un article DRAFT (L1)
+      operationId: createSupportArticle
+      security:
+        - operatorSession: []
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+        - $ref: '#/components/parameters/StepUpCode'
+        - $ref: '#/components/parameters/CsrfToken'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/SupportArticleRequest' }
+      responses:
+        '200':
+          description: Article créé
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/SupportArticle' }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
+  /operator/support/articles/{id}/publish:
+    post:
+      summary: Publie un article DRAFT (L2)
+      operationId: publishSupportArticle
+      security:
+        - operatorSession: []
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+        - $ref: '#/components/parameters/StepUpCode'
+        - $ref: '#/components/parameters/CsrfToken'
+        - $ref: '#/components/parameters/OperatorId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/SupportReasonRequest' }
+      responses:
+        '200':
+          description: Article publié
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/SupportArticle' }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
+  /operator/support/articles/{id}/withdraw:
+    post:
+      summary: Retire un article PUBLISHED (L2)
+      operationId: withdrawSupportArticle
+      security:
+        - operatorSession: []
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+        - $ref: '#/components/parameters/StepUpCode'
+        - $ref: '#/components/parameters/CsrfToken'
+        - $ref: '#/components/parameters/OperatorId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/SupportReasonRequest' }
+      responses:
+        '200':
+          description: Article retiré
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/SupportArticle' }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
 
 components:
   parameters:
@@ -4117,4 +4650,361 @@ components:
         instanceId: { type: string, format: uuid, nullable: true }
         planId: { type: string, format: uuid, nullable: true }
         expiresAt: { type: string, nullable: true, description: Instant ISO-8601 strictement futur }
+        reason: { type: string, minLength: 8, maxLength: 500 }
+    SupportTicketsPage:
+      type: object
+      required: [items]
+      properties:
+        items:
+          type: array
+          items: { $ref: '#/components/schemas/SupportTicket' }
+        nextCursor: { type: string, nullable: true }
+    SupportTicket:
+      type: object
+      required: [id, number, customerId, customerName, subject, description, category, priority, status, slaResponseDueAt, slaResolutionDueAt, createdAt, createdBy, updatedAt, slaResponseState, slaResolutionState, slaState]
+      properties:
+        id: { type: string, format: uuid }
+        number: { type: string, pattern: '^SUP-[0-9]{4}-[0-9]{6}$' }
+        customerId: { type: string, format: uuid }
+        customerName: { type: string }
+        instanceId: { type: string, format: uuid, nullable: true }
+        instanceName: { type: string, nullable: true }
+        subject: { type: string, maxLength: 160 }
+        description: { type: string, maxLength: 4000 }
+        category: { type: string, enum: [INCIDENT, REQUEST, QUESTION, CHANGE] }
+        priority: { type: string, enum: [P1, P2, P3, P4] }
+        status: { type: string, enum: [OPEN, IN_PROGRESS, WAITING_CUSTOMER, RESOLVED, CLOSED] }
+        assignedTo: { type: string, format: uuid, nullable: true }
+        assignedToName: { type: string, nullable: true }
+        slaResponseDueAt: { type: string, format: date-time }
+        slaResolutionDueAt: { type: string, format: date-time }
+        firstResponseAt: { type: string, format: date-time, nullable: true }
+        resolvedAt: { type: string, format: date-time, nullable: true }
+        closedAt: { type: string, format: date-time, nullable: true }
+        resolutionSummary: { type: string, nullable: true }
+        satisfactionScore: { type: integer, minimum: 1, maximum: 5, nullable: true }
+        satisfactionComment: { type: string, nullable: true }
+        satisfactionAt: { type: string, format: date-time, nullable: true }
+        createdAt: { type: string, format: date-time }
+        createdBy: { type: string, format: uuid }
+        updatedAt: { type: string, format: date-time }
+        slaResponseState: { type: string, enum: [PENDING, OVERDUE, MET, BREACHED] }
+        slaResolutionState: { type: string, enum: [PENDING, OVERDUE, MET, BREACHED] }
+        slaState: { type: string, enum: [ON_TRACK, MET, OVERDUE, BREACHED, CLOSED] }
+    SupportTicketEvent:
+      type: object
+      required: [id, eventType, actorType, occurredAt]
+      properties:
+        id: { type: string, format: uuid }
+        eventType: { type: string, enum: [CREATED, ASSIGNED, COMMENT, FIRST_RESPONSE, STATUS_CHANGED, PRIORITY_CHANGED, SATISFACTION_RECORDED, DIAGNOSTIC_CONSENT_GRANTED, DIAGNOSTIC_CONSENT_REVOKED, INTERVENTION_CREATED, INTERVENTION_COMPLETED, INTERVENTION_CANCELLED] }
+        actorType: { type: string, enum: [OPERATOR, SYSTEM] }
+        actorId: { type: string, format: uuid, nullable: true }
+        body: { type: string, nullable: true }
+        metadata: { type: object, nullable: true }
+        occurredAt: { type: string, format: date-time }
+    SupportConsent:
+      type: object
+      required: [id, ticketId, customerId, instanceId, instanceName, scope, reason, validFrom, validUntil, status, active, grantedAt, grantedBy]
+      properties:
+        id: { type: string, format: uuid }
+        ticketId: { type: string, format: uuid }
+        customerId: { type: string, format: uuid }
+        instanceId: { type: string, format: uuid }
+        instanceName: { type: string }
+        scope: { type: string, enum: [TELEMETRY, REGISTRY, ALL] }
+        reason: { type: string, minLength: 8, maxLength: 500 }
+        validFrom: { type: string, format: date-time }
+        validUntil: { type: string, format: date-time }
+        status: { type: string, enum: [ACTIVE, REVOKED] }
+        active: { type: boolean }
+        grantedAt: { type: string, format: date-time }
+        grantedBy: { type: string, format: uuid }
+        revokedAt: { type: string, format: date-time, nullable: true }
+        revokedReason: { type: string, nullable: true }
+    SupportIntervention:
+      type: object
+      required: [id, ticketId, ticketNumber, kind, summary, status, startedAt, createdAt, createdBy]
+      properties:
+        id: { type: string, format: uuid }
+        ticketId: { type: string, format: uuid }
+        ticketNumber: { type: string }
+        instanceId: { type: string, format: uuid, nullable: true }
+        instanceName: { type: string, nullable: true }
+        kind: { type: string, enum: [REMOTE_SESSION, ON_SITE, GUIDANCE, CONFIGURATION] }
+        summary: { type: string, minLength: 8, maxLength: 500 }
+        report: { type: string, nullable: true }
+        status: { type: string, enum: [PLANNED, COMPLETED, CANCELLED] }
+        startedAt: { type: string, format: date-time }
+        endedAt: { type: string, format: date-time, nullable: true }
+        createdAt: { type: string, format: date-time }
+        createdBy: { type: string, format: uuid }
+        completedAt: { type: string, format: date-time, nullable: true }
+        completedBy: { type: string, format: uuid, nullable: true }
+        cancelledAt: { type: string, format: date-time, nullable: true }
+        cancelledReason: { type: string, nullable: true }
+    SupportTicketDetail:
+      type: object
+      required: [ticket, events, consents, interventions]
+      properties:
+        ticket: { $ref: '#/components/schemas/SupportTicket' }
+        events:
+          type: array
+          items: { $ref: '#/components/schemas/SupportTicketEvent' }
+        consents:
+          type: array
+          items: { $ref: '#/components/schemas/SupportConsent' }
+        interventions:
+          type: array
+          items: { $ref: '#/components/schemas/SupportIntervention' }
+    SupportTelemetry:
+      type: object
+      required: [installationId, appVersion, health, collectedAt, receivedAt]
+      properties:
+        installationId: { type: string, format: uuid }
+        appVersion: { type: string }
+        health: { type: string }
+        components: { type: object, nullable: true }
+        metrics: { type: object, nullable: true }
+        collectedAt: { type: string, format: date-time }
+        receivedAt: { type: string, format: date-time }
+        clockSkewMs: { type: integer, format: int64, nullable: true }
+    SupportRegistryComponent:
+      type: object
+      required: [key, version]
+      properties:
+        key: { type: string }
+        version: { type: string }
+    SupportRegistrySnapshot:
+      type: object
+      required: [installationId, collectedAt, receivedAt, components]
+      properties:
+        installationId: { type: string, format: uuid }
+        collectedAt: { type: string, format: date-time }
+        receivedAt: { type: string, format: date-time }
+        components:
+          type: array
+          items: { $ref: '#/components/schemas/SupportRegistryComponent' }
+    SupportDiagnosticsConsent:
+      type: object
+      required: [consentId, instanceId, instanceName, scope, validFrom, validUntil, telemetry, registry]
+      properties:
+        consentId: { type: string, format: uuid }
+        instanceId: { type: string, format: uuid }
+        instanceName: { type: string }
+        scope: { type: string, enum: [TELEMETRY, REGISTRY, ALL] }
+        validFrom: { type: string, format: date-time }
+        validUntil: { type: string, format: date-time }
+        telemetry:
+          type: array
+          items: { $ref: '#/components/schemas/SupportTelemetry' }
+        registry:
+          type: array
+          items: { $ref: '#/components/schemas/SupportRegistrySnapshot' }
+    SupportDiagnostics:
+      type: object
+      required: [ticketId, generatedAt, consents]
+      properties:
+        ticketId: { type: string, format: uuid }
+        generatedAt: { type: string, format: date-time }
+        consents:
+          type: array
+          items: { $ref: '#/components/schemas/SupportDiagnosticsConsent' }
+    SupportArticle:
+      type: object
+      required: [id, slug, title, body, audience, status, createdAt, createdBy]
+      properties:
+        id: { type: string, format: uuid }
+        slug: { type: string, pattern: '^[a-z][a-z0-9-]{1,59}$' }
+        title: { type: string, maxLength: 160 }
+        body: { type: string, maxLength: 10000 }
+        audience: { type: string, enum: [INTERNAL, CUSTOMER] }
+        status: { type: string, enum: [DRAFT, PUBLISHED, WITHDRAWN] }
+        createdAt: { type: string, format: date-time }
+        createdBy: { type: string, format: uuid }
+        publishedAt: { type: string, format: date-time, nullable: true }
+        withdrawnAt: { type: string, format: date-time, nullable: true }
+        withdrawnReason: { type: string, nullable: true }
+    SupportArticlesPage:
+      type: object
+      required: [items]
+      properties:
+        items:
+          type: array
+          items: { $ref: '#/components/schemas/SupportArticle' }
+        nextCursor: { type: string, nullable: true }
+    SupportCustomerSummary:
+      type: object
+      required: [id, name, status]
+      properties:
+        id: { type: string, format: uuid }
+        name: { type: string }
+        status: { type: string }
+    SupportSatisfactionSummary:
+      type: object
+      required: [responses, averageScore]
+      properties:
+        responses: { type: integer }
+        averageScore: { type: number, nullable: true }
+    SupportCustomerHistory:
+      type: object
+      required: [customer, generatedAt, ticketsTotal, openTickets, openIncidents, activeConsents, satisfaction, recentTickets, recentInterventions, publishedArticles]
+      properties:
+        customer: { $ref: '#/components/schemas/SupportCustomerSummary' }
+        generatedAt: { type: string, format: date-time }
+        ticketsTotal: { type: integer }
+        openTickets: { type: integer }
+        openIncidents: { type: integer }
+        activeConsents: { type: integer }
+        satisfaction: { $ref: '#/components/schemas/SupportSatisfactionSummary' }
+        recentTickets:
+          type: array
+          items: { $ref: '#/components/schemas/SupportTicket' }
+        recentInterventions:
+          type: array
+          items: { $ref: '#/components/schemas/SupportIntervention' }
+        publishedArticles:
+          type: array
+          items: { $ref: '#/components/schemas/SupportArticle' }
+    SupportTicketsSummary:
+      type: object
+      required: [total, open, unassigned, openIncidents, resolvedLast30Days, byStatus, byPriority, byCategory]
+      properties:
+        total: { type: integer }
+        open: { type: integer }
+        unassigned: { type: integer }
+        openIncidents: { type: integer }
+        resolvedLast30Days: { type: integer }
+        byStatus: { type: object, additionalProperties: { type: integer } }
+        byPriority: { type: object, additionalProperties: { type: integer } }
+        byCategory: { type: object, additionalProperties: { type: integer } }
+    SupportSlaSummary:
+      type: object
+      required: [breached, responseBreached, resolutionBreached, averageFirstResponseSeconds, averageResolutionSeconds]
+      properties:
+        breached: { type: integer }
+        responseBreached: { type: integer }
+        resolutionBreached: { type: integer }
+        averageFirstResponseSeconds: { type: number, nullable: true }
+        averageResolutionSeconds: { type: number, nullable: true }
+    SupportDiagnosticsSummary:
+      type: object
+      required: [activeConsents, totalConsents]
+      properties:
+        activeConsents: { type: integer }
+        totalConsents: { type: integer }
+    SupportInterventionsSummary:
+      type: object
+      required: [total, byStatus]
+      properties:
+        total: { type: integer }
+        byStatus: { type: object, additionalProperties: { type: integer } }
+    SupportArticlesSummary:
+      type: object
+      required: [total, byStatus]
+      properties:
+        total: { type: integer }
+        byStatus: { type: object, additionalProperties: { type: integer } }
+    SupportMonthlyPoint:
+      type: object
+      required: [month, created, resolved, closed]
+      properties:
+        month: { type: string, pattern: '^[0-9]{4}-[0-9]{2}$' }
+        created: { type: integer }
+        resolved: { type: integer }
+        closed: { type: integer }
+    SupportOverview:
+      type: object
+      required: [generatedAt, tickets, sla, satisfaction, diagnostics, interventions, articles, monthly]
+      properties:
+        generatedAt: { type: string, format: date-time }
+        tickets: { $ref: '#/components/schemas/SupportTicketsSummary' }
+        sla: { $ref: '#/components/schemas/SupportSlaSummary' }
+        satisfaction: { $ref: '#/components/schemas/SupportSatisfactionSummary' }
+        diagnostics: { $ref: '#/components/schemas/SupportDiagnosticsSummary' }
+        interventions: { $ref: '#/components/schemas/SupportInterventionsSummary' }
+        articles: { $ref: '#/components/schemas/SupportArticlesSummary' }
+        monthly:
+          type: array
+          items: { $ref: '#/components/schemas/SupportMonthlyPoint' }
+    SupportCreateTicketRequest:
+      type: object
+      required: [customerId, subject, description, category, priority, reason]
+      properties:
+        customerId: { type: string, format: uuid }
+        instanceId: { type: string, format: uuid, nullable: true }
+        subject: { type: string, minLength: 3, maxLength: 160 }
+        description: { type: string, minLength: 10, maxLength: 4000 }
+        category: { type: string, enum: [INCIDENT, REQUEST, QUESTION, CHANGE] }
+        priority: { type: string, enum: [P1, P2, P3, P4] }
+        reason: { type: string, minLength: 8, maxLength: 500 }
+    SupportAssignRequest:
+      type: object
+      required: [assigneeId, reason]
+      properties:
+        assigneeId: { type: string, format: uuid }
+        reason: { type: string, minLength: 8, maxLength: 500 }
+    SupportPriorityRequest:
+      type: object
+      required: [priority, reason]
+      properties:
+        priority: { type: string, enum: [P1, P2, P3, P4] }
+        reason: { type: string, minLength: 8, maxLength: 500 }
+    SupportCommentRequest:
+      type: object
+      required: [body, reason]
+      properties:
+        body: { type: string, minLength: 1, maxLength: 4000 }
+        customerVisible: { type: boolean, nullable: true }
+        reason: { type: string, minLength: 8, maxLength: 500 }
+    SupportStatusRequest:
+      type: object
+      required: [status, reason]
+      properties:
+        status: { type: string, enum: [OPEN, IN_PROGRESS, WAITING_CUSTOMER, RESOLVED, CLOSED] }
+        resolutionSummary: { type: string, minLength: 8, maxLength: 1000, nullable: true }
+        reason: { type: string, minLength: 8, maxLength: 500 }
+    SupportSatisfactionRequest:
+      type: object
+      required: [score, reason]
+      properties:
+        score: { type: integer, minimum: 1, maximum: 5 }
+        comment: { type: string, maxLength: 1000, nullable: true }
+        reason: { type: string, minLength: 8, maxLength: 500 }
+    SupportConsentRequest:
+      type: object
+      required: [instanceId, scope, validUntil, reason]
+      properties:
+        instanceId: { type: string, format: uuid }
+        scope: { type: string, enum: [TELEMETRY, REGISTRY, ALL] }
+        validUntil: { type: string, description: 'Instant ISO-8601 futur, au plus 7 jours après l''accord' }
+        reason: { type: string, minLength: 8, maxLength: 500 }
+    SupportInterventionRequest:
+      type: object
+      required: [kind, summary, reason]
+      properties:
+        kind: { type: string, enum: [REMOTE_SESSION, ON_SITE, GUIDANCE, CONFIGURATION] }
+        instanceId: { type: string, format: uuid, nullable: true }
+        summary: { type: string, minLength: 8, maxLength: 500 }
+        startedAt: { type: string, nullable: true, description: Instant ISO-8601 non futur optionnel }
+        reason: { type: string, minLength: 8, maxLength: 500 }
+    SupportCompleteInterventionRequest:
+      type: object
+      required: [report, reason]
+      properties:
+        report: { type: string, minLength: 8, maxLength: 2000 }
+        endedAt: { type: string, nullable: true, description: Instant ISO-8601 optionnel, après le début et non futur }
+        reason: { type: string, minLength: 8, maxLength: 500 }
+    SupportArticleRequest:
+      type: object
+      required: [slug, title, body, audience, reason]
+      properties:
+        slug: { type: string, maxLength: 60 }
+        title: { type: string, minLength: 3, maxLength: 160 }
+        body: { type: string, minLength: 8, maxLength: 10000 }
+        audience: { type: string, enum: [INTERNAL, CUSTOMER] }
+        reason: { type: string, minLength: 8, maxLength: 500 }
+    SupportReasonRequest:
+      type: object
+      required: [reason]
+      properties:
         reason: { type: string, minLength: 8, maxLength: 500 }

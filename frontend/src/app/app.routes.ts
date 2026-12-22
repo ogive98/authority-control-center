@@ -16,6 +16,7 @@ import { OperatorsPage } from './pages/operators-page';
 import { RegistryPage } from './pages/registry-page';
 import { ReleasesPage } from './pages/releases-page';
 import { ShellPage } from './pages/shell-page';
+import { SupportPage } from './pages/support-page';
 import { SupervisionPage } from './pages/supervision-page';
 
 export const routes: Routes = [
@@ -37,6 +38,7 @@ export const routes: Routes = [
       { path: 'releases', component: ReleasesPage },
       { path: 'facturation', component: BillingPage },
       { path: 'marketplace', component: MarketplacePage },
+      { path: 'support', component: SupportPage },
       { path: 'audit', component: AuditPage },
       { path: 'editions', component: EditionsPage },
       { path: 'change-password', component: ChangePasswordPage },

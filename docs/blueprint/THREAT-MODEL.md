@@ -61,6 +61,7 @@ Hypothèses : le poste opérateur n'est pas de confiance ; l'instance cliente pe
 | T-26 | Réécriture de l'audit par le compte applicatif (Tampering) | Injection SQL, compte propriétaire ou superutilisateur | Rôle applicatif sans droit de modification sur l'audit, garde-fou de démarrage en production, vérification hors ligne de la chaîne (CC-ADR-016) | faible pour le compte applicatif ; un superutilisateur peut altérer, de façon détectable |
 | T-27 | Usurpation d'adresse IP derrière proxy (Spoofing) | En-tête `X-Forwarded-For` forgé, limitation contournée | Interprétation des en-têtes transférés uniquement derrière le proxy, limitation par IP avant hachage (CC-ADR-016) | faible |
 | T-28 | Distribution d'une extension Marketplace non maîtrisée ou non autorisée (Tampering/Elevation) | Fiche ou version publiée sans contrôle, artefact substitué, droit accordé à tort | Revue de sécurité et certification obligatoires et définitives avant publication ; manifeste signé Ed25519 avec empreinte SHA-256 de l'artefact ; aucun binaire hébergé ni exécuté par le CC ; catalogue agent limité aux droits `ACTIVE` non expirés et à l'édition, pull audité (`MARKETPLACE_PULLED`) ; mutations opérateur en step-up + motif + idempotence + audit (CC-ADR-018) | faible |
+| T-29 | Accès diagnostique abusif aux données d'une instance via le support (Information disclosure/Elevation) | Consentement permanent ou implicite, lecture de données ERP, accès non tracé | Consentement explicite par ticket et instance, fenêtre ≤ 7 jours, révocable, un seul actif par couple ; lecture seule des données **déjà reçues** (télémétrie, registry), jamais des bases métier ; expiration et révocation dérivées à la lecture ; chaque lecture auditée (`SUPPORT_DIAGNOSTIC_VIEWED`) ; consentement accordé/révoqué en step-up + motif + idempotence + audit ; aucune session distante ni commande (CC-ADR-019) | faible |
 
 ## 4. Contrôles transverses (synthèse)
 
@@ -77,4 +78,4 @@ La revue est consignée dans [`../hardening/SECURITY-REVIEW.md`](../hardening/SE
 
 ## 6. Hors périmètre / différé
 
-Impersonation, OIDC, multi-opérateurs, commandes distantes actives, IA — traités dans les phases dédiées (le Marketplace L9.2 est livré par CC-ADR-018, cf. T-28). Toute activation de commande active exige la validation complète du Gate 5.
+Impersonation, OIDC, multi-opérateurs, commandes distantes actives, IA — traités dans les phases dédiées (le Marketplace L9.2 est livré par CC-ADR-018, cf. T-28, et le Support L9.3 par CC-ADR-019, cf. T-29, avec diagnostic en lecture seule sous consentement temporaire et aucune session distante). Toute activation de commande active exige la validation complète du Gate 5.

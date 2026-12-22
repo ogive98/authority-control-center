@@ -32,6 +32,7 @@ class ArchitectureTest {
                         "com.authority.cc.supervision.domain..",
                         "com.authority.cc.billing.domain..",
                         "com.authority.cc.marketplace.domain..",
+                        "com.authority.cc.support.domain..",
                         "com.authority.cc.shared.crypto..",
                         "com.authority.cc.shared.audit.AuditHasher",
                         "com.authority.cc.shared.audit.AuditChainVerifier")

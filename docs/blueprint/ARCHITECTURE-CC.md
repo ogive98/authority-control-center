@@ -49,7 +49,9 @@ Un seul déployable Spring Boot, packages fermés par module (ArchUnit), layout 
 | `registry`, `releases` | Gouvernance par contrat (déclaration agent fermée, qualification de cycle de vie, manifestes de release signés, pull agent) — sans exécution de déploiement distant | livré en L7 (CC-ADR-013) | livré |
 | `supervision` | Observabilité en lecture seule : états de connexion dérivés, activité commandes (débit, latence, taux d'échec, 7 jours), historique d'opérations, alertes calculées — aucune écriture, aucune table propre | vue dérivée (aucune entité) | livré en L8 (CC-ADR-014) |
 | `billing` | Facturation commerciale du Control Center : offres et tarifs, abonnements, factures (brouillon → émise → payée/annulée), encaissements manuels, tableau de bord MRR/ARR/encours — domaine autonome séparé du métier ERP (DEC-014), sans connecteur de paiement ni donnée comptable client | `billing_plan`, `billing_subscription`, `billing_invoice`, `billing_payment` | livré en L9.1 (CC-ADR-015, hors pilote) |
-| `notifications`, `alerts`, `support`, `ai` | Capacités du pack hors pilote ; AI Gateway non retenu dans le CC (évaluation DEC-013, moteur Runtime ADR-0033) ; marketplace/support non commencés | — | différé |
+| `notifications`, `alerts`, `ai` | Capacités du pack hors pilote ; AI Gateway non retenu dans le CC (évaluation DEC-013, moteur Runtime ADR-0033) | — | différé |
+| `marketplace` | Marketplace du Control Center : éditeurs, fiches, versions semver revues et certifiées, manifestes signés Ed25519, catalogue opérateur, droits par client/instance, pull agent filtré | `marketplace_publisher`, `marketplace_listing`, `marketplace_version`, `marketplace_grant` | livré en L9.2 (CC-ADR-018, hors pilote) |
+| `support` | Support & Customer Success : tickets et SLA dérivés, affectation/commentaires/statuts/satisfaction, diagnostic sous consentement temporaire (lecture seule télémétrie/registry déjà reçus), interventions déclarées, documentation, historique client, tableau de bord | `support_ticket`, `support_ticket_event`, `support_diagnostic_consent`, `support_intervention`, `support_article` | livré en L9.3 (CC-ADR-019, hors pilote) |
 
 ### Flux principaux (pilote)
 
@@ -69,6 +71,7 @@ Un seul déployable Spring Boot, packages fermés par module (ArchUnit), layout 
 | Clés privées de signature, secrets MFA, clés de secours | CC | chiffrés/en coffre ; jamais en logs/exports |
 | Données commerciales / facturation du Control Center (offres, abonnements, factures, encaissements manuels) | **CC** (base admin dédiée, V7) | lecture/écriture via le module `billing` ; domaine séparé du métier ERP (DEC-014), aucune donnée comptable cliente, aucun connecteur de paiement (CC-ADR-015) |
 | Catalogue Marketplace du Control Center (éditeurs, fiches, versions certifiées, manifestes signés, droits) | **CC** (base admin dédiée, V10) | lecture/écriture via le module `marketplace` ; aucun binaire hébergé, aucune exécution ni installation distante ; pull agent filtré par édition et droit (CC-ADR-018) |
+| Support du Control Center (tickets, événements, consentements de diagnostic, interventions, documentation) | **CC** (base admin dédiée, V11) | lecture/écriture via le module `support` ; consentement temporaire ≤ 7 jours pour lire en lecture seule télémétrie et registry **déjà reçus** ; aucune donnée ERP, aucune session distante, aucune base client (CC-ADR-019) |
 | Données comptables / ERP des clients | **Runtime AUTHORITY PRO** (ou ERP client) | **jamais** |
 
 ## 4. Stack et exigences techniques

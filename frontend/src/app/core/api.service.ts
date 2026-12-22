@@ -1350,6 +1350,180 @@ export class ControlApi {
   revokeMarketplaceGrant(id: string, reason: string, stepUp: string, idempotencyKey: string) {
     return this.post<MarketplaceGrant>(`/marketplace/grants/${id}/revoke`, { reason }, { stepUp, idempotencyKey });
   }
+
+  getSupportOverview(): Observable<SupportOverview> {
+    return this.get<SupportOverview>('/support/overview');
+  }
+
+  listSupportTickets(
+    filters: { status?: string | null; priority?: string | null; customerId?: string | null; instanceId?: string | null } = {},
+    cursor?: string | null,
+    limit = 50,
+  ): Observable<SupportPage<SupportTicket>> {
+    return this.get<SupportPage<SupportTicket>>('/support/tickets', {
+      status: filters.status ?? null,
+      priority: filters.priority ?? null,
+      customerId: filters.customerId ?? null,
+      instanceId: filters.instanceId ?? null,
+      cursor,
+      limit,
+    });
+  }
+
+  listSupportIncidents(cursor?: string | null, limit = 50): Observable<SupportPage<SupportTicket>> {
+    return this.get<SupportPage<SupportTicket>>('/support/incidents', { cursor, limit });
+  }
+
+  getSupportTicket(id: string): Observable<SupportTicketDetail> {
+    return this.get<SupportTicketDetail>(`/support/tickets/${id}`);
+  }
+
+  createSupportTicket(
+    body: {
+      customerId: string;
+      instanceId?: string | null;
+      subject: string;
+      description: string;
+      category: string;
+      priority: string;
+      reason: string;
+    },
+    stepUp: string,
+    idempotencyKey: string,
+  ): Observable<SupportTicketDetail> {
+    return this.post<SupportTicketDetail>('/support/tickets', body, { stepUp, idempotencyKey });
+  }
+
+  assignSupportTicket(id: string, assigneeId: string, reason: string, stepUp: string, idempotencyKey: string) {
+    return this.post<SupportTicketDetail>(`/support/tickets/${id}/assign`, { assigneeId, reason }, { stepUp, idempotencyKey });
+  }
+
+  changeSupportTicketPriority(id: string, priority: string, reason: string, stepUp: string, idempotencyKey: string) {
+    return this.post<SupportTicketDetail>(`/support/tickets/${id}/priority`, { priority, reason }, { stepUp, idempotencyKey });
+  }
+
+  commentSupportTicket(
+    id: string,
+    body: string,
+    customerVisible: boolean,
+    reason: string,
+    stepUp: string,
+    idempotencyKey: string,
+  ) {
+    return this.post<SupportTicketDetail>(
+      `/support/tickets/${id}/comments`,
+      { body, customerVisible, reason },
+      { stepUp, idempotencyKey },
+    );
+  }
+
+  changeSupportTicketStatus(
+    id: string,
+    status: string,
+    resolutionSummary: string | null,
+    reason: string,
+    stepUp: string,
+    idempotencyKey: string,
+  ) {
+    return this.post<SupportTicketDetail>(
+      `/support/tickets/${id}/status`,
+      { status, resolutionSummary, reason },
+      { stepUp, idempotencyKey },
+    );
+  }
+
+  recordSupportSatisfaction(
+    id: string,
+    score: number,
+    comment: string | null,
+    reason: string,
+    stepUp: string,
+    idempotencyKey: string,
+  ) {
+    return this.post<SupportTicketDetail>(
+      `/support/tickets/${id}/satisfaction`,
+      { score, comment, reason },
+      { stepUp, idempotencyKey },
+    );
+  }
+
+  getSupportDiagnostics(ticketId: string): Observable<SupportDiagnostics> {
+    return this.get<SupportDiagnostics>(`/support/tickets/${ticketId}/diagnostics`);
+  }
+
+  grantSupportConsent(
+    ticketId: string,
+    body: { instanceId: string; scope: string; validUntil: string; reason: string },
+    stepUp: string,
+    idempotencyKey: string,
+  ): Observable<SupportConsent> {
+    return this.post<SupportConsent>(`/support/tickets/${ticketId}/diagnostic-consents`, body, { stepUp, idempotencyKey });
+  }
+
+  revokeSupportConsent(id: string, reason: string, stepUp: string, idempotencyKey: string): Observable<SupportConsent> {
+    return this.post<SupportConsent>(`/support/diagnostic-consents/${id}/revoke`, { reason }, { stepUp, idempotencyKey });
+  }
+
+  createSupportIntervention(
+    ticketId: string,
+    body: { kind: string; instanceId?: string | null; summary: string; startedAt?: string | null; reason: string },
+    stepUp: string,
+    idempotencyKey: string,
+  ): Observable<SupportIntervention> {
+    return this.post<SupportIntervention>(`/support/tickets/${ticketId}/interventions`, body, { stepUp, idempotencyKey });
+  }
+
+  completeSupportIntervention(
+    id: string,
+    report: string,
+    endedAt: string | null,
+    reason: string,
+    stepUp: string,
+    idempotencyKey: string,
+  ): Observable<SupportIntervention> {
+    return this.post<SupportIntervention>(
+      `/support/interventions/${id}/complete`,
+      { report, endedAt, reason },
+      { stepUp, idempotencyKey },
+    );
+  }
+
+  cancelSupportIntervention(id: string, reason: string, stepUp: string, idempotencyKey: string): Observable<SupportIntervention> {
+    return this.post<SupportIntervention>(`/support/interventions/${id}/cancel`, { reason }, { stepUp, idempotencyKey });
+  }
+
+  getSupportCustomerHistory(customerId: string): Observable<SupportCustomerHistory> {
+    return this.get<SupportCustomerHistory>(`/support/customers/${customerId}/history`);
+  }
+
+  listSupportArticles(
+    filters: { audience?: string | null; status?: string | null } = {},
+    cursor?: string | null,
+    limit = 50,
+  ): Observable<SupportPage<SupportArticle>> {
+    return this.get<SupportPage<SupportArticle>>('/support/articles', {
+      audience: filters.audience ?? null,
+      status: filters.status ?? null,
+      cursor,
+      limit,
+    });
+  }
+
+  createSupportArticle(
+    body: { slug: string; title: string; body: string; audience: string; reason: string },
+    stepUp: string,
+    idempotencyKey: string,
+  ): Observable<SupportArticle> {
+    return this.post<SupportArticle>('/support/articles', body, { stepUp, idempotencyKey });
+  }
+
+  publishSupportArticle(id: string, reason: string, stepUp: string, idempotencyKey: string): Observable<SupportArticle> {
+    return this.post<SupportArticle>(`/support/articles/${id}/publish`, { reason }, { stepUp, idempotencyKey });
+  }
+
+  withdrawSupportArticle(id: string, reason: string, stepUp: string, idempotencyKey: string): Observable<SupportArticle> {
+    return this.post<SupportArticle>(`/support/articles/${id}/withdraw`, { reason }, { stepUp, idempotencyKey });
+  }
 }
 
 export function newIdempotencyKey(): string {
@@ -1465,4 +1639,177 @@ export interface MarketplaceCatalogItem {
     documentHash: string;
     document?: unknown;
   };
+}
+
+export interface SupportPage<T> {
+  items: T[];
+  nextCursor?: string | null;
+}
+
+export interface SupportTicket {
+  id: string;
+  number: string;
+  customerId: string;
+  customerName: string;
+  instanceId?: string | null;
+  instanceName?: string | null;
+  subject: string;
+  description: string;
+  category: string;
+  priority: string;
+  status: string;
+  assignedTo?: string | null;
+  assignedToName?: string | null;
+  slaResponseDueAt: string;
+  slaResolutionDueAt: string;
+  firstResponseAt?: string | null;
+  resolvedAt?: string | null;
+  closedAt?: string | null;
+  resolutionSummary?: string | null;
+  satisfactionScore?: number | null;
+  satisfactionComment?: string | null;
+  satisfactionAt?: string | null;
+  createdAt: string;
+  createdBy: string;
+  updatedAt: string;
+  slaResponseState: string;
+  slaResolutionState: string;
+  slaState: string;
+}
+
+export interface SupportTicketEvent {
+  id: string;
+  eventType: string;
+  actorType: string;
+  actorId?: string | null;
+  body?: string | null;
+  metadata?: Record<string, unknown> | null;
+  occurredAt: string;
+}
+
+export interface SupportConsent {
+  id: string;
+  ticketId: string;
+  customerId: string;
+  instanceId: string;
+  instanceName?: string | null;
+  scope: string;
+  reason: string;
+  validFrom: string;
+  validUntil: string;
+  status: string;
+  active: boolean;
+  grantedAt: string;
+  grantedBy: string;
+  revokedAt?: string | null;
+  revokedReason?: string | null;
+}
+
+export interface SupportIntervention {
+  id: string;
+  ticketId: string;
+  ticketNumber: string;
+  instanceId?: string | null;
+  instanceName?: string | null;
+  kind: string;
+  summary: string;
+  report?: string | null;
+  status: string;
+  startedAt: string;
+  endedAt?: string | null;
+  createdAt: string;
+  createdBy: string;
+  completedAt?: string | null;
+  completedBy?: string | null;
+  cancelledAt?: string | null;
+  cancelledReason?: string | null;
+}
+
+export interface SupportTicketDetail {
+  ticket: SupportTicket;
+  events: SupportTicketEvent[];
+  consents: SupportConsent[];
+  interventions: SupportIntervention[];
+}
+
+export interface SupportDiagnostics {
+  ticketId: string;
+  generatedAt: string;
+  consents: {
+    consentId: string;
+    instanceId: string;
+    instanceName?: string | null;
+    scope: string;
+    validFrom: string;
+    validUntil: string;
+    telemetry: {
+      installationId: string;
+      appVersion: string;
+      health: string;
+      components?: unknown;
+      metrics?: unknown;
+      collectedAt: string;
+      receivedAt: string;
+      clockSkewMs?: number | null;
+    }[];
+    registry: {
+      installationId: string;
+      collectedAt: string;
+      receivedAt: string;
+      components: { key: string; version: string }[];
+    }[];
+  }[];
+}
+
+export interface SupportArticle {
+  id: string;
+  slug: string;
+  title: string;
+  body: string;
+  audience: string;
+  status: string;
+  createdAt: string;
+  createdBy: string;
+  publishedAt?: string | null;
+  withdrawnAt?: string | null;
+  withdrawnReason?: string | null;
+}
+
+export interface SupportOverview {
+  generatedAt: string;
+  tickets: {
+    total: number;
+    open: number;
+    unassigned: number;
+    openIncidents: number;
+    resolvedLast30Days: number;
+    byStatus: Record<string, number>;
+    byPriority: Record<string, number>;
+    byCategory: Record<string, number>;
+  };
+  sla: {
+    breached: number;
+    responseBreached: number;
+    resolutionBreached: number;
+    averageFirstResponseSeconds?: number | null;
+    averageResolutionSeconds?: number | null;
+  };
+  satisfaction: { responses: number; averageScore?: number | null };
+  diagnostics: { activeConsents: number; totalConsents: number };
+  interventions: { total: number; byStatus: Record<string, number> };
+  articles: { total: number; byStatus: Record<string, number> };
+  monthly: { month: string; created: number; resolved: number; closed: number }[];
+}
+
+export interface SupportCustomerHistory {
+  customer: { id: string; name: string; status: string };
+  generatedAt: string;
+  ticketsTotal: number;
+  openTickets: number;
+  openIncidents: number;
+  activeConsents: number;
+  satisfaction: { responses: number; averageScore?: number | null };
+  recentTickets: SupportTicket[];
+  recentInterventions: SupportIntervention[];
+  publishedArticles: SupportArticle[];
 }
