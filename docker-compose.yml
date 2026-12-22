@@ -1,6 +1,6 @@
 services:
   db:
-    image: postgres:16.16-alpine
+    image: postgres:19.0-alpine
     environment:
       # Superutilisateur du conteneur local seulement ; l'application utilise cc_app (CC-ADR-016).
       POSTGRES_USER: ${CC_PG_ADMIN_USER:-cc}
