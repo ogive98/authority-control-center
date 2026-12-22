@@ -1,6 +1,6 @@
 # CONTRATS `/control/v1` — proposition Gate 1
 
-- **Date** : 2026-12-22 (v0.8.0-draft — identité R-21 : administration des opérateurs, mot de passe obligatoire, rotation de la paire Ed25519 et de `CC_MFA_ENCRYPTION_KEY`, historique public des clés ; v0.7.0-draft : facturation autonome séparée du métier ERP : offres, abonnements, factures, encaissements manuels, tableau de bord ; v0.6.0-draft : supervision en lecture seule : connexions, commandes, opérations, alertes calculées ; v0.5.0-draft : registry par contrat, manifestes de release signés)
+- **Date** : 2026-12-22 (v0.9.0-draft — Marketplace L9.2 : éditeurs, fiches, versions revues et certifiées, manifeste de version signé Ed25519, catalogue opérateur, droits par client/instance, catalogue agent filtré par édition et compatibilité ; v0.8.0-draft — identité R-21 : administration des opérateurs, mot de passe obligatoire, rotation de la paire Ed25519 et de `CC_MFA_ENCRYPTION_KEY`, historique public des clés ; v0.7.0-draft : facturation autonome séparée du métier ERP : offres, abonnements, factures, encaissements manuels, tableau de bord ; v0.6.0-draft : supervision en lecture seule : connexions, commandes, opérations, alertes calculées ; v0.5.0-draft : registry par contrat, manifestes de release signés)
 - **Spec machine** : `control-v1.openapi.yaml` (OpenAPI 3.1, versionnée dans le dépôt, test de dérive en CI au lot L3.3/L4.1).
 - **Base** : `/control/v1`. Compatibilité **N/N-1** (ajouts additifs uniquement, dépréciation annoncée). Aucun legacy (CC-ADR-009).
 
@@ -39,6 +39,7 @@
 | POST | `/control/v1/installations/current/commands/{commandId}/result` | signature requête | Rend le résultat fermé `{ status: SUCCEEDED|FAILED, summary?, data? }` → `{ commandId, status, completedAt, replayed, result }` ; identique rejoué = 200, différent = 409, expirée = 409 `CC.COMMAND_EXPIRED`, non livrée = 409 |
 | POST | `/control/v1/installations/registry` | signature requête | Déclaration **fermée** du registre de composants : `{ collectedAt, components: [{ key, version }] }` (1..100, clés uniques, version semver) → `{ status: "RECORDED", receivedAt, components }` ; remplace l'instantané de l'installation ; champs inconnus/dupliqués/hors fenêtre ±5 min → 400 |
 | GET | `/control/v1/installations/current/release` | signature requête | Manifeste de release signé applicable à l'édition de l'instance, paramètre `channel` ∈ `STABLE|BETA` (défaut `STABLE`) → `{ channel, edition, release: { manifestId, version, channel, edition, releasedAt, documentHash, document } | null }` ; jamais de manifeste révoqué |
+| GET | `/control/v1/installations/current/marketplace` | signature requête | Catalogue Marketplace de l'instance (paramètres optionnels `category`, `appVersion` semver) → `{ edition, generatedAt, items[{ listingId, code, name, category, summary, editionCode, publisherCode, publisherKind, versionId, version, minAppVersion, maxAppVersion, artifactName, artifactSha256, artifactSizeBytes, releaseNotes, publishedAt, keyId, documentHash, document }] }` ; fiches `PUBLISHED` d'éditeurs `ACTIVE`, applicables à l'édition, couvertes par un droit `ACTIVE` non expiré, version publiée la plus récente compatible ; sans droit → `items: []` ; audit `MARKETPLACE_PULLED` |
 
 ### Opérateur (interne, `/control/v1/operator/**`)
 
@@ -108,6 +109,23 @@
 | POST | `/control/v1/operator/billing/invoices/{id}/issue` | session + step-up + `Idempotency-Key` | Émet une facture `DRAFT` (L2, `BILLING_INVOICE_ISSUED`) : échéance explicite non passée ou défaut +30 jours ; 409 si statut ≠ `DRAFT` |
 | POST | `/control/v1/operator/billing/invoices/{id}/void` | session + step-up + `Idempotency-Key` | Annule une facture `DRAFT` ou `ISSUED` sans paiement (L2, `BILLING_INVOICE_VOIDED`) ; 409 si payée, déjà annulée ou paiement enregistré ; libère la période |
 | POST | `/control/v1/operator/billing/invoices/{id}/payments` | session + step-up + `Idempotency-Key` | Enregistre un encaissement manuel (L2, `BILLING_PAYMENT_RECORDED`) : montant > 0, méthode `BANK_TRANSFER\|CASH\|CHECK\|OTHER`, référence/date/note optionnelles ; partiels cumulés, 409 si dépassement du solde ou facture non émise/annulée/payée ; solde nul → `PAID` |
+| GET | `/control/v1/operator/marketplace/publishers` | session (`read`) | Éditeurs paginés (curseur `createdAt\|id`) : `{ items[{ id, code, name, kind (OFFICIAL\|PARTNER), contactEmail, status (ACTIVE\|SUSPENDED), createdAt, createdBy, suspendedAt, suspendedReason }], nextCursor }` |
+| POST | `/control/v1/operator/marketplace/publishers` | session + step-up + `Idempotency-Key` | Crée un éditeur (L1, `MARKETPLACE_PUBLISHER_CREATED`) : code unique, nom, type `OFFICIAL\|PARTNER`, e-mail de contact optionnel, motif ; 409 si code déjà pris |
+| POST | `/control/v1/operator/marketplace/publishers/{id}/suspend` | session + step-up + `Idempotency-Key` | Suspend un éditeur `ACTIVE` (L2, `MARKETPLACE_PUBLISHER_SUSPENDED`) ; 409 si déjà suspendu |
+| POST | `/control/v1/operator/marketplace/publishers/{id}/activate` | session + step-up + `Idempotency-Key` | Réactive un éditeur `SUSPENDED` (L2, `MARKETPLACE_PUBLISHER_ACTIVATED`) ; 409 s'il est déjà actif |
+| GET | `/control/v1/operator/marketplace/listings` | session (`read`) | Fiches paginées (curseur `createdAt\|id`, filtres `category`, `status` ∈ `DRAFT\|PUBLISHED\|WITHDRAWN`, `publisherId`, `edition`) ; vue enrichie éditeur |
+| POST | `/control/v1/operator/marketplace/listings` | session + step-up + `Idempotency-Key` | Crée une fiche (L1, `MARKETPLACE_LISTING_CREATED`) : éditeur actif, code unique, nom, catégorie `MODULE\|EXTENSION\|CONNECTOR\|TEMPLATE\|COMPONENT`, résumé ≤ 500, édition optionnelle, motif ; 409 si éditeur suspendu ou code pris |
+| POST | `/control/v1/operator/marketplace/listings/{id}/withdraw` | session + step-up + `Idempotency-Key` | Retire définitivement une fiche (L2, `MARKETPLACE_LISTING_WITHDRAWN`) ; 409 si déjà retirée |
+| GET | `/control/v1/operator/marketplace/listings/{id}/versions` | session (`read`) | Versions d'une fiche (`publishedAt` décroissant, non paginées) : revue de sécurité, certification, statut, document signé, `documentHash`, `keyId` |
+| POST | `/control/v1/operator/marketplace/listings/{id}/versions` | session + step-up + `Idempotency-Key` | Ajoute une version `DRAFT` (L1, `MARKETPLACE_VERSION_CREATED`) : semver, `minAppVersion`, `maxAppVersion` ≥ min optionnel, artéfact (nom, SHA-256 64 hex, taille 0…10¹² optionnelle), notes ≤ 2000, motif ; 409 si fiche retirée, éditeur suspendu ou version existante |
+| POST | `/control/v1/operator/marketplace/versions/{id}/security-review` | session + step-up + `Idempotency-Key` | Enregistre la revue de sécurité d'une version `DRAFT` (L1, `MARKETPLACE_SECURITY_REVIEWED`) : `result` ∈ `PASSED\|FAILED`, note 8..500, motif ; décision unique et définitive (409 si déjà enregistrée) |
+| POST | `/control/v1/operator/marketplace/versions/{id}/certification` | session + step-up + `Idempotency-Key` | Enregistre la certification d'une version `DRAFT` (L2, `MARKETPLACE_VERSION_CERTIFIED`) : `decision` ∈ `CERTIFIED\|REJECTED`, note 8..500, motif ; `CERTIFIED` exige une revue `PASSED` (409 sinon) ; décision unique |
+| POST | `/control/v1/operator/marketplace/versions/{id}/publish` | session + step-up + `Idempotency-Key` | Publie une version `DRAFT` revue `PASSED` et `CERTIFIED` (L2, `MARKETPLACE_VERSION_PUBLISHED`) : signe le manifeste Ed25519 (clé active), passe la fiche `PUBLISHED` si `DRAFT` ; 409 sinon |
+| POST | `/control/v1/operator/marketplace/versions/{id}/withdraw` | session + step-up + `Idempotency-Key` | Retire définitivement une version `PUBLISHED` (L2, `MARKETPLACE_VERSION_WITHDRAWN`) ; 409 si non publiée |
+| GET | `/control/v1/operator/marketplace/catalog` | session (`read`) | Catalogue opérateur paginé (filtres `edition` — fiches spécifiques ou globales —, `category`, `publisherId`) : fiches `PUBLISHED` d'éditeurs `ACTIVE` avec dernière version publiée |
+| GET | `/control/v1/operator/marketplace/grants` | session (`read`) | Droits paginés (curseur `grantedAt\|id`, filtres `customerId`, `listingId`, `status` ∈ `ACTIVE\|REVOKED`) |
+| POST | `/control/v1/operator/marketplace/grants` | session + step-up + `Idempotency-Key` | Accorde un droit (L2, `MARKETPLACE_GRANT_CREATED`) : fiche `PUBLISHED`, client, instance optionnelle du client, offre `planId` optionnelle, `expiresAt` ISO futur optionnel, motif ; 409 si droit `ACTIVE` déjà existant sur `(fiche, client, instance)` |
+| POST | `/control/v1/operator/marketplace/grants/{id}/revoke` | session + step-up + `Idempotency-Key` | Révoque un droit `ACTIVE` (L2, `MARKETPLACE_GRANT_REVOKED`) ; 409 si déjà révoqué |
 
 *(Les entrées/sorties détaillées sont dans `control-v1.openapi.yaml` ; les routes L5/L6/L7/L8 complètent par ajout.)*
 
@@ -261,6 +279,43 @@ Le Runtime reste décideur final (Access) ; l'entitlement ne contient jamais de 
 - **Rotation Ed25519** : `POST /operator/signing-keys/rotate` (ADMIN, step-up, motif, `Idempotency-Key`) retire la clé `ACTIVE` (`RETIRED`, `retired_at`, `retired_reason`) et génère une nouvelle paire chiffrée en base ; `keyId` = `lic-` + 16 premiers hex du SHA-256 de la clé publique. Opération `L3`, `SIGNING_KEY_ROTATE`, cible `SIGNING_KEY`, référence `signing-key:<nouveauKeyId>`, audit `SIGNING_KEY_ROTATED` (`operationId`, `newKeyId`, `previousKeyId`). Les nouveaux documents sont signés par la clé active ; les anciens restent vérifiables avec la clé historique de leur `keyId` (`GET /keys/history`).
 - **Rotation `CC_MFA_ENCRYPTION_KEY`** : `CC_MFA_ENCRYPTION_KEY_PREVIOUS` facultative acceptée en déchiffrement ; au démarrage, les secrets TOTP encore chiffrés sous l'ancienne clé sont rechiffrés avec la clé courante (journal si compte > 0). En production, la clé précédente doit rester distincte de `CC_MFA_CHALLENGE_SECRET` et de `CC_SIGNING_MASTER_KEY`.
 - **Limite** : les `POST /operator/auth/password` comptent dans la limitation par IP des `POST /operator/auth/`.
+
+### 3.8 Marketplace (CC-ADR-018)
+
+```json
+{
+  "v": 1,
+  "alg": "ed25519",
+  "keyId": "<id de clé>",
+  "payload": {
+    "kind": "marketplace-version",
+    "listingCode": "crm-connector",
+    "listingName": "CRM Connector",
+    "category": "CONNECTOR",
+    "publisherCode": "authority",
+    "publisherKind": "OFFICIAL",
+    "version": "1.0.0",
+    "minAppVersion": "1.0.0",
+    "maxAppVersion": "1.4.0",
+    "artifactName": "crm-connector-1.0.0.zip",
+    "artifactSha256": "<64 hex minuscules>",
+    "artifactSizeBytes": 2048,
+    "releaseNotes": "…",
+    "editionCode": "pro",
+    "publishedAt": "2026-…Z"
+  },
+  "signature": "<base64url sans padding>"
+}
+```
+
+- **Migration V10 additive** : `cc_marketplace_publisher`, `cc_marketplace_listing`, `cc_marketplace_version`, `cc_marketplace_grant` dans la base admin du CC ; aucun binaire d'artéfact hébergé, aucune donnée ERP.
+- **Éditeurs** : `kind` ∈ `OFFICIAL|PARTNER`, statut `ACTIVE|SUSPENDED` ; un éditeur suspendu bloque création de fiche, ajout de version et publication, et exclut ses fiches du catalogue et du catalogue agent.
+- **Fiches** : catégorie ∈ `MODULE|EXTENSION|CONNECTOR|TEMPLATE|COMPONENT`, résumé 1..500, édition optionnelle ; `DRAFT → PUBLISHED` à la première publication de version, `WITHDRAWN` définitif.
+- **Versions** : `version` semver `x.y.z[-préversion]` (≤ 40), `minAppVersion` semver, `maxAppVersion` optionnel ≥ `minAppVersion`, `artifactName` `^[A-Za-z0-9][A-Za-z0-9._+-]{0,119}$`, `artifactSha256` 64 hex minuscules, `artifactSizeBytes` 0…10¹² optionnel, `releaseNotes` ≤ 2000 ; unicité `(fiche, version)`. Revues : `securityReviewStatus` `PENDING → PASSED|FAILED` (unique, non rejouable), `certificationStatus` `PENDING → CERTIFIED|REJECTED` (unique ; `CERTIFIED` exige `PASSED`). Publication : `DRAFT` + `PASSED` + `CERTIFIED` + fiche non retirée + éditeur actif → `PUBLISHED` signé ; retrait `PUBLISHED → WITHDRAWN` définitif.
+- **Signature** : mêmes clés Ed25519 (`keyId` `lic-…`, clé publique `GET /control/v1/keys/license`, `/keys/release` ou `/keys/history`) sur `canonical_json(payload)` ; `documentHash` = SHA-256 du payload canonique. Les clés optionnelles nulles (`maxAppVersion`, `artifactSizeBytes`, `releaseNotes`, `editionCode`) sont **omises** du payload : le document JSONB persisté et resservi est identique à la forme canonique signée.
+- **Catalogues** : opérateur (`GET /operator/marketplace/catalog`) et agent (`GET /installations/current/marketplace`) servent, par fiche `PUBLISHED` d'éditeur `ACTIVE` applicable à l'édition (`edition_code` spécifique ou global), la version publiée la plus récente ; l'agent exige en plus un droit `ACTIVE` non expiré couvrant `(fiche, client, instance)` (droit à instance nulle = portée client), et, si `appVersion` est fourni, la version publiée la plus récente **compatible** (`minAppVersion ≤ appVersion ≤ maxAppVersion`, préversion gérée). Chaque pull agent est audité (`MARKETPLACE_PULLED`).
+- **Droits** : client obligatoire, instance optionnelle devant appartenir au client, `planId` optionnel devant exister, `expiresAt` ISO strictement futur optionnel ; un seul droit `ACTIVE` par `(fiche, client, instance)` (instance nulle distincte) → `409` sinon ; révocation `ACTIVE → REVOKED` (409 si déjà révoqué) ; l'expiration est dérivée à la lecture.
+- **Idempotence / audit** : les 12 mutations exigent CSRF, `Idempotency-Key`, step-up, motif ; opérations `MARKETPLACE_PUBLISHER_CREATE|SUSPEND|ACTIVATE`, `MARKETPLACE_LISTING_CREATE|WITHDRAW`, `MARKETPLACE_VERSION_CREATE`, `MARKETPLACE_SECURITY_REVIEW`, `MARKETPLACE_CERTIFY`, `MARKETPLACE_VERSION_PUBLISH|WITHDRAW`, `MARKETPLACE_GRANT_CREATE|REVOKE` (L1/L2) ; audits corrélés `MARKETPLACE_*` ; références `marketplace-publisher:<uuid>`, `marketplace-listing:<uuid>`, `marketplace-version:<uuid>`, `marketplace-grant:<uuid>`.
 
 ## 4. Événements (contrats documentés, livraison différée — DEC-007)
 

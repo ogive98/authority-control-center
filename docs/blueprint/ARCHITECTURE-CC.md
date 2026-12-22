@@ -68,6 +68,7 @@ Un seul déployable Spring Boot, packages fermés par module (ArchUnit), layout 
 | Tenants, sociétés, utilisateurs, sessions, rôles, données métier, flags/permissions effectifs, audit tenant/control-plane d'AUTHORITY PRO | **Runtime AUTHORITY PRO** | **jamais** (ni SQL, ni API d'admin) |
 | Clés privées de signature, secrets MFA, clés de secours | CC | chiffrés/en coffre ; jamais en logs/exports |
 | Données commerciales / facturation du Control Center (offres, abonnements, factures, encaissements manuels) | **CC** (base admin dédiée, V7) | lecture/écriture via le module `billing` ; domaine séparé du métier ERP (DEC-014), aucune donnée comptable cliente, aucun connecteur de paiement (CC-ADR-015) |
+| Catalogue Marketplace du Control Center (éditeurs, fiches, versions certifiées, manifestes signés, droits) | **CC** (base admin dédiée, V10) | lecture/écriture via le module `marketplace` ; aucun binaire hébergé, aucune exécution ni installation distante ; pull agent filtré par édition et droit (CC-ADR-018) |
 | Données comptables / ERP des clients | **Runtime AUTHORITY PRO** (ou ERP client) | **jamais** |
 
 ## 4. Stack et exigences techniques

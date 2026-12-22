@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: AUTHORITY PRO Control Center — Control API (draft Gate 1)
-  version: 0.8.0-draft
+  version: 0.9.0-draft
   description: >
     Contrat brouillon de la verticale pilote (gate 1). Endpoints agent et opérateur
     autour de la licence, des entitlements séparés, de l'enrôlement et du heartbeat.
@@ -28,6 +28,11 @@ info:
     (mustChangePassword, CC.PASSWORD_CHANGE_REQUIRED), rotation de la paire
     Ed25519 de signature avec historique public (/keys/history) et de
     CC_MFA_ENCRYPTION_KEY (clé précédente acceptée, rechiffrement au démarrage).
+    L9.2 (CC-ADR-018) : Marketplace — éditeurs (OFFICIAL/PARTNER), fiches
+    (MODULE/EXTENSION/CONNECTOR/TEMPLATE/COMPONENT), versions semver avec revue de
+    sécurité et certification, manifeste de version signé Ed25519 (clés optionnelles
+    nulles omises), catalogue opérateur, droits par client/instance/offre et
+    catalogue agent filtré par édition, droits et compatibilité applicative.
 servers:
   - url: /control/v1
 paths:
@@ -242,6 +247,29 @@ paths:
           content:
             application/json:
               schema: { $ref: '#/components/schemas/CurrentReleaseResponse' }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+  /installations/current/marketplace:
+    get:
+      summary: Catalogue Marketplace signé accordé à l'installation
+      operationId: pullMarketplaceCatalog
+      security:
+        - installationSignature: []
+      parameters:
+        - name: category
+          in: query
+          schema: { type: string, enum: [MODULE, EXTENSION, CONNECTOR, TEMPLATE, COMPONENT] }
+        - name: appVersion
+          in: query
+          description: Version applicative de l'instance (semver) pour filtrer la compatibilité
+          schema: { type: string, pattern: '^[0-9]{1,6}\.[0-9]{1,6}\.[0-9]{1,6}(?:-[0-9A-Za-z][0-9A-Za-z.-]{0,23})?$' }
+      responses:
+        '200':
+          description: Fiches publiées accordées, applicables à l'édition et compatibles (vide sans droit)
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/MarketplaceAgentCatalog' }
         '400': { $ref: '#/components/responses/Problem' }
         '401': { $ref: '#/components/responses/Problem' }
         '403': { $ref: '#/components/responses/Problem' }
@@ -2110,6 +2138,433 @@ paths:
         '400': { $ref: '#/components/responses/Problem' }
         '403': { $ref: '#/components/responses/Problem' }
         '409': { $ref: '#/components/responses/Problem' }
+  /operator/marketplace/publishers:
+    get:
+      summary: Éditeurs Marketplace paginés (createdAt décroissant)
+      operationId: listMarketplacePublishers
+      security:
+        - operatorSession: []
+      parameters:
+      responses:
+        '200':
+          description: Liste ou synthèse en lecture seule
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/MarketplacePublishersPage' }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+    post:
+      summary: Crée un éditeur Marketplace (L1, idempotent via Idempotency-Key)
+      operationId: createMarketplacePublisher
+      security:
+        - operatorSession: []
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+        - $ref: '#/components/parameters/StepUpCode'
+        - $ref: '#/components/parameters/CsrfToken'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/CreateMarketplacePublisherRequest' }
+      responses:
+        '200':
+          description: Éditeur créé (ou existant si rejeu du même Idempotency-Key)
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/MarketplacePublisher' }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
+  /operator/marketplace/publishers/{id}/suspend:
+    post:
+      summary: Suspend un éditeur ACTIVE (L2)
+      operationId: suspendMarketplacePublisher
+      security:
+        - operatorSession: []
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+        - $ref: '#/components/parameters/StepUpCode'
+        - $ref: '#/components/parameters/CsrfToken'
+        - $ref: '#/components/parameters/OperatorId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/MarketplaceReasonRequest' }
+      responses:
+        '200':
+          description: Éditeur suspendu
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/MarketplacePublisher' }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
+  /operator/marketplace/publishers/{id}/activate:
+    post:
+      summary: Réactive un éditeur SUSPENDED (L2)
+      operationId: activateMarketplacePublisher
+      security:
+        - operatorSession: []
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+        - $ref: '#/components/parameters/StepUpCode'
+        - $ref: '#/components/parameters/CsrfToken'
+        - $ref: '#/components/parameters/OperatorId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/MarketplaceReasonRequest' }
+      responses:
+        '200':
+          description: Éditeur réactivé
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/MarketplacePublisher' }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
+  /operator/marketplace/listings:
+    get:
+      summary: Fiches Marketplace paginées (createdAt décroissant)
+      operationId: listMarketplaceListings
+      security:
+        - operatorSession: []
+      parameters:
+        - name: category
+          in: query
+          schema: { type: string, enum: [MODULE, EXTENSION, CONNECTOR, TEMPLATE, COMPONENT] }
+        - name: status
+          in: query
+          schema: { type: string, enum: [DRAFT, PUBLISHED, WITHDRAWN] }
+        - name: publisherId
+          in: query
+          schema: { type: string, format: uuid }
+        - name: edition
+          in: query
+          schema: { type: string, pattern: '^[a-z][a-z0-9-]{1,29}$' }
+      responses:
+        '200':
+          description: Liste ou synthèse en lecture seule
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/MarketplaceListingsPage' }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+    post:
+      summary: Crée une fiche Marketplace en DRAFT (L1, idempotent via Idempotency-Key)
+      operationId: createMarketplaceListing
+      security:
+        - operatorSession: []
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+        - $ref: '#/components/parameters/StepUpCode'
+        - $ref: '#/components/parameters/CsrfToken'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/CreateMarketplaceListingRequest' }
+      responses:
+        '200':
+          description: Fiche créée
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/MarketplaceListing' }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
+  /operator/marketplace/listings/{id}/withdraw:
+    post:
+      summary: Retire définitivement une fiche Marketplace (L2)
+      operationId: withdrawMarketplaceListing
+      security:
+        - operatorSession: []
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+        - $ref: '#/components/parameters/StepUpCode'
+        - $ref: '#/components/parameters/CsrfToken'
+        - $ref: '#/components/parameters/OperatorId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/MarketplaceReasonRequest' }
+      responses:
+        '200':
+          description: Fiche retirée
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/MarketplaceListing' }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
+  /operator/marketplace/listings/{id}/versions:
+    get:
+      summary: Versions d'une fiche Marketplace (publiées d'abord)
+      operationId: listMarketplaceVersions
+      security:
+        - operatorSession: []
+      parameters:
+        - $ref: '#/components/parameters/OperatorId'
+      responses:
+        '200':
+          description: Versions de la fiche
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/MarketplaceVersion' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+    post:
+      summary: Ajoute une version DRAFT à une fiche (L1, idempotent via Idempotency-Key)
+      operationId: addMarketplaceVersion
+      security:
+        - operatorSession: []
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+        - $ref: '#/components/parameters/StepUpCode'
+        - $ref: '#/components/parameters/CsrfToken'
+        - $ref: '#/components/parameters/OperatorId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/CreateMarketplaceVersionRequest' }
+      responses:
+        '200':
+          description: Version créée
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/MarketplaceVersion' }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
+  /operator/marketplace/versions/{id}/security-review:
+    post:
+      summary: Enregistre la revue de sécurité définitive d'une version DRAFT (L1)
+      operationId: reviewMarketplaceVersion
+      security:
+        - operatorSession: []
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+        - $ref: '#/components/parameters/StepUpCode'
+        - $ref: '#/components/parameters/CsrfToken'
+        - $ref: '#/components/parameters/OperatorId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/MarketplaceSecurityReviewRequest' }
+      responses:
+        '200':
+          description: Revue enregistrée
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/MarketplaceVersion' }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
+  /operator/marketplace/versions/{id}/certification:
+    post:
+      summary: Enregistre la certification définitive d'une version DRAFT (L2)
+      operationId: certifyMarketplaceVersion
+      security:
+        - operatorSession: []
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+        - $ref: '#/components/parameters/StepUpCode'
+        - $ref: '#/components/parameters/CsrfToken'
+        - $ref: '#/components/parameters/OperatorId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/MarketplaceCertificationRequest' }
+      responses:
+        '200':
+          description: Certification enregistrée
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/MarketplaceVersion' }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
+  /operator/marketplace/versions/{id}/publish:
+    post:
+      summary: Publie une version DRAFT revue PASSED et CERTIFIED avec manifeste signé Ed25519 (L2)
+      operationId: publishMarketplaceVersion
+      security:
+        - operatorSession: []
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+        - $ref: '#/components/parameters/StepUpCode'
+        - $ref: '#/components/parameters/CsrfToken'
+        - $ref: '#/components/parameters/OperatorId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/MarketplaceReasonRequest' }
+      responses:
+        '200':
+          description: Version publiée et signée
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/MarketplaceVersion' }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
+  /operator/marketplace/versions/{id}/withdraw:
+    post:
+      summary: Retire définitivement une version PUBLISHED (L2)
+      operationId: withdrawMarketplaceVersion
+      security:
+        - operatorSession: []
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+        - $ref: '#/components/parameters/StepUpCode'
+        - $ref: '#/components/parameters/CsrfToken'
+        - $ref: '#/components/parameters/OperatorId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/MarketplaceReasonRequest' }
+      responses:
+        '200':
+          description: Version retirée
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/MarketplaceVersion' }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
+  /operator/marketplace/catalog:
+    get:
+      summary: Catalogue Marketplace opérateur (fiches publiées, dernière version publiée)
+      operationId: getMarketplaceCatalog
+      security:
+        - operatorSession: []
+      parameters:
+        - name: edition
+          in: query
+          description: Fiches de l'édition ou globales
+          schema: { type: string, pattern: '^[a-z][a-z0-9-]{1,29}$' }
+        - name: category
+          in: query
+          schema: { type: string, enum: [MODULE, EXTENSION, CONNECTOR, TEMPLATE, COMPONENT] }
+        - name: publisherId
+          in: query
+          schema: { type: string, format: uuid }
+      responses:
+        '200':
+          description: Liste ou synthèse en lecture seule
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/MarketplaceCatalogPage' }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+  /operator/marketplace/grants:
+    get:
+      summary: Droits Marketplace paginés (grantedAt décroissant)
+      operationId: listMarketplaceGrants
+      security:
+        - operatorSession: []
+      parameters:
+        - name: customerId
+          in: query
+          schema: { type: string, format: uuid }
+        - name: listingId
+          in: query
+          schema: { type: string, format: uuid }
+        - name: status
+          in: query
+          schema: { type: string, enum: [ACTIVE, REVOKED] }
+      responses:
+        '200':
+          description: Liste ou synthèse en lecture seule
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/MarketplaceGrantsPage' }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+    post:
+      summary: Accorde un droit Marketplace à un client ou une instance (L2, idempotent via Idempotency-Key)
+      operationId: createMarketplaceGrant
+      security:
+        - operatorSession: []
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+        - $ref: '#/components/parameters/StepUpCode'
+        - $ref: '#/components/parameters/CsrfToken'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/CreateMarketplaceGrantRequest' }
+      responses:
+        '200':
+          description: Droit accordé
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/MarketplaceGrant' }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
+  /operator/marketplace/grants/{id}/revoke:
+    post:
+      summary: Révoque un droit Marketplace ACTIVE (L2)
+      operationId: revokeMarketplaceGrant
+      security:
+        - operatorSession: []
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+        - $ref: '#/components/parameters/StepUpCode'
+        - $ref: '#/components/parameters/CsrfToken'
+        - $ref: '#/components/parameters/OperatorId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/MarketplaceReasonRequest' }
+      responses:
+        '200':
+          description: Droit révoqué
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/MarketplaceGrant' }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
+
 components:
   parameters:
     OperatorId:
@@ -3420,3 +3875,246 @@ components:
         createdAt: { type: string, format: date-time }
         previousKeyId: { type: string, nullable: true, description: Nul au rejeu idempotent }
 
+    MarketplacePublisher:
+      type: object
+      required: [id, code, name, kind, status, createdAt, createdBy]
+      properties:
+        id: { type: string, format: uuid }
+        code: { type: string, pattern: '^[a-z][a-z0-9-]{1,39}$' }
+        name: { type: string, maxLength: 120 }
+        kind: { type: string, enum: [OFFICIAL, PARTNER] }
+        contactEmail: { type: string, nullable: true }
+        status: { type: string, enum: [ACTIVE, SUSPENDED] }
+        createdAt: { type: string, format: date-time }
+        createdBy: { type: string, format: uuid }
+        suspendedAt: { type: string, format: date-time, nullable: true }
+        suspendedReason: { type: string, nullable: true }
+    MarketplaceListing:
+      type: object
+      required: [id, publisherId, code, name, category, summary, status, createdAt, createdBy]
+      properties:
+        id: { type: string, format: uuid }
+        publisherId: { type: string, format: uuid }
+        publisherCode: { type: string }
+        publisherName: { type: string }
+        publisherStatus: { type: string, enum: [ACTIVE, SUSPENDED] }
+        publisherKind: { type: string, enum: [OFFICIAL, PARTNER] }
+        code: { type: string }
+        name: { type: string }
+        category: { type: string, enum: [MODULE, EXTENSION, CONNECTOR, TEMPLATE, COMPONENT] }
+        summary: { type: string, maxLength: 500 }
+        editionCode: { type: string, nullable: true }
+        status: { type: string, enum: [DRAFT, PUBLISHED, WITHDRAWN] }
+        createdAt: { type: string, format: date-time }
+        createdBy: { type: string, format: uuid }
+        publishedAt: { type: string, format: date-time, nullable: true }
+        withdrawnAt: { type: string, format: date-time, nullable: true }
+        withdrawnReason: { type: string, nullable: true }
+    MarketplaceVersion:
+      type: object
+      required: [id, listingId, version, minAppVersion, artifactName, artifactSha256, securityReviewStatus, certificationStatus, status, createdAt]
+      properties:
+        id: { type: string, format: uuid }
+        listingId: { type: string, format: uuid }
+        version: { type: string }
+        minAppVersion: { type: string }
+        maxAppVersion: { type: string, nullable: true }
+        artifactName: { type: string }
+        artifactSha256: { type: string, pattern: '^[0-9a-f]{64}$' }
+        artifactSizeBytes: { type: integer, format: int64, nullable: true }
+        releaseNotes: { type: string, nullable: true }
+        securityReviewStatus: { type: string, enum: [PENDING, PASSED, FAILED] }
+        securityReviewNote: { type: string, nullable: true }
+        securityReviewedAt: { type: string, format: date-time, nullable: true }
+        securityReviewedBy: { type: string, format: uuid, nullable: true }
+        certificationStatus: { type: string, enum: [PENDING, CERTIFIED, REJECTED] }
+        certificationNote: { type: string, nullable: true }
+        certifiedAt: { type: string, format: date-time, nullable: true }
+        certifiedBy: { type: string, format: uuid, nullable: true }
+        status: { type: string, enum: [DRAFT, PUBLISHED, WITHDRAWN] }
+        createdAt: { type: string, format: date-time }
+        createdBy: { type: string, format: uuid }
+        publishedAt: { type: string, format: date-time, nullable: true }
+        withdrawnAt: { type: string, format: date-time, nullable: true }
+        withdrawnReason: { type: string, nullable: true }
+        document:
+          type: object
+          nullable: true
+          description: Enveloppe signée v1 (v, alg, keyId, payload, signature) servie après publication
+        documentHash: { type: string, nullable: true }
+        keyId: { type: string, nullable: true }
+    MarketplaceGrant:
+      type: object
+      required: [id, listingId, listingCode, listingName, customerId, status, grantedAt, grantedBy]
+      properties:
+        id: { type: string, format: uuid }
+        listingId: { type: string, format: uuid }
+        listingCode: { type: string }
+        listingName: { type: string }
+        customerId: { type: string, format: uuid }
+        instanceId: { type: string, format: uuid, nullable: true }
+        planId: { type: string, format: uuid, nullable: true }
+        status: { type: string, enum: [ACTIVE, REVOKED] }
+        grantedAt: { type: string, format: date-time }
+        grantedBy: { type: string, format: uuid }
+        expiresAt: { type: string, format: date-time, nullable: true }
+        revokedAt: { type: string, format: date-time, nullable: true }
+        revokedReason: { type: string, nullable: true }
+    MarketplaceCatalogVersion:
+      type: object
+      required: [id, version, minAppVersion, artifactName, artifactSha256, publishedAt, keyId, documentHash, document]
+      properties:
+        id: { type: string, format: uuid }
+        version: { type: string }
+        minAppVersion: { type: string }
+        maxAppVersion: { type: string, nullable: true }
+        artifactName: { type: string }
+        artifactSha256: { type: string }
+        artifactSizeBytes: { type: integer, format: int64, nullable: true }
+        releaseNotes: { type: string, nullable: true }
+        publishedAt: { type: string, format: date-time }
+        keyId: { type: string }
+        documentHash: { type: string }
+        document: { type: object }
+    MarketplaceCatalogItem:
+      type: object
+      required: [listingId, code, name, category, summary, publisherId, publisherCode, publisherName, publisherKind, version]
+      properties:
+        listingId: { type: string, format: uuid }
+        code: { type: string }
+        name: { type: string }
+        category: { type: string, enum: [MODULE, EXTENSION, CONNECTOR, TEMPLATE, COMPONENT] }
+        summary: { type: string }
+        editionCode: { type: string, nullable: true }
+        publisherId: { type: string, format: uuid }
+        publisherCode: { type: string }
+        publisherName: { type: string }
+        publisherKind: { type: string, enum: [OFFICIAL, PARTNER] }
+        listingPublishedAt: { type: string, format: date-time, nullable: true }
+        version: { $ref: '#/components/schemas/MarketplaceCatalogVersion' }
+    MarketplaceAgentItem:
+      type: object
+      required: [listingId, code, name, category, summary, publisherCode, publisherKind, versionId, version, minAppVersion, artifactName, artifactSha256, publishedAt, keyId, documentHash, document]
+      properties:
+        listingId: { type: string, format: uuid }
+        code: { type: string }
+        name: { type: string }
+        category: { type: string, enum: [MODULE, EXTENSION, CONNECTOR, TEMPLATE, COMPONENT] }
+        summary: { type: string }
+        editionCode: { type: string, nullable: true }
+        publisherCode: { type: string }
+        publisherKind: { type: string, enum: [OFFICIAL, PARTNER] }
+        versionId: { type: string, format: uuid }
+        version: { type: string }
+        minAppVersion: { type: string }
+        maxAppVersion: { type: string, nullable: true }
+        artifactName: { type: string }
+        artifactSha256: { type: string }
+        artifactSizeBytes: { type: integer, format: int64, nullable: true }
+        releaseNotes: { type: string, nullable: true }
+        publishedAt: { type: string, format: date-time }
+        keyId: { type: string }
+        documentHash: { type: string }
+        document: { type: object }
+    MarketplaceAgentCatalog:
+      type: object
+      required: [edition, generatedAt, items]
+      properties:
+        edition: { type: string }
+        generatedAt: { type: string, format: date-time }
+        items:
+          type: array
+          items: { $ref: '#/components/schemas/MarketplaceAgentItem' }
+    MarketplacePublishersPage:
+      type: object
+      required: [items]
+      properties:
+        items:
+          type: array
+          items: { $ref: '#/components/schemas/MarketplacePublisher' }
+        nextCursor: { type: string, nullable: true }
+    MarketplaceListingsPage:
+      type: object
+      required: [items]
+      properties:
+        items:
+          type: array
+          items: { $ref: '#/components/schemas/MarketplaceListing' }
+        nextCursor: { type: string, nullable: true }
+    MarketplaceGrantsPage:
+      type: object
+      required: [items]
+      properties:
+        items:
+          type: array
+          items: { $ref: '#/components/schemas/MarketplaceGrant' }
+        nextCursor: { type: string, nullable: true }
+    MarketplaceCatalogPage:
+      type: object
+      required: [items]
+      properties:
+        items:
+          type: array
+          items: { $ref: '#/components/schemas/MarketplaceCatalogItem' }
+        nextCursor: { type: string, nullable: true }
+    CreateMarketplacePublisherRequest:
+      type: object
+      required: [code, name, kind, reason]
+      properties:
+        code: { type: string, pattern: '^[a-z][a-z0-9-]{1,39}$' }
+        name: { type: string, maxLength: 120 }
+        kind: { type: string, enum: [OFFICIAL, PARTNER] }
+        contactEmail: { type: string, maxLength: 254, nullable: true }
+        reason: { type: string, minLength: 8, maxLength: 500 }
+    CreateMarketplaceListingRequest:
+      type: object
+      required: [publisherId, code, name, category, summary, reason]
+      properties:
+        publisherId: { type: string, format: uuid }
+        code: { type: string, pattern: '^[a-z][a-z0-9-]{1,39}$' }
+        name: { type: string, maxLength: 120 }
+        category: { type: string, enum: [MODULE, EXTENSION, CONNECTOR, TEMPLATE, COMPONENT] }
+        summary: { type: string, maxLength: 500 }
+        editionCode: { type: string, maxLength: 30, nullable: true }
+        reason: { type: string, minLength: 8, maxLength: 500 }
+    CreateMarketplaceVersionRequest:
+      type: object
+      required: [version, minAppVersion, artifactName, artifactSha256, reason]
+      properties:
+        version: { type: string, maxLength: 40 }
+        minAppVersion: { type: string, maxLength: 40 }
+        maxAppVersion: { type: string, maxLength: 40, nullable: true }
+        artifactName: { type: string, maxLength: 120 }
+        artifactSha256: { type: string, maxLength: 64 }
+        artifactSizeBytes: { type: integer, format: int64, nullable: true }
+        releaseNotes: { type: string, maxLength: 2000, nullable: true }
+        reason: { type: string, minLength: 8, maxLength: 500 }
+    MarketplaceReasonRequest:
+      type: object
+      required: [reason]
+      properties:
+        reason: { type: string, minLength: 8, maxLength: 500 }
+    MarketplaceSecurityReviewRequest:
+      type: object
+      required: [result, note, reason]
+      properties:
+        result: { type: string, enum: [PASSED, FAILED] }
+        note: { type: string, minLength: 8, maxLength: 500 }
+        reason: { type: string, minLength: 8, maxLength: 500 }
+    MarketplaceCertificationRequest:
+      type: object
+      required: [decision, note, reason]
+      properties:
+        decision: { type: string, enum: [CERTIFIED, REJECTED] }
+        note: { type: string, minLength: 8, maxLength: 500 }
+        reason: { type: string, minLength: 8, maxLength: 500 }
+    CreateMarketplaceGrantRequest:
+      type: object
+      required: [listingId, customerId, reason]
+      properties:
+        listingId: { type: string, format: uuid }
+        customerId: { type: string, format: uuid }
+        instanceId: { type: string, format: uuid, nullable: true }
+        planId: { type: string, format: uuid, nullable: true }
+        expiresAt: { type: string, nullable: true, description: Instant ISO-8601 strictement futur }
+        reason: { type: string, minLength: 8, maxLength: 500 }

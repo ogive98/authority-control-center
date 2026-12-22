@@ -10,6 +10,7 @@ import { EntitlementsPage } from './pages/entitlements-page';
 import { InstancesPage } from './pages/instances-page';
 import { LicensesPage } from './pages/licenses-page';
 import { LoginPage } from './pages/login-page';
+import { MarketplacePage } from './pages/marketplace-page';
 import { MfaPage } from './pages/mfa-page';
 import { OperatorsPage } from './pages/operators-page';
 import { RegistryPage } from './pages/registry-page';
@@ -35,6 +36,7 @@ export const routes: Routes = [
       { path: 'registry', component: RegistryPage },
       { path: 'releases', component: ReleasesPage },
       { path: 'facturation', component: BillingPage },
+      { path: 'marketplace', component: MarketplacePage },
       { path: 'audit', component: AuditPage },
       { path: 'editions', component: EditionsPage },
       { path: 'change-password', component: ChangePasswordPage },

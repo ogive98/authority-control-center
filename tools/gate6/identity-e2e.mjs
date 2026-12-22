@@ -92,7 +92,7 @@ await t.run('provisionnement (migrations V1–V9 par cc_migrator)', async () => 
   state.adminTotp = provisioned.totpSecret;
   t.check('premier administrateur provisionné', provisioned.totpSecret.length >= 16 && provisioned.recoveryCodes.length >= 3);
   const versions = psql(database, 'select string_agg(version, \',\' order by installed_rank) from flyway_schema_history where success');
-  t.check('migrations V1 à V9 appliquées', versions === '1,2,3,4,5,6,7,8,9', versions);
+  t.check('migrations V1 à V10 appliquées', versions === '1,2,3,4,5,6,7,8,9,10', versions);
 });
 
 let server;

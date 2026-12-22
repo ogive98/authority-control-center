@@ -60,6 +60,7 @@ Hypothèses : le poste opérateur n'est pas de confiance ; l'instance cliente pe
 | T-25 | Vol de la clé privée de signature par la base ou une sauvegarde (Information disclosure) | Lecture de `cc_signing_key`, copie d'une sauvegarde en clair | Clé privée chiffrée en base (AES-256-GCM, clé maîtresse hors base), sauvegardes chiffrées, vérification de la chaîne d'audit (CC-ADR-016) ; rotation de la paire Ed25519 par l'administrateur avec historique public des clés (CC-ADR-017) | faible |
 | T-26 | Réécriture de l'audit par le compte applicatif (Tampering) | Injection SQL, compte propriétaire ou superutilisateur | Rôle applicatif sans droit de modification sur l'audit, garde-fou de démarrage en production, vérification hors ligne de la chaîne (CC-ADR-016) | faible pour le compte applicatif ; un superutilisateur peut altérer, de façon détectable |
 | T-27 | Usurpation d'adresse IP derrière proxy (Spoofing) | En-tête `X-Forwarded-For` forgé, limitation contournée | Interprétation des en-têtes transférés uniquement derrière le proxy, limitation par IP avant hachage (CC-ADR-016) | faible |
+| T-28 | Distribution d'une extension Marketplace non maîtrisée ou non autorisée (Tampering/Elevation) | Fiche ou version publiée sans contrôle, artefact substitué, droit accordé à tort | Revue de sécurité et certification obligatoires et définitives avant publication ; manifeste signé Ed25519 avec empreinte SHA-256 de l'artefact ; aucun binaire hébergé ni exécuté par le CC ; catalogue agent limité aux droits `ACTIVE` non expirés et à l'édition, pull audité (`MARKETPLACE_PULLED`) ; mutations opérateur en step-up + motif + idempotence + audit (CC-ADR-018) | faible |
 
 ## 4. Contrôles transverses (synthèse)
 
@@ -76,4 +77,4 @@ La revue est consignée dans [`../hardening/SECURITY-REVIEW.md`](../hardening/SE
 
 ## 6. Hors périmètre / différé
 
-Impersonation, OIDC, multi-opérateurs, commandes distantes actives, marketplace/billing, IA — traités dans les phases dédiées. Toute activation de commande active exige la validation complète du Gate 5.
+Impersonation, OIDC, multi-opérateurs, commandes distantes actives, IA — traités dans les phases dédiées (le Marketplace L9.2 est livré par CC-ADR-018, cf. T-28). Toute activation de commande active exige la validation complète du Gate 5.

@@ -50,6 +50,7 @@ import { EditionContext } from '../core/edition-context.service';
         <a routerLink="/registry" routerLinkActive="active">Registre</a>
         <a routerLink="/releases" routerLinkActive="active">Releases</a>
         <a routerLink="/facturation" routerLinkActive="active">Facturation</a>
+        <a routerLink="/marketplace" routerLinkActive="active">Marketplace</a>
         <a routerLink="/audit" routerLinkActive="active">Audit</a>
         <a routerLink="/editions" routerLinkActive="active">Éditions</a>
         @if (isAdmin()) {

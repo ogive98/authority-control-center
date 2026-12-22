@@ -33,4 +33,4 @@
 - **Approvisionnement multi-opérateurs et OIDC** : différés au-delà du pilote (documentés, non bloquants).
 - **Périmètre legacy AUTHORITY** : hors périmètre (CC-ADR-009) — aucun risque de compatibilité `AUTH1` ni de chaîne desktop à gérer.
 - **Non-répudiation / WORM audit** : non couverts ; l'audit est en ajout seul pour le rôle applicatif et son intégrité est vérifiable hors ligne (CC-ADR-016), sans stockage WORM.
-- **Marketplace / support / IA** : non commencés (L9.2, L9.3, DEC-013) ; la facturation est livrée (L9.1, CC-ADR-015).
+- **Marketplace / support / IA** : la facturation (L9.1, CC-ADR-015) et le Marketplace (L9.2, CC-ADR-018, V10) sont livrés ; le support client (L9.3) reste à livrer (CC-ADR-019, V11) ; l'évaluation IA (DEC-013) reste hors périmètre du CC (moteur Runtime, `docs/blueprint/EVALUATION-DEC-013-AI-GATEWAY.md`).

@@ -1180,8 +1180,289 @@ export class ControlApi {
   ): Observable<SigningKeyRotationView> {
     return this.post<SigningKeyRotationView>('/signing-keys/rotate', { reason }, { stepUp, idempotencyKey });
   }
+
+  listMarketplacePublishers(cursor?: string | null): Observable<MarketplacePage<MarketplacePublisher>> {
+    return this.get<MarketplacePage<MarketplacePublisher>>('/marketplace/publishers', { cursor, limit: 100 });
+  }
+
+  createMarketplacePublisher(
+    body: { code: string; name: string; kind: string; contactEmail?: string | null; reason: string },
+    stepUp: string,
+    idempotencyKey: string,
+  ): Observable<MarketplacePublisher> {
+    return this.post<MarketplacePublisher>('/marketplace/publishers', body, { stepUp, idempotencyKey });
+  }
+
+  suspendMarketplacePublisher(id: string, reason: string, stepUp: string, idempotencyKey: string) {
+    return this.post<MarketplacePublisher>(`/marketplace/publishers/${id}/suspend`, { reason }, { stepUp, idempotencyKey });
+  }
+
+  activateMarketplacePublisher(id: string, reason: string, stepUp: string, idempotencyKey: string) {
+    return this.post<MarketplacePublisher>(`/marketplace/publishers/${id}/activate`, { reason }, { stepUp, idempotencyKey });
+  }
+
+  listMarketplaceListings(
+    filters: { category?: string | null; status?: string | null; publisherId?: string | null; edition?: string | null } = {},
+    cursor?: string | null,
+  ): Observable<MarketplacePage<MarketplaceListing>> {
+    return this.get<MarketplacePage<MarketplaceListing>>('/marketplace/listings', {
+      category: filters.category ?? null,
+      status: filters.status ?? null,
+      publisherId: filters.publisherId ?? null,
+      edition: filters.edition ?? null,
+      cursor,
+      limit: 100,
+    });
+  }
+
+  createMarketplaceListing(
+    body: {
+      publisherId: string;
+      code: string;
+      name: string;
+      category: string;
+      summary: string;
+      editionCode?: string | null;
+      reason: string;
+    },
+    stepUp: string,
+    idempotencyKey: string,
+  ): Observable<MarketplaceListing> {
+    return this.post<MarketplaceListing>('/marketplace/listings', body, { stepUp, idempotencyKey });
+  }
+
+  withdrawMarketplaceListing(id: string, reason: string, stepUp: string, idempotencyKey: string) {
+    return this.post<MarketplaceListing>(`/marketplace/listings/${id}/withdraw`, { reason }, { stepUp, idempotencyKey });
+  }
+
+  listMarketplaceVersions(listingId: string): Observable<MarketplaceVersionItem[]> {
+    return this.get<MarketplaceVersionItem[]>(`/marketplace/listings/${listingId}/versions`);
+  }
+
+  addMarketplaceVersion(
+    listingId: string,
+    body: {
+      version: string;
+      minAppVersion: string;
+      maxAppVersion?: string | null;
+      artifactName: string;
+      artifactSha256: string;
+      artifactSizeBytes?: number | null;
+      releaseNotes?: string | null;
+      reason: string;
+    },
+    stepUp: string,
+    idempotencyKey: string,
+  ): Observable<MarketplaceVersionItem> {
+    return this.post<MarketplaceVersionItem>(`/marketplace/listings/${listingId}/versions`, body, {
+      stepUp,
+      idempotencyKey,
+    });
+  }
+
+  reviewMarketplaceVersion(
+    versionId: string,
+    result: string,
+    note: string,
+    reason: string,
+    stepUp: string,
+    idempotencyKey: string,
+  ): Observable<MarketplaceVersionItem> {
+    return this.post<MarketplaceVersionItem>(
+      `/marketplace/versions/${versionId}/security-review`,
+      { result, note, reason },
+      { stepUp, idempotencyKey },
+    );
+  }
+
+  certifyMarketplaceVersion(
+    versionId: string,
+    decision: string,
+    note: string,
+    reason: string,
+    stepUp: string,
+    idempotencyKey: string,
+  ): Observable<MarketplaceVersionItem> {
+    return this.post<MarketplaceVersionItem>(
+      `/marketplace/versions/${versionId}/certification`,
+      { decision, note, reason },
+      { stepUp, idempotencyKey },
+    );
+  }
+
+  publishMarketplaceVersion(versionId: string, reason: string, stepUp: string, idempotencyKey: string) {
+    return this.post<MarketplaceVersionItem>(
+      `/marketplace/versions/${versionId}/publish`,
+      { reason },
+      { stepUp, idempotencyKey },
+    );
+  }
+
+  withdrawMarketplaceVersion(versionId: string, reason: string, stepUp: string, idempotencyKey: string) {
+    return this.post<MarketplaceVersionItem>(
+      `/marketplace/versions/${versionId}/withdraw`,
+      { reason },
+      { stepUp, idempotencyKey },
+    );
+  }
+
+  listMarketplaceCatalog(
+    filters: { edition?: string | null; category?: string | null; publisherId?: string | null } = {},
+    cursor?: string | null,
+  ): Observable<MarketplacePage<MarketplaceCatalogItem>> {
+    return this.get<MarketplacePage<MarketplaceCatalogItem>>('/marketplace/catalog', {
+      edition: filters.edition ?? null,
+      category: filters.category ?? null,
+      publisherId: filters.publisherId ?? null,
+      cursor,
+      limit: 100,
+    });
+  }
+
+  listMarketplaceGrants(
+    filters: { customerId?: string | null; listingId?: string | null; status?: string | null } = {},
+    cursor?: string | null,
+  ): Observable<MarketplacePage<MarketplaceGrant>> {
+    return this.get<MarketplacePage<MarketplaceGrant>>('/marketplace/grants', {
+      customerId: filters.customerId ?? null,
+      listingId: filters.listingId ?? null,
+      status: filters.status ?? null,
+      cursor,
+      limit: 100,
+    });
+  }
+
+  createMarketplaceGrant(
+    body: {
+      listingId: string;
+      customerId: string;
+      instanceId?: string | null;
+      planId?: string | null;
+      expiresAt?: string | null;
+      reason: string;
+    },
+    stepUp: string,
+    idempotencyKey: string,
+  ): Observable<MarketplaceGrant> {
+    return this.post<MarketplaceGrant>('/marketplace/grants', body, { stepUp, idempotencyKey });
+  }
+
+  revokeMarketplaceGrant(id: string, reason: string, stepUp: string, idempotencyKey: string) {
+    return this.post<MarketplaceGrant>(`/marketplace/grants/${id}/revoke`, { reason }, { stepUp, idempotencyKey });
+  }
 }
 
 export function newIdempotencyKey(): string {
   return crypto.randomUUID();
+}
+
+export interface MarketplacePage<T> {
+  items: T[];
+  nextCursor?: string | null;
+}
+
+export interface MarketplacePublisher {
+  id: string;
+  code: string;
+  name: string;
+  kind: string;
+  contactEmail?: string | null;
+  status: string;
+  createdAt: string;
+  createdBy: string;
+  suspendedAt?: string | null;
+  suspendedReason?: string | null;
+}
+
+export interface MarketplaceListing {
+  id: string;
+  publisherId: string;
+  publisherCode: string;
+  publisherName: string;
+  publisherStatus: string;
+  publisherKind: string;
+  code: string;
+  name: string;
+  category: string;
+  summary: string;
+  editionCode?: string | null;
+  status: string;
+  createdAt: string;
+  createdBy: string;
+  publishedAt?: string | null;
+  withdrawnAt?: string | null;
+  withdrawnReason?: string | null;
+}
+
+export interface MarketplaceVersionItem {
+  id: string;
+  listingId: string;
+  version: string;
+  minAppVersion: string;
+  maxAppVersion?: string | null;
+  artifactName: string;
+  artifactSha256: string;
+  artifactSizeBytes?: number | null;
+  releaseNotes?: string | null;
+  securityReviewStatus: string;
+  securityReviewNote?: string | null;
+  securityReviewedAt?: string | null;
+  securityReviewedBy?: string | null;
+  certificationStatus: string;
+  certificationNote?: string | null;
+  certifiedAt?: string | null;
+  certifiedBy?: string | null;
+  status: string;
+  createdAt: string;
+  createdBy: string;
+  publishedAt?: string | null;
+  withdrawnAt?: string | null;
+  withdrawnReason?: string | null;
+  document?: unknown;
+  documentHash?: string | null;
+  keyId?: string | null;
+}
+
+export interface MarketplaceGrant {
+  id: string;
+  listingId: string;
+  listingCode: string;
+  listingName: string;
+  customerId: string;
+  instanceId?: string | null;
+  planId?: string | null;
+  status: string;
+  grantedAt: string;
+  grantedBy: string;
+  expiresAt?: string | null;
+  revokedAt?: string | null;
+  revokedReason?: string | null;
+}
+
+export interface MarketplaceCatalogItem {
+  listingId: string;
+  code: string;
+  name: string;
+  category: string;
+  summary: string;
+  editionCode?: string | null;
+  publisherId: string;
+  publisherCode: string;
+  publisherName: string;
+  publisherKind: string;
+  listingPublishedAt: string;
+  version: {
+    id: string;
+    version: string;
+    minAppVersion: string;
+    maxAppVersion?: string | null;
+    artifactName: string;
+    artifactSha256: string;
+    artifactSizeBytes?: number | null;
+    releaseNotes?: string | null;
+    publishedAt: string;
+    keyId: string;
+    documentHash: string;
+    document?: unknown;
+  };
 }
