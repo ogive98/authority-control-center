@@ -2,7 +2,7 @@
 // 1. Version précédente (commit CC_GATE6_PREVIOUS_COMMIT, jar construit dans un worktree temporaire)
 //    avec données réelles : client, instance, jeton, licence, installation enrôlée.
 // 2. Sauvegarde chiffrée par tools/backup/cc-backup.sh.
-// 3. Montée de version vers le jar courant (V8, clé de signature chiffrée).
+// 3. Montée de version vers le jar courant (schéma courant, clé de signature chiffrée).
 // 4. Retour arrière : restauration dans une base vide puis démarrage de la version précédente.
 // 5. Contrôles : empreinte, archive chiffrée, tête d'audit ancrée, licences identiques, refus sur
 //    archive altérée, RTO mesuré.
@@ -30,7 +30,7 @@ import {
 
 const database = process.env.CC_GATE6_RB_DATABASE ?? 'authority_cc_gate6_rb';
 const restoredDatabase = `${database}_restored`;
-const previousCommit = process.env.CC_GATE6_PREVIOUS_COMMIT ?? run('git', ['rev-parse', 'HEAD']).trim();
+const previousCommit = process.env.CC_GATE6_PREVIOUS_COMMIT ?? '12d47e1';
 const workRoot = process.env.CC_GATE6_TMP ?? 'C:/Users/admin/AppData/Local/Temp/cc-gate6';
 const backupDir = `${workRoot}/backups`;
 const passphrase = 'gate6-disposable-passphrase';
@@ -41,6 +41,7 @@ const reason = 'Exercice de restauration Gate 6';
 const t = assertions();
 const secrets = disposableSecrets();
 const currentJar = jarPath();
+const currentSchemaVersion = process.env.CC_GATE6_CURRENT_SCHEMA_VERSION ?? '11';
 const state = { totpSecret: '', installation: '', keys: null, license: '' };
 const stamp = Date.now();
 
@@ -150,8 +151,8 @@ let upgraded;
 await t.run('montée de version vers la version courante', async () => {
   useJar(currentJar);
   upgraded = await startBackend({ env: backendEnv({ database, secrets, port: 8112 }), label: 'version courante' });
-  t.check('V8 appliquée par le rôle migrateur',
-    psql(database, "select version from flyway_schema_history where success order by installed_rank desc limit 1") === '8');
+  t.check(`migration V${currentSchemaVersion} (schéma courant) appliquée par le rôle migrateur`,
+    psql(database, "select version from flyway_schema_history where success order by installed_rank desc limit 1") === currentSchemaVersion);
   t.check('clé privée chiffrée et effacée en clair',
     psql(database, "select count(*) filter (where private_key_pkcs8 is not null) || '|' || count(*) filter (where private_key_pkcs8_enc is not null) from cc_signing_key") === '0|1');
   upgraded.stop();
@@ -160,9 +161,9 @@ await t.run('montée de version vers la version courante', async () => {
 
 await t.run('retour arrière sans restauration : refus', async () => {
   useJar(previousJar);
-  const naive = await startBackend({ env: backendEnv({ database, user: 'cc_migrator', secrets, port: 8114 }), label: 'N-1 sur base V8' });
+  const naive = await startBackend({ env: backendEnv({ database, user: 'cc_migrator', secrets, port: 8114 }), label: 'N-1 sur base migrée' });
   const license = await signedAgentRequest(naive.baseUrl, state.installation, state.keys, 'GET', '/control/v1/installations/current/license');
-  t.check('N-1 sur une base V8 relit les licences déjà signées (documents stockés)', license.status === 200, `statut ${license.status}`);
+  t.check('N-1 sur une base migrée relit les licences déjà signées (documents stockés)', license.status === 200, `statut ${license.status}`);
   const client = await operatorClientWithSession(naive.baseUrl);
   const customer = await client.post('/control/v1/operator/customers', { name: 'Client Sans Restauration', reason }, { stepUp: true });
   const instance = await client.post('/control/v1/operator/instances',
@@ -170,7 +171,7 @@ await t.run('retour arrière sans restauration : refus', async () => {
   const issued = await client.post('/control/v1/operator/licenses', {
     instanceId: instance.body.id, plan: 'pro', expiresAt: new Date(Date.now() + 86_400_000 * 30).toISOString(), graceDays: 0, reason,
   }, { stepUp: true, idempotencyKey: randomUUID() });
-  t.check('N-1 sur une base V8 ne peut plus émettre de licence (clé privée chiffrée) : le retour arrière exige la restauration',
+  t.check('N-1 sur une base migrée ne peut plus émettre de licence (clé privée chiffrée) : le retour arrière exige la restauration',
     issued.status >= 400, `statut ${issued.status} ${code(issued.body)}`);
   naive.stop();
 });

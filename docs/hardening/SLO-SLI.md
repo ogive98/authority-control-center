@@ -41,16 +41,18 @@
 | Sauvegarde quotidienne | 1 sauvegarde manquante | Sauvegarde immédiate, puis vérification de l'ordonnanceur |
 | Restauration | Aucun exercice de plus de 90 jours | Nouvel exercice de restauration et de retour arrière |
 
-## 4. Résultats de référence (2026-12-19)
+## 4. Résultats de référence (2026-12-19) et rejeu post-remédiation (2026-12-22)
 
 Mesures sur le poste de développement (12 processeurs, 8 Go de mémoire, générateur de charge, serveur et base sur la même machine) — [`LOAD-TEST.md`](LOAD-TEST.md) :
 
-| Indicateur | Mesuré à 10 simultanées | Cible |
-|---|---|---|
-| Connexion opérateur p95 | 437 ms | < 2 s |
-| Battement signé p95 | 180 ms | < 500 ms |
-| Retrait de licence p95 | 48 ms | < 300 ms |
-| Erreurs | 0 | 0 |
-| Restauration et retour arrière | 15 s | < 4 h |
+| Indicateur | Référence 2026-12-19 (10 simultanées) | Rejeu 2026-12-22 (10 simultanées) | Cible |
+|---|---|---|---|
+| Connexion opérateur p95 | 437 ms | 651 ms | < 2 s |
+| Battement signé p95 | 180 ms | 282 ms | < 500 ms |
+| Retrait de licence p95 | 48 ms | 72 ms | < 300 ms |
+| Erreurs | 0 | 0 | 0 |
+| Restauration et retour arrière | 15 s | 18 s | < 4 h |
+
+Les deux rejeux respectent les cibles ; la variance entre rejeux est liée au poste local partagé. Le rejeu 2026-12-22 est postérieur à la remédiation CC-ADR-020 (Spring Boot 4.1.4, Angular paresseux 22.3.4, PostgreSQL 16.16, projections SQL explicites, limites mémoire). Voir [`REMEDIATION-2026-12-22.md`](REMEDIATION-2026-12-22.md) et [`RESTORE-AND-ROLLBACK-TEST.md`](RESTORE-AND-ROLLBACK-TEST.md).
 
 La première mesure en production devra être refaite depuis l'extérieur, à charge nominale, pour confirmer ces valeurs.

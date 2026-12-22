@@ -22,21 +22,22 @@ Plan de contrôle unique de l'écosystème **AUTHORITY** : identité opérateur 
 - [CC-ADR-017](docs/adr/CC-ADR-017-identite-revocation-rotation.md) — identité : révocation, réinitialisation et rotation (R-21) — administration des opérateurs, mot de passe obligatoire, rotation de la paire Ed25519 et de `CC_MFA_ENCRYPTION_KEY`
 - [CC-ADR-018](docs/adr/CC-ADR-018-marketplace.md) — Marketplace : éditeurs, fiches, versions certifiées, manifeste de version signé Ed25519, droits par client/instance et catalogue agent filtré par édition et compatibilité
 - [CC-ADR-019](docs/adr/CC-ADR-019-support-customer-success.md) — Support & Customer Success : tickets et SLA dérivés, diagnostic sous consentement temporaire (≤ 7 jours, lecture seule), interventions, documentation, satisfaction, historique client
+- [CC-ADR-020](docs/adr/CC-ADR-020-dependances-performance-gouvernance-correctifs.md) — dépendances, performance et gouvernance des correctifs : versions épinglées, Actuator réduit, gzip statique, lazy routes, projections SQL, clé privée à la demande, Dependabot/Trivy/SBOM
 
 Dossier de validation, blueprint, contrats et UX : `docs/PHASE-1-VALIDATION.md`, `docs/PHASE-2-VALIDATION.md`, `docs/blueprint/`, `docs/contracts/`, `docs/ux/`. Durcissement (revue de sécurité, SLO, charge, restauration) : `docs/hardening/` ; acceptation Gate 6 : `docs/GATE-6-VALIDATION.md` ; procédures d'exploitation : `docs/runbooks/`.
 
 ## Structure
 
 ```
-backend/   Spring Boot 4.1.2 / Java 21 — identité opérateur MFA, audit chaîné, health (port 8081)
-frontend/  Angular 22.3.2 — connexion opérateur MFA + console : Supervision (accueil), Clients, Instances (télémétrie, registre déclaré), Licences, Entitlements, Commandes, Registre, Releases, Facturation, Marketplace, Support, Audit, Éditions, Opérateurs (ADMIN, clés de signature), changement de mot de passe, sélecteur d'édition et vue consolidée « Toutes éditions »
+backend/   Spring Boot 4.1.4 / Java 21 — identité opérateur MFA, audit chaîné, health (port 8081)
+frontend/  Angular 22.3.4 (CLI/build 22.3.2) — connexion opérateur MFA + console : Supervision (accueil), Clients, Instances (télémétrie, registre déclaré), Licences, Entitlements, Commandes, Registre, Releases, Facturation, Marketplace, Support, Audit, Éditions, Opérateurs (ADMIN, clés de signature), changement de mot de passe, sélecteur d'édition et vue consolidée « Toutes éditions »
 docs/      ADR, blueprint, contrats, UX, validations, hardening, runbooks
 tools/     contrôles documentaires, rôles PostgreSQL (db), sauvegarde et restauration (backup), tests de bout en bout, charge et retour arrière (gate6)
 ```
 
 ## Prérequis
 
-- JDK 21, Node.js 24, Docker (PostgreSQL 16 local sur le port 5440)
+- JDK 21, Node.js 24.24 (voir `.nvmrc`), Docker (PostgreSQL 16.16 en local sur le port 5440)
 
 ## Démarrage local
 
@@ -78,11 +79,11 @@ node tools/gate6/e2e.mjs                   # 42 contrôles : en-têtes, session 
 node tools/gate6/identity-e2e.mjs          # 88 contrôles : opérateurs (désactivation, réinitialisations, sessions), mot de passe obligatoire, rotation Ed25519 et clé MFA
 node tools/gate6/marketplace-e2e.mjs       # 66 contrôles : éditeurs, fiches, versions (revue, certification, manifeste signé vérifié), catalogue, droits, pull agent
 node tools/gate6/support-e2e.mjs           # 98 contrôles : tickets, SLA, consentement diagnostic, interventions, documentation, historique client, tableau de bord
-node tools/gate6/restore-rollback-test.mjs # restauration d'une sauvegarde chiffrée et retour arrière (construit la version précédente)
+node tools/gate6/restore-rollback-test.mjs # restauration d'une sauvegarde chiffrée et retour arrière (version précédente 12d47e1, schéma V7 → courant V11)
 node tools/gate6/load.mjs                  # charge : santé, connexion, battement et retrait signés, lecture (1, 10, 50 simultanées)
 ```
 
-CI GitHub Actions : `.github/workflows/ci.yml` (documentation, frontend, backend, migrations, sécurité).
+CI GitHub Actions : `.github/workflows/ci.yml` (documentation, frontend, backend, migrations, images, sécurité) ; mises à jour hebdomadaires des dépendances via `.github/dependabot.yml` ; politique de correctifs : `docs/hardening/PATCH-POLICY.md` ; remédiation audit 2026-12-22 : `docs/hardening/REMEDIATION-2026-12-22.md`.
 
 ## Sécurité
 
@@ -107,3 +108,4 @@ CI GitHub Actions : `.github/workflows/ci.yml` (documentation, frontend, backend
 - **L8** ✅ supervision en lecture seule des connexions (états dérivés, seuils de fraîcheur), commandes (débit, latence, taux d'échec, activité 7 jours) et opérations (historique, filtres risque/type), alertes calculées — read model dérivé sans nouvelle table (CC-ADR-014) ; L8.2 évaluation DEC-013 AI Gateway : non retenu dans le CC, moteur Runtime, gouvernance par contrat différée (`docs/blueprint/EVALUATION-DEC-013-AI-GATEWAY.md`)
 - **L9** ✅ (hors pilote) L9.1 facturation : domaine commercial autonome séparé du métier ERP (DEC-014, CC-ADR-015) — offres/tarifs (TVA unique 0..30 %), abonnements, factures à numérotation annuelle `INV-AAAA-%06d` (brouillon → émise → payée/annulée, unicité de période non annulée), encaissements manuels (virement/chèque/espèces/autre, partiels, sans dépassement), tableau de bord MRR/ARR/encours/taux d'encaissement/activité 6 mois ; aucun connecteur de paiement, aucune donnée comptable ERP ; **L9.2** ✅ Marketplace (CC-ADR-018, V10) : éditeurs, fiches, versions revues/certifiées, manifeste signé, catalogue et droits, pull agent ; **L9.3** ✅ Support (CC-ADR-019, V11, owner-delegated) : tickets et SLA dérivés, diagnostic sous consentement temporaire, interventions, documentation, satisfaction, historique client
 - **L10** ✅ durcissement Gate 6 (CC-ADR-016) : revue de sécurité (12 constats : 10 corrigés après L10.1, 2 acceptés), clé privée de signature chiffrée (V8), rôles à privilèges minimaux, garde-fou de production, CSP, limitation par IP, vérification hors ligne de l'audit, sauvegarde chiffrée, exercices de restauration / retour arrière (20 contrôles, RTO 15 s) et de charge (cibles SLO respectées à charge nominale), 4 runbooks ; **L10.1** ✅ identité R-21 (CC-ADR-017, V9) : F-10 corrigé (administration des opérateurs, mot de passe obligatoire, rotation Ed25519 et clé MFA)
+- **Remédiation 2026-12-22** ✅ (CC-ADR-020) : Spring Boot 4.1.4, Angular 22.3.4 (CLI/build 22.3.2), PostgreSQL 16.16, Node.js 24.24 pour le build ; Actuator réduit (`health,info`, `heapdump.access: none`), gzip des actifs statiques uniquement, routes Angular paresseuses, projections SQL explicites, clé privée déchiffrée à la demande, limites mémoire des conteneurs, Dependabot et job CI `images` (Trivy) ; preuves locales (backend 132 tests, E2E 294/294, restauration 20/20 avec RTO 18 s, charge 6/6) ; CI distante non validée (facturation), aucune preuve en production

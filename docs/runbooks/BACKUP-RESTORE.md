@@ -85,4 +85,4 @@ Contrôles après bascule : santé, connexion d'un opérateur avec code TOTP, re
 ## 5. Perte de données et durée
 
 - Données perdues : tout ce qui a été écrit après la sauvegarde restaurée (24 h au plus avec la sauvegarde quotidienne).
-- Durée mesurée à l'exercice du 2026-12-19 : 15 secondes sur une base de quelques dizaines de lignes. Refaire l'exercice sur les données de production pour confirmer la cible de 4 h.
+- Durée mesurée aux exercices des 2026-12-19 et 2026-12-22 : 15 secondes puis 18 secondes sur une base de quelques dizaines de lignes. Refaire l'exercice sur les données de production pour confirmer la cible de 4 h.

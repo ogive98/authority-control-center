@@ -101,15 +101,48 @@ jobs:
           psql -h 127.0.0.1 -U postgres -d authority_cc_ci -v ON_ERROR_STOP=1 -f ../tools/db/roles.sql
           psql -h 127.0.0.1 -U postgres -d postgres -v ON_ERROR_STOP=1 \
             -c "ALTER DATABASE authority_cc_ci OWNER TO cc_migrator" \
+            -c "ALTER ROLE cc_migrator PASSWORD 'ci-disposable'" \
             -c "ALTER ROLE cc_app PASSWORD 'ci-disposable-app'"
       - name: Apply and validate Flyway migrations
         working-directory: backend
         env:
           CC_CI_DB_URL: jdbc:postgresql://127.0.0.1:5432/authority_cc_ci
-          CC_CI_DB_USER: cc_ci
+          CC_CI_DB_USER: cc_migrator
           CC_CI_DB_PASSWORD: ci-disposable
           CC_CI_APP_DB_PASSWORD: ci-disposable-app
         run: ./mvnw -B -Dtest=MigrationQualificationTest test
+
+  images:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Build backend image
+        run: docker build -t authority-control-center-backend:ci ./backend
+      - name: Build frontend image
+        run: docker build -t authority-control-center-frontend:ci ./frontend
+      - name: Scan backend image (Trivy, blocking on fixable HIGH and CRITICAL)
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          scan-type: image
+          image-ref: authority-control-center-backend:ci
+          severity: CRITICAL,HIGH
+          ignore-unfixed: true
+          exit-code: '1'
+          format: table
+          trivyignores: .github/security/trivyignore
+      - name: Scan frontend image (Trivy, blocking on fixable HIGH and CRITICAL)
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          scan-type: image
+          image-ref: authority-control-center-frontend:ci
+          severity: CRITICAL,HIGH
+          ignore-unfixed: true
+          exit-code: '1'
+          format: table
+          trivyignores: .github/security/trivyignore
 
   security:
     runs-on: ubuntu-latest

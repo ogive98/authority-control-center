@@ -23,6 +23,7 @@
 | [CC-ADR-017](CC-ADR-017-identite-revocation-rotation.md) | Identité : révocation, réinitialisation et rotation (dette R-21, suite de F-10) — administration des opérateurs, changement de mot de passe obligatoire, rotation de la paire Ed25519 et de `CC_MFA_ENCRYPTION_KEY` (owner-delegated) | Accepted (2026-12-22) |
 | [CC-ADR-018](CC-ADR-018-marketplace.md) | Marketplace : éditeurs, fiches, versions semver revues et certifiées, manifeste de version signé Ed25519, catalogue opérateur, droits par client/instance et catalogue agent filtré par édition et compatibilité (owner-delegated) | Accepted (2026-12-22) |
 | [CC-ADR-019](CC-ADR-019-support-customer-success.md) | Support & Customer Success : tickets et SLA dérivés, diagnostic à distance sous consentement temporaire, interventions, documentation, satisfaction, historique client (owner-delegated) | Accepted (2026-12-22) |
+| [CC-ADR-020](CC-ADR-020-dependances-performance-gouvernance-correctifs.md) | Dépendances, performance et gouvernance des correctifs : versions épinglées, Actuator réduit, gzip statique, lazy routes, projections SQL, clé privée à la demande, mémoire conteneurs, Dependabot/Trivy/SBOM (owner-delegated) | Accepted (2026-12-22) |
 
 Série « scope legacy AUTHORITY » (ADR-0001…0005, audit Control Center pour AUTHORITY legacy, pilote Fattorie Covelli) : **archivée** dans [`docs/archive/scope-legacy-authority/`](../archive/scope-legacy-authority/) — hors périmètre de ce projet, conservée pour historique uniquement.
 

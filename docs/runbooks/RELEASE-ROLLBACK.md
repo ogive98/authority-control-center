@@ -48,7 +48,7 @@ Un contrôle en échec : passer au §4.
    Pour utiliser l'image de la version précédente, lui donner le nom attendu par la pile (`docker tag authority-cc-backend:precedent <image de la pile>`) avant le `up`, puis reconstruire lors de la correction suivante.
 5. Reprendre les contrôles du §3.
 
-Durée mesurée à l'exercice du 2026-12-19 : 15 secondes hors téléchargement d'image (cible : 4 h).
+Durée mesurée aux exercices des 2026-12-19 et 2026-12-22 : 15 secondes puis 18 secondes hors téléchargement d'image (cible : 4 h).
 
 ## 5. À ne pas faire
 

@@ -76,11 +76,11 @@ Un seul déployable Spring Boot, packages fermés par module (ArchUnit), layout 
 
 ## 4. Stack et exigences techniques
 
-- Backend : **Java 21**, **Spring Boot 4.1.x** (aligné socle), Maven Wrapper, Spring Security, Spring Session JDBC, Flyway, springdoc (OpenAPI versionné dans le dépôt + test de dérive), Micrometer/Prometheus, ArchUnit, Spotless, JaCoCo.
-- Base : **PostgreSQL 16 dédiée** (`authority_control_center`), migrations Flyway expand/contract.
-- Frontend : **Angular 22** (signaux/zoneless, comme le socle), i18n FR/EN/IT/AR + RTL, thème sombre/clair, design tokens graphite/noir + lime + cyan (phase 2), CSP stricte.
+- Backend : **Java 21**, **Spring Boot 4.1.4** (aligné socle), Maven Wrapper, Spring Security, Spring Session JDBC, Flyway, springdoc (OpenAPI versionné dans le dépôt + test de dérive), Micrometer/Prometheus, ArchUnit, Spotless, JaCoCo. Actuator exposé en `health,info` uniquement (`heapdump.access: none`, `show-details: never`) — CC-ADR-020.
+- Base : **PostgreSQL 16.16** dédiée (`authority_control_center`) en image épinglée `postgres:16.16-alpine`, migrations Flyway expand/contract (V1–V11 ; V1–V8 gelées).
+- Frontend : **Angular 22.3.4** (framework et `@angular/compiler-cli` ; `@angular/cli`/`@angular/build` 22.3.2 ; signaux/zoneless, comme le socle), routes paresseuses par écran, i18n FR/EN/IT/AR + RTL, thème sombre/clair, design tokens graphite/noir + lime + cyan (phase 2), CSP stricte ; nginx gzip les actifs statiques uniquement (`gzip off` sur `/control/`) ; build Node.js **24.24.0** (`.nvmrc`, `node:24.24-alpine`).
 - Déploiement : **VPS + Docker Compose** (api, db, Caddy TLS), indépendant du déploiement AUTHORITY PRO ; secrets par variables/coffre (références opaques uniquement).
-- Non-fonctionnel : listes paginées (curseur), pas de polling agressif (SSE/WS seulement si justifié), tâches longues asynchrones, timeout/retry/backoff, `Idempotency-Key`, outbox/inbox seulement sur besoin prouvé (DEC-007), tests unitaires/intégration/architecture/contrat/E2E, CI à gates, SBOM/scans.
+- Non-fonctionnel : listes paginées (curseur), pas de polling agressif (SSE/WS seulement si justifié), tâches longues asynchrones, timeout/retry/backoff, `Idempotency-Key`, outbox/inbox seulement sur besoin prouvé (DEC-007), tests unitaires/intégration/architecture/contrat/E2E, CI à gates, SBOM/scans ; mémoire limitée par conteneur (`mem_limit: 1g`, `-XX:MaxRAMPercentage=75`). Décisions et propositions différées : CC-ADR-020.
 
 ## 5. Sécurité (résumé — détail `THREAT-MODEL.md`)
 
