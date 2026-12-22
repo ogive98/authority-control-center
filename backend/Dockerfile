@@ -5,7 +5,7 @@ RUN mvn -B -q -DskipTests dependency:go-offline
 COPY src src
 RUN mvn -B -q -DskipTests package
 
-FROM eclipse-temurin:21.0.13.1_2-jre
+FROM eclipse-temurin:24.0.2_12-jre
 WORKDIR /app
 RUN DEBIAN_FRONTEND=noninteractive apt-get update \
     && DEBIAN_FRONTEND=noninteractive apt-get upgrade -y --no-install-recommends \
