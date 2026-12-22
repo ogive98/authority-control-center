@@ -28,6 +28,8 @@ management:
       exposure:
         include: health,info
   endpoint:
+    heapdump:
+      access: none
     health:
       probes:
         enabled: true
