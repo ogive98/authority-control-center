@@ -98,7 +98,7 @@ jobs:
         env:
           PGPASSWORD: ci-disposable
         run: |
-          psql -h 127.0.0.1 -U postgres -d authority_cc_ci -v ON_ERROR_STOP=1 -f ../tools/db/roles.sql
+          psql -h 127.0.0.1 -U postgres -d authority_cc_ci -v ON_ERROR_STOP=1 -f tools/db/roles.sql
           psql -h 127.0.0.1 -U postgres -d postgres -v ON_ERROR_STOP=1 \
             -c "ALTER DATABASE authority_cc_ci OWNER TO cc_migrator" \
             -c "ALTER ROLE cc_migrator PASSWORD 'ci-disposable'" \

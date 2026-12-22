@@ -9,8 +9,8 @@
 
 ### D-REM-01 — Versions épinglées et à jour
 
-- Backend : Spring Boot `4.1.2` → `4.1.4` (`backend/pom.xml`), Java 21 inchangé. Images Docker épinglées : `maven:3.9.16-eclipse-temurin-21`, `eclipse-temurin:21.0.12.1_1-jre`.
-- Frontend : Angular framework et `@angular/compiler-cli` `22.3.2` → `22.3.4` (`@angular/cli` et `@angular/build` restent `22.3.2`, dernière version publiée) ; `engines.node` `>=24.24.0 <25` ; `.nvmrc` `24.24.0` ; images `node:24.24-alpine` et `nginx:1.27.5-alpine`.
+- Backend : Spring Boot `4.1.2` → `4.1.4` (`backend/pom.xml`), Java 21 inchangé. Images Docker épinglées : `maven:3.9.16-eclipse-temurin-21`, `eclipse-temurin:21.0.13.1_2-jre` (le runtime applique `apt-get upgrade` et retire le binaire `pebble` inutilisé de l'image de base Ubuntu 26.04).
+- Frontend : Angular framework et `@angular/compiler-cli` `22.3.2` → `22.3.4` (`@angular/cli` et `@angular/build` restent `22.3.2`, dernière version publiée) ; `engines.node` `>=24.24.0 <25` ; `.nvmrc` `24.24.0` ; images `node:24.24-alpine` et `nginx:1.31.11-alpine`.
 - Base : `postgres:16-alpine` → `postgres:16.16-alpine` dans `docker-compose.yml` et le service PostgreSQL de la CI (`migrations`).
 - CI : Node.js `24.24.0` pour les jobs documentation et frontend.
 - E4/E5 (Angular) étaient déjà corrigés en amont pour le CC selon la vérification des avis ; la montée en 22.3.4 est appliquée par précaution et alignement. E6 (SSR), E8 (HTTP/2 Node en production) et E3 (path matching) ne s'appliquent pas au CC ; E7 (Node) ne concerne que l'outillage de build, épinglé malgré tout.

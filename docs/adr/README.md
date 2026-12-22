@@ -25,7 +25,7 @@
 | [CC-ADR-019](CC-ADR-019-support-customer-success.md) | Support & Customer Success : tickets et SLA dérivés, diagnostic à distance sous consentement temporaire, interventions, documentation, satisfaction, historique client (owner-delegated) | Accepted (2026-12-22) |
 | [CC-ADR-020](CC-ADR-020-dependances-performance-gouvernance-correctifs.md) | Dépendances, performance et gouvernance des correctifs : versions épinglées, Actuator réduit, gzip statique, lazy routes, projections SQL, clé privée à la demande, mémoire conteneurs, Dependabot/Trivy/SBOM (owner-delegated) | Accepted (2026-12-22) |
 
-Série « scope legacy AUTHORITY » (ADR-0001…0005, audit Control Center pour AUTHORITY legacy, pilote Fattorie Covelli) : **archivée** dans [`docs/archive/scope-legacy-authority/`](../archive/scope-legacy-authority/) — hors périmètre de ce projet, conservée pour historique uniquement.
+Série « scope legacy AUTHORITY » (ADR-0001…0005, audit Control Center pour AUTHORITY legacy, pilote Fattorie Covelli) : **archivée localement** dans `docs/archive/scope-legacy-authority/` (hors Git) — hors périmètre de ce projet, conservée pour historique uniquement.
 
 Les ADR `ADR-0001` → `ADR-0034` du dépôt `authority-pro` restent la référence du socle AUTHORITY PRO ; les ADR `CC-ADR-*` ci-dessus sont propres au Control Center.
 

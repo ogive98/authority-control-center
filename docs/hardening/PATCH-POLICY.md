@@ -16,8 +16,8 @@
 
 ## 2. Versions épinglées
 
-- **Backend** : Spring Boot `4.1.4`, Java 21, Maven Wrapper 3.9.16 ; images `maven:3.9.16-eclipse-temurin-21` et `eclipse-temurin:21.0.12.1_1-jre`. Le stage de build Docker utilise le Maven 3.9.16 de l'image de base (même version que le wrapper) plutôt qu'un re-téléchargement via `./mvnw` dans le conteneur.
-- **Frontend** : Angular framework et `@angular/compiler-cli` `22.3.4`, `@angular/cli` et `@angular/build` `22.3.2` (dernière version publiée de ces paquets), TypeScript `~6.0.2` ; images `node:24.24-alpine`, `nginx:1.27.5-alpine`. Node.js d'outillage `24.24.0` (`.nvmrc`, `engines.node` `>=24.24.0 <25`, CI).
+- **Backend** : Spring Boot `4.1.4`, Java 21, Maven Wrapper 3.9.16 ; images `maven:3.9.16-eclipse-temurin-21` et `eclipse-temurin:21.0.13.1_2-jre` (le runtime applique les mises à jour de sécurité Ubuntu par `apt-get upgrade` et retire le binaire `pebble` non utilisé). Le stage de build Docker utilise le Maven 3.9.16 de l'image de base (même version que le wrapper) plutôt qu'un re-téléchargement via `./mvnw` dans le conteneur.
+- **Frontend** : Angular framework et `@angular/compiler-cli` `22.3.4`, `@angular/cli` et `@angular/build` `22.3.2` (dernière version publiée de ces paquets), TypeScript `~6.0.2` ; images `node:24.24-alpine`, `nginx:1.31.11-alpine`. Node.js d'outillage `24.24.0` (`.nvmrc`, `engines.node` `>=24.24.0 <25`, CI).
 - **Base** : `postgres:16.16-alpine` dans `docker-compose.yml` et dans le service PostgreSQL de la CI.
 - Les tags flottants (`postgres:16-alpine`, `node:24-alpine`, etc.) sont proscrits pour les composants de la pile ; un tag flottant ne doit pas être réintroduit sans décision tracée.
 
