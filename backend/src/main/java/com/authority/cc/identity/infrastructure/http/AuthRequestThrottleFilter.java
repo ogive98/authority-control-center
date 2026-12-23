@@ -26,6 +26,9 @@ public class AuthRequestThrottleFilter extends OncePerRequestFilter {
 
     private static final Logger log = LoggerFactory.getLogger(AuthRequestThrottleFilter.class);
     private static final String AUTH_PATH_PREFIX = "/control/v1/operator/auth/";
+    private static final java.util.List<String> PUBLIC_AUTH_PATHS = java.util.List.of(
+            "/control/v1/public/auth/login",
+            "/control/v1/public/auth/register");
 
     private final IpRequestThrottle throttle;
     private final Duration window;
@@ -40,8 +43,9 @@ public class AuthRequestThrottleFilter extends OncePerRequestFilter {
     @Override
     protected void doFilterInternal(HttpServletRequest request, HttpServletResponse response, FilterChain chain)
             throws ServletException, IOException {
-        if (!HttpMethod.POST.name().equals(request.getMethod())
-                || !request.getRequestURI().startsWith(AUTH_PATH_PREFIX)) {
+        String uri = request.getRequestURI();
+        boolean authPath = uri.startsWith(AUTH_PATH_PREFIX) || PUBLIC_AUTH_PATHS.contains(uri);
+        if (!HttpMethod.POST.name().equals(request.getMethod()) || !authPath) {
             chain.doFilter(request, response);
             return;
         }

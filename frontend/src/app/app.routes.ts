@@ -1,5 +1,6 @@
 import { Routes } from '@angular/router';
 import { authGuard, guestGuard } from './core/auth.guard';
+import { portalGuard, portalGuestGuard } from './core/portal.guard';
 import { ShellPage } from './pages/shell-page';
 
 export const routes: Routes = [
@@ -12,6 +13,25 @@ export const routes: Routes = [
     path: 'mfa',
     loadComponent: () => import('./pages/mfa-page').then((m) => m.MfaPage),
     canActivate: [guestGuard],
+  },
+  {
+    path: 'tarifs',
+    loadComponent: () => import('./pages/pricing-page').then((m) => m.PricingPage),
+  },
+  {
+    path: 'inscription',
+    loadComponent: () => import('./pages/register-page').then((m) => m.RegisterPage),
+    canActivate: [portalGuestGuard],
+  },
+  {
+    path: 'connexion',
+    loadComponent: () => import('./pages/portal-login-page').then((m) => m.PortalLoginPage),
+    canActivate: [portalGuestGuard],
+  },
+  {
+    path: 'portail',
+    loadComponent: () => import('./pages/portal-page').then((m) => m.PortalPage),
+    canActivate: [portalGuard],
   },
   {
     path: '',

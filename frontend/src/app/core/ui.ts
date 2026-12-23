@@ -344,6 +344,8 @@ export function paymentMethodLabel(method: string): string {
       return 'Chèque';
     case 'OTHER':
       return 'Autre';
+    case 'CARD':
+      return 'Carte bancaire';
     default:
       return method;
   }

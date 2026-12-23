@@ -125,6 +125,25 @@ public class CustomerService {
         return require(customerId);
     }
 
+    @Transactional
+    public PlatformCustomer provision(UUID actorId, String actorType, String name, String contactEmail, String reason) {
+        Instant now = Instant.now().truncatedTo(ChronoUnit.MICROS);
+        PlatformCustomer customer = new PlatformCustomer(
+                UUID.randomUUID(), name.trim(), contactEmail == null ? null : contactEmail.trim(), "ACTIVE", now);
+        store.insertCustomer(customer);
+        var operation = operations.record(
+                "CUSTOMER_CREATE", "CUSTOMER", customer.id().toString(), actorId, reason, "L1", null,
+                "customer:" + customer.id());
+        audit.append(
+                actorType,
+                actorId.toString(),
+                "CUSTOMER_PROVISIONED",
+                "CUSTOMER",
+                customer.id().toString(),
+                Map.of("operationId", operation.id().toString(), "source", "PORTAL"));
+        return customer;
+    }
+
     public List<PlatformCustomer> list(Instant before, int limit) {
         return store.list(before, limit);
     }

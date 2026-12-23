@@ -140,6 +140,19 @@ Aucune nouvelle table : la migration `V12__operator_approvals_and_roles.sql` él
 
 La migration `V13__slo_continuous_measurement.sql` crée `cc_slo_minute` (CC-ADR-022) : agrégats additifs par minute et par endpoint SLI (`health|login|heartbeat|license`) — `requests`, `errors`, histogramme `le_50`…`le_10000` + `le_inf`, `max_ms`, `updated_at` ; clé primaire `(bucket_start, endpoint)`, index `cc_slo_minute_bucket_idx`, contraintes d'endpoint et de valeurs non négatives. Rétention 35 jours, purge au vidage ; `cc_app` possède CRUD (octroi par défauts de privilèges du rôle `cc_migrator`).
 
+### 2.6 nonies Site marchand et espace client (`portal`, V14, L13)
+
+La migration `V14__portal_commerce.sql` crée le commerce public et étend les paiements (CC-ADR-023) :
+
+| Table | Colonnes clés | Notes |
+|---|---|---|
+| `cc_portal_account` | `id`, `email_normalized` (unique), `password_hash` (BCrypt), `customer_id` (ref `cc_platform_customer`), `display_name`, `status` (`ACTIVE|DISABLED`), `last_login_at`, `created_at`, `updated_at` | un compte par client plateforme ; e-mail normalisé en minuscules ; jamais de mot de passe en clair |
+| `cc_portal_session` | `id`, `account_id`, `token_hash` (SHA-256 unique), `csrf_hash` (SHA-256), `expires_at`, `revoked_at`, `created_at` | jeton brut uniquement dans le cookie `cc_portal_session` ; CSRF tourné sur `/me` |
+| `cc_portal_checkout` | `id`, `account_id`, `customer_id`, `plan_id`, `plan_code`, `plan_name`, `edition_code`, `instance_name`, `currency`, `interval`, `unit_amount_minor`, `tax_rate_bp`, `quantity`, `subtotal_minor`, `tax_minor`, `total_minor`, `period_start`, `period_end`, `status` (`PENDING|COMPLETED|CANCELLED|FAILED`), `provider` (`STRIPE|MANUAL`), `provider_session_id`, `payment_url`, `payment_reference`, `subscription_id`, `invoice_id`, `instance_id`, `license_id`, `created_at`, `updated_at`, `completed_at`, `cancelled_at` | index unique partiel `(provider, provider_session_id)` ; montants figés à la création ; liens posés par le provisionnement |
+| `cc_portal_payment_event` | `id`, `provider`, `event_id`, `event_type`, `checkout_id`, `status` (`PROCESSED|IGNORED|REJECTED`), `payload_hash`, `received_at` | unique `(provider, event_id)` ; idempotence des webhooks ; aucun corps complet de carte |
+
+`cc_billing_payment.method` accepte désormais `CARD` (paiement Stripe, référence `STRIPE:<sessionId>`), en plus des méthodes manuelles.
+
 ### 2.7 Opérations, approbations, audit (`operations`, `audit`)
 
 | Table | Colonnes clés | Notes |

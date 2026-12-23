@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: AUTHORITY PRO Control Center — Control API (draft Gate 1)
-  version: 0.12.0-draft
+  version: 0.13.0-draft
   description: >
     Contrat brouillon de la verticale pilote (gate 1). Endpoints agent et opérateur
     autour de la licence, des entitlements séparés, de l'enrôlement et du heartbeat.
@@ -58,6 +58,15 @@ info:
     alertes calculées (SLO_NO_DATA, SLO_AVAILABILITY_*, SLO_LATENCY_BREACH,
     SLO_BACKUP_*, SLO_RESTORE_*) ; ETag conditionnel (304) sur /operator/editions
     et /operator/me uniquement.
+    L13 (CC-ADR-023) : site marchand public et espace client — catalogue public
+    (offres actives, éditions, catalogue marketplace), inscription/connexion/session
+    client (cookie cc_portal_session HttpOnly, CSRF en en-tête, jeton et CSRF stockés
+    hachés), commandes Stripe Checkout (carte, redirection hébergée, aucune donnée
+    carte dans le CC) et virement manuel (confirmation ou annulation opérateur),
+    webhooks Stripe signés et idempotents, provisionnement automatique
+    abonnement/facture/instance/licence, espace client (abonnements, factures,
+    instances, jetons d'enrôlement). V14 : compte, session, commande et
+    événement de paiement portail.
 servers:
   - url: /control/v1
 paths:
@@ -3354,6 +3363,417 @@ paths:
         '404': { $ref: '#/components/responses/Problem' }
         '409': { $ref: '#/components/responses/Problem' }
 
+  /public/catalog:
+    get:
+      summary: Catalogue public (offres actives, éditions, catalogue marketplace)
+      operationId: getPublicCatalog
+      security: []
+      parameters:
+        - name: edition
+          in: query
+          schema: { type: string, maxLength: 30 }
+        - name: category
+          in: query
+          schema: { type: string, maxLength: 40 }
+        - name: publisherId
+          in: query
+          schema: { type: string, format: uuid }
+        - name: cursor
+          in: query
+          schema: { type: string }
+        - name: limit
+          in: query
+          schema: { type: integer, minimum: 1, maximum: 50, default: 50 }
+      responses:
+        '200':
+          description: Catalogue public
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PublicCatalog' }
+        '400': { $ref: '#/components/responses/Problem' }
+  /public/auth/register:
+    post:
+      summary: Créer un compte client et ouvrir une session portail
+      operationId: registerPortalAccount
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/PortalRegisterRequest' }
+      responses:
+        '201':
+          description: Compte créé, cookie cc_portal_session posé
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PortalSessionResponse' }
+        '400': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/Problem' }
+  /public/auth/login:
+    post:
+      summary: Connexion client (e-mail + mot de passe)
+      operationId: loginPortalAccount
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/PortalLoginRequest' }
+      responses:
+        '200':
+          description: Session portail ouverte
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PortalSessionResponse' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/Problem' }
+  /public/auth/logout:
+    post:
+      summary: Fermer la session portail (révoque la session et efface le cookie)
+      operationId: logoutPortalAccount
+      security: []
+      parameters:
+        - $ref: '#/components/parameters/PortalCsrfTokenOptional'
+      responses:
+        '204': { description: Session fermée (idempotent même si déjà expirée) }
+  /public/webhooks/stripe:
+    post:
+      summary: Webhook Stripe signé et idempotent (checkout.session.completed, expired, async_payment_failed)
+      operationId: stripeWebhook
+      security: []
+      parameters:
+        - name: Stripe-Signature
+          in: header
+          required: true
+          schema: { type: string }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: string, description: Corps brut vérifié HMAC-SHA256 (tolérance CC_STRIPE_WEBHOOK_TOLERANCE) }
+      responses:
+        '200':
+          description: Événement traité, ignoré ou rejoué
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/WebhookResponse' }
+        '400': { $ref: '#/components/responses/Problem' }
+        '503': { $ref: '#/components/responses/Problem', description: Secret webhook non configuré (CC.PAYMENT_PROVIDER_DISABLED) }
+  /account/me:
+    get:
+      summary: Profil client et rotation du jeton CSRF portail
+      operationId: getPortalMe
+      security:
+        - portalSession: []
+      responses:
+        '200':
+          description: Profil et nouveau jeton CSRF (en-tête X-CSRF-Token pour les mutations)
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PortalMeResponse' }
+        '401': { $ref: '#/components/responses/Problem' }
+  /account/checkouts:
+    get:
+      summary: Commandes du compte client
+      operationId: listPortalCheckouts
+      security:
+        - portalSession: []
+      parameters:
+        - name: limit
+          in: query
+          schema: { type: integer, minimum: 1, maximum: 100, default: 50 }
+      responses:
+        '200':
+          description: Commandes du compte
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/PortalCheckout' }
+        '401': { $ref: '#/components/responses/Problem' }
+    post:
+      summary: Créer une commande (Stripe Checkout si fournisseur actif, sinon virement manuel)
+      operationId: createPortalCheckout
+      security:
+        - portalSession: []
+      parameters:
+        - $ref: '#/components/parameters/CsrfToken'
+        - name: Idempotency-Key
+          in: header
+          schema: { type: string }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/PortalCheckoutRequest' }
+      responses:
+        '201':
+          description: Commande créée (paymentUrl Stripe ou référence de virement)
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PortalCheckout' }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
+        '503': { $ref: '#/components/responses/Problem' }
+  /account/checkouts/{id}:
+    get:
+      summary: Détail d'une commande du compte
+      operationId: getPortalCheckout
+      security:
+        - portalSession: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        '200':
+          description: Commande
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PortalCheckout' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+  /account/checkouts/{id}/cancel:
+    post:
+      summary: Annuler une commande en attente (virement manuel)
+      operationId: cancelPortalCheckout
+      security:
+        - portalSession: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+        - $ref: '#/components/parameters/CsrfToken'
+      responses:
+        '200':
+          description: Commande annulée
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PortalCheckout' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
+  /account/subscriptions:
+    get:
+      summary: Abonnements du compte client
+      operationId: listPortalSubscriptions
+      security:
+        - portalSession: []
+      parameters:
+        - name: limit
+          in: query
+          schema: { type: integer, minimum: 1, maximum: 100, default: 50 }
+      responses:
+        '200':
+          description: Abonnements
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { type: object, additionalProperties: true }
+        '401': { $ref: '#/components/responses/Problem' }
+  /account/invoices:
+    get:
+      summary: Factures du compte client
+      operationId: listPortalInvoices
+      security:
+        - portalSession: []
+      parameters:
+        - name: limit
+          in: query
+          schema: { type: integer, minimum: 1, maximum: 100, default: 50 }
+      responses:
+        '200':
+          description: Factures
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/PortalInvoice' }
+        '401': { $ref: '#/components/responses/Problem' }
+  /account/invoices/{id}:
+    get:
+      summary: Détail d'une facture du compte avec paiements
+      operationId: getPortalInvoice
+      security:
+        - portalSession: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        '200':
+          description: Facture détaillée
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PortalInvoice' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+  /account/instances:
+    get:
+      summary: Instances du compte client avec état de licence
+      operationId: listPortalInstances
+      security:
+        - portalSession: []
+      parameters:
+        - name: limit
+          in: query
+          schema: { type: integer, minimum: 1, maximum: 100, default: 50 }
+      responses:
+        '200':
+          description: Instances
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/PortalInstance' }
+        '401': { $ref: '#/components/responses/Problem' }
+  /account/instances/{id}/enrollment-tokens:
+    post:
+      summary: Générer un jeton d'enrôlement pour une instance du compte (jeton affiché une seule fois)
+      operationId: issuePortalEnrollmentToken
+      security:
+        - portalSession: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+        - $ref: '#/components/parameters/CsrfToken'
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                reason: { type: string, maxLength: 500 }
+      responses:
+        '201':
+          description: Jeton émis (valeur brute unique)
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PortalIssuedToken' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
+  /operator/portal/checkouts:
+    get:
+      summary: Supervision opérateur des commandes du portail public
+      operationId: listOperatorPortalCheckouts
+      security:
+        - operatorSession: []
+      parameters:
+        - name: status
+          in: query
+          schema: { type: string, enum: [PENDING, COMPLETED, CANCELLED, FAILED] }
+        - name: limit
+          in: query
+          schema: { type: integer, minimum: 1, maximum: 100, default: 50 }
+      responses:
+        '200':
+          description: Commandes
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/PortalCheckout' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+  /operator/portal/checkouts/{id}:
+    get:
+      summary: Détail opérateur d'une commande portail
+      operationId: getOperatorPortalCheckout
+      security:
+        - operatorSession: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        '200':
+          description: Commande
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PortalCheckout' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+  /operator/portal/checkouts/{id}/confirm:
+    post:
+      summary: Confirmer manuellement (virement reçu) une commande en attente et déclencher le provisionnement
+      operationId: confirmOperatorPortalCheckout
+      security:
+        - operatorSession: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+        - $ref: '#/components/parameters/CsrfToken'
+        - $ref: '#/components/parameters/StepUpCode'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                reference: { type: string, maxLength: 120 }
+                reason: { type: string, maxLength: 500 }
+      responses:
+        '200':
+          description: Commande confirmée et provisionnée (idempotent sur rejeu)
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PortalCheckout' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
+  /operator/portal/checkouts/{id}/cancel:
+    post:
+      summary: Annuler une commande portail en attente
+      operationId: cancelOperatorPortalCheckout
+      security:
+        - operatorSession: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+        - $ref: '#/components/parameters/CsrfToken'
+        - $ref: '#/components/parameters/StepUpCode'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                reason: { type: string, maxLength: 500 }
+      responses:
+        '200':
+          description: Commande annulée
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PortalCheckout' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
 components:
   parameters:
     OperatorId:
@@ -3376,12 +3796,22 @@ components:
       in: header
       required: true
       schema: { type: string }
+    PortalCsrfTokenOptional:
+      name: X-CSRF-Token
+      in: header
+      required: false
+      schema: { type: string }
   securitySchemes:
     operatorSession:
       type: apiKey
       in: cookie
       name: cc_session
       description: Session opérateur + jeton CSRF (en-tête) ; step-up TOTP pour actions sensibles
+    portalSession:
+      type: apiKey
+      in: cookie
+      name: cc_portal_session
+      description: Session client portail (cookie HttpOnly SameSite=Lax) ; jeton CSRF en en-tête sur les mutations
     installationSignature:
       type: apiKey
       in: header
@@ -5461,3 +5891,170 @@ components:
       required: [reason]
       properties:
         reason: { type: string, minLength: 8, maxLength: 500 }
+    PublicPlan:
+      type: object
+      required: [id, code, name, currency, interval, unitAmountMinor]
+      properties:
+        id: { type: string, format: uuid }
+        code: { type: string }
+        name: { type: string }
+        editionCode: { type: string, nullable: true }
+        currency: { type: string }
+        interval: { type: string, enum: [MONTHLY, YEARLY] }
+        unitAmountMinor: { type: integer }
+        taxRateBp: { type: integer }
+    PublicEdition:
+      type: object
+      required: [code, label]
+      properties:
+        code: { type: string }
+        label: { type: string }
+        description: { type: string, nullable: true }
+        sortOrder: { type: integer }
+    PublicCatalog:
+      type: object
+      required: [plans, editions, marketplace]
+      properties:
+        plans:
+          type: array
+          items: { $ref: '#/components/schemas/PublicPlan' }
+        editions:
+          type: array
+          items: { $ref: '#/components/schemas/PublicEdition' }
+        marketplace:
+          type: object
+          nullable: true
+          properties:
+            items: { type: array, items: { type: object, additionalProperties: true } }
+            nextCursor: { type: string, nullable: true }
+    PortalRegisterRequest:
+      type: object
+      required: [companyName, displayName, email, password]
+      properties:
+        companyName: { type: string, minLength: 2, maxLength: 120 }
+        displayName: { type: string, minLength: 2, maxLength: 120 }
+        email: { type: string, format: email, maxLength: 254 }
+        password: { type: string, minLength: 12, maxLength: 200 }
+    PortalLoginRequest:
+      type: object
+      required: [email, password]
+      properties:
+        email: { type: string, format: email, maxLength: 254 }
+        password: { type: string, maxLength: 200 }
+    PortalSessionResponse:
+      type: object
+      required: [accountId, customerId, csrfToken, expiresAt]
+      properties:
+        accountId: { type: string, format: uuid }
+        customerId: { type: string, format: uuid }
+        companyName: { type: string }
+        displayName: { type: string }
+        email: { type: string }
+        csrfToken: { type: string }
+        expiresAt: { type: string, format: date-time }
+    PortalMeResponse:
+      type: object
+      required: [accountId, customerId, csrfToken, expiresAt]
+      properties:
+        accountId: { type: string, format: uuid }
+        customerId: { type: string, format: uuid }
+        email: { type: string }
+        displayName: { type: string }
+        companyName: { type: string }
+        customerStatus: { type: string }
+        csrfToken: { type: string }
+        expiresAt: { type: string, format: date-time }
+    WebhookResponse:
+      type: object
+      required: [outcome]
+      properties:
+        outcome: { type: string, enum: [PROCESSED, IGNORED, REJECTED, DUPLICATE] }
+        checkoutId: { type: string, format: uuid }
+    PortalCheckoutRequest:
+      type: object
+      required: [planId]
+      properties:
+        planId: { type: string, format: uuid }
+        editionCode: { type: string, maxLength: 30 }
+        instanceName: { type: string, maxLength: 120 }
+    PortalCheckout:
+      type: object
+      required: [id, planId, currency, unitAmountMinor, totalMinor, status, createdAt]
+      properties:
+        id: { type: string, format: uuid }
+        accountId: { type: string, format: uuid }
+        customerId: { type: string, format: uuid }
+        planId: { type: string, format: uuid }
+        planCode: { type: string }
+        planName: { type: string }
+        editionCode: { type: string, nullable: true }
+        instanceName: { type: string, nullable: true }
+        currency: { type: string }
+        interval: { type: string }
+        unitAmountMinor: { type: integer }
+        taxRateBp: { type: integer }
+        quantity: { type: integer }
+        subtotalMinor: { type: integer }
+        taxMinor: { type: integer }
+        totalMinor: { type: integer }
+        periodStart: { type: string, format: date, nullable: true }
+        periodEnd: { type: string, format: date, nullable: true }
+        status: { type: string, enum: [PENDING, COMPLETED, CANCELLED, FAILED] }
+        provider: { type: string, enum: [STRIPE, MANUAL] }
+        providerSessionId: { type: string, nullable: true }
+        paymentUrl: { type: string, nullable: true }
+        paymentReference: { type: string, nullable: true }
+        subscriptionId: { type: string, format: uuid, nullable: true }
+        invoiceId: { type: string, format: uuid, nullable: true }
+        instanceId: { type: string, format: uuid, nullable: true }
+        licenseId: { type: string, format: uuid, nullable: true }
+        createdAt: { type: string, format: date-time }
+        updatedAt: { type: string, format: date-time }
+        completedAt: { type: string, format: date-time, nullable: true }
+        cancelledAt: { type: string, format: date-time, nullable: true }
+    PortalInvoice:
+      type: object
+      required: [id, status, totalMinor]
+      properties:
+        id: { type: string, format: uuid }
+        number: { type: string }
+        subscriptionId: { type: string, format: uuid }
+        customerId: { type: string, format: uuid }
+        status: { type: string, enum: [DRAFT, ISSUED, PAID, VOID] }
+        currency: { type: string }
+        editionCode: { type: string }
+        planCode: { type: string }
+        planName: { type: string }
+        subtotalMinor: { type: integer }
+        taxMinor: { type: integer }
+        totalMinor: { type: integer }
+        paidMinor: { type: integer }
+        balanceMinor: { type: integer }
+        periodStart: { type: string, format: date }
+        periodEnd: { type: string, format: date }
+        dueDate: { type: string, format: date }
+        issuedAt: { type: string, format: date-time }
+        paidAt: { type: string, format: date-time }
+        payments:
+          type: array
+          items: { type: object, additionalProperties: true }
+    PortalInstance:
+      type: object
+      required: [id, name, status]
+      properties:
+        id: { type: string, format: uuid }
+        name: { type: string }
+        editionCode: { type: string }
+        environment: { type: string }
+        status: { type: string }
+        createdAt: { type: string, format: date-time }
+        licenseState: { type: string, nullable: true }
+    PortalIssuedToken:
+      type: object
+      required: [id, instanceId, token]
+      properties:
+        id: { type: string, format: uuid }
+        instanceId: { type: string, format: uuid }
+        status: { type: string }
+        expiresAt: { type: string, format: date-time }
+        token: { type: string }

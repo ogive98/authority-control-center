@@ -157,6 +157,76 @@ public class InstanceService {
     }
 
     @Transactional
+    public ManagedInstance provision(
+            UUID actorId,
+            String actorType,
+            UUID customerId,
+            String name,
+            String editionCode,
+            String environment,
+            String reason) {
+        Edition edition = editions.requireActive(editionCode);
+        PlatformCustomer customer = customers.require(customerId);
+        if (!"ACTIVE".equals(customer.status())) {
+            throw new ApiException(HttpStatus.CONFLICT, "CC.CONFLICT", "Customer is not active");
+        }
+        Instant now = Instant.now().truncatedTo(ChronoUnit.MICROS);
+        ManagedInstance instance = new ManagedInstance(
+                UUID.randomUUID(), customerId, null, name.trim(), edition.code(), environment.trim(), "PENDING",
+                now, now);
+        store.insertInstance(instance);
+        var operation = operations.record(
+                "INSTANCE_CREATE", "INSTANCE", instance.id().toString(), actorId, reason, "L1", null,
+                "instance:" + instance.id());
+        audit.append(
+                actorType,
+                actorId.toString(),
+                "INSTANCE_CREATED",
+                "INSTANCE",
+                instance.id().toString(),
+                Map.of(
+                        "operationId", operation.id().toString(),
+                        "customerId", customerId.toString(),
+                        "edition", edition.code(),
+                        "source", "PORTAL"));
+        return instance;
+    }
+
+    @Transactional
+    public IssuedToken issueTokenForCustomer(UUID actorId, UUID customerId, UUID instanceId, String reason) {
+        ManagedInstance instance = require(instanceId);
+        if (!instance.customerId().equals(customerId)) {
+            throw new ApiException(HttpStatus.NOT_FOUND, "CC.NOT_FOUND", "Instance not found");
+        }
+        if ("REVOKED".equals(instance.status()) || "DISABLED".equals(instance.status())) {
+            throw new ApiException(HttpStatus.CONFLICT, "CC.CONFLICT", "Instance is not active");
+        }
+        String raw = EnrollmentTokens.generate();
+        Instant now = Instant.now().truncatedTo(ChronoUnit.MICROS);
+        UUID tokenId = UUID.randomUUID();
+        Instant expiresAt = now.plus(tokenTtl);
+        store.insertToken(tokenId, instanceId, EnrollmentTokens.hash(raw), expiresAt, now);
+        var operation = operations.record(
+                "ENROLLMENT_TOKEN_CREATE", "ENROLLMENT_TOKEN", tokenId.toString(), actorId, reason, "L1", null,
+                "enrollment-token:" + tokenId);
+        audit.append(
+                "CUSTOMER",
+                actorId.toString(),
+                "ENROLLMENT_TOKEN_CREATED",
+                "ENROLLMENT_TOKEN",
+                tokenId.toString(),
+                Map.of(
+                        "operationId", operation.id().toString(),
+                        "instanceId", instanceId.toString(),
+                        "source", "PORTAL"));
+        EnrollmentToken token = store.findTokenById(tokenId).orElseThrow();
+        return new IssuedToken(token, raw);
+    }
+
+    public List<ManagedInstance> listByCustomer(UUID customerId, int limit) {
+        return store.listInstancesByCustomer(customerId, Math.max(1, Math.min(limit, 100)));
+    }
+
     public Installation revokeInstallation(
             OperatorPrincipal principal,
             UUID installationId,

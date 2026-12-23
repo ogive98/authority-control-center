@@ -157,6 +157,21 @@ export function problemMessage(error: unknown): string {
     if (problem?.code === 'CC.CSRF_INVALID') {
       return 'Jeton de session invalide. Reconnectez-vous.';
     }
+    if (problem?.code === 'CC.SESSION_REQUIRED') {
+      return 'Session expirée. Reconnectez-vous.';
+    }
+    if (problem?.code === 'CC.ACCOUNT_DISABLED') {
+      return 'Ce compte est désactivé. Contactez le support AUTHORITY.';
+    }
+    if (problem?.code === 'CC.PAYMENT_PROVIDER_DISABLED') {
+      return 'Le paiement en ligne est indisponible. Choisissez le virement ou réessayez plus tard.';
+    }
+    if (problem?.code === 'CC.PAYMENT_PROVIDER_ERROR') {
+      return 'Le prestataire de paiement est momentanément indisponible. Réessayez dans quelques instants.';
+    }
+    if (problem?.code === 'CC.SIGNATURE_INVALID') {
+      return 'Signature de paiement invalide.';
+    }
     if (problem?.code === 'CC.IDEMPOTENCY_REQUIRED') {
       return 'Clé d’idempotence manquante.';
     }

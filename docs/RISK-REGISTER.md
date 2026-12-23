@@ -32,6 +32,8 @@
 
 ## Risques acceptés / différés explicitement
 
+- **Site marchand, paiement Stripe et espace client** : livrés le 2026-12-23 ([CC-ADR-023](adr/CC-ADR-023-site-marchand-portail-stripe.md) Accepted, V14, preuve `tools/gate6/portal-e2e.mjs` 56/56 sur base jetable). Les clés Stripe, l'endpoint webhook, le domaine/TLS, les CGV/TVA et la mise en production restent à la charge du propriétaire ; en l'absence de clés, le repli virement manuel avec confirmation opérateur reste actif. Identité client OIDC/OAuth2, authenticité logicielle (L14) et métriques/support distant consenti (L15) restent à livrer.
+
 - **Approvisionnement multi-opérateurs et OIDC** : multi-opérateurs et séparation des tâches livrés le 2026-12-23 ([CC-ADR-021](adr/CC-ADR-021-multi-operateurs-separation-taches.md) Accepted, V12, preuve `tools/gate6/approvals-e2e.mjs` 166/166) ; OIDC / SSO, auto-inscription et notifications e-mail restent différés au-delà du pilote (documentés, non bloquants). L'ouverture multi-opérateurs en production reste conditionnée à la décision R-12 et aux exercices de production. Mesure continue des SLO et performance différée G5/G7/G8 livrées le 2026-12-23 (CC-ADR-022, V13, `tools/gate6/slo-e2e.mjs` 46/46 ; A/B threads virtuels en option, `LOAD-TEST.md` §6) ; preuve SLO en production (sonde externe, manifestes `CC_SLO_STATUS_DIR`) à rejouer.
 - **Périmètre legacy AUTHORITY** : hors périmètre (CC-ADR-009) — aucun risque de compatibilité `AUTH1` ni de chaîne desktop à gérer.
 - **Non-répudiation / WORM audit** : non couverts ; l'audit est en ajout seul pour le rôle applicatif et son intégrité est vérifiable hors ligne (CC-ADR-016), sans stockage WORM.

@@ -880,6 +880,330 @@ public class BillingService {
         return view;
     }
 
+    // ---- Provisioning automatique (portail / webhooks) ----
+
+    public PlanView plan(UUID id) {
+        return toPlanView(requirePlan(id));
+    }
+
+    @Transactional
+    public SubscriptionView provisionSubscription(
+            UUID actorId,
+            String actorType,
+            UUID customerId,
+            UUID planId,
+            int qty,
+            LocalDate startsOn,
+            String rawReason,
+            String idempotencyKey) {
+        String key = requireIdempotencyKey(idempotencyKey);
+        Optional<UUID> replay = replayId(key, OP_SUB_CREATE, REF_SUBSCRIPTION);
+        if (replay.isPresent()) {
+            return toSubscriptionView(requireSubscription(replay.get()));
+        }
+        String reason = requireReason(rawReason);
+        if (customerId == null || planId == null) {
+            throw invalid("customerId and planId are required");
+        }
+        if (qty < 1 || qty > 1000) {
+            throw invalid("quantity must be between 1 and 1000");
+        }
+        PlatformCustomer customer = customers.require(customerId);
+        if (!"ACTIVE".equals(customer.status())) {
+            throw new ApiException(HttpStatus.CONFLICT, "CC.CONFLICT", "Customer is not active");
+        }
+        BillingPlan plan = requirePlan(planId);
+        if (!plan.isActive()) {
+            throw new ApiException(HttpStatus.CONFLICT, "CC.CONFLICT", "Plan is not active");
+        }
+        Instant now = now();
+        LocalDate start = startsOn == null ? LocalDate.now(ZoneOffset.UTC) : startsOn;
+        BillingSubscription subscription = new BillingSubscription(
+                UUID.randomUUID(),
+                customer.id(),
+                plan.id(),
+                plan.editionCode(),
+                qty,
+                "ACTIVE",
+                start,
+                null,
+                now,
+                actorId,
+                null,
+                null);
+        store.insertSubscription(subscription);
+        SubscriptionView view = toSubscriptionView(requireSubscription(subscription.id()));
+        var operation = operations.record(
+                OP_SUB_CREATE,
+                "BILLING_SUBSCRIPTION",
+                subscription.id().toString(),
+                actorId,
+                reason,
+                "L2",
+                key,
+                REF_SUBSCRIPTION + subscription.id());
+        audit.append(
+                actorType,
+                actorId.toString(),
+                "BILLING_SUBSCRIPTION_CREATED",
+                "BILLING_SUBSCRIPTION",
+                subscription.id().toString(),
+                Map.of(
+                        "operationId", operation.id().toString(),
+                        "customerId", customer.id().toString(),
+                        "planCode", plan.code(),
+                        "quantity", String.valueOf(qty),
+                        "source", "PORTAL"));
+        return view;
+    }
+
+    @Transactional
+    public InvoiceView provisionInvoice(
+            UUID actorId,
+            String actorType,
+            UUID subscriptionId,
+            LocalDate periodStart,
+            LocalDate periodEnd,
+            String rawReason,
+            String idempotencyKey) {
+        String key = requireIdempotencyKey(idempotencyKey);
+        Optional<UUID> replay = replayId(key, OP_INVOICE_CREATE, REF_INVOICE);
+        if (replay.isPresent()) {
+            return invoice(replay.get());
+        }
+        String reason = requireReason(rawReason);
+        if (subscriptionId == null || periodStart == null || periodEnd == null || !periodEnd.isAfter(periodStart)) {
+            throw invalid("subscriptionId, periodStart and periodEnd are required");
+        }
+        SubscriptionRow row = requireSubscription(subscriptionId);
+        BillingSubscription subscription = row.subscription();
+        if (!"ACTIVE".equals(subscription.status())) {
+            throw new ApiException(HttpStatus.CONFLICT, "CC.CONFLICT", "Subscription is not active");
+        }
+        if (periodStart.isBefore(subscription.startsOn())) {
+            throw invalid("Billing period starts before the subscription");
+        }
+        if (store.invoiceExistsForPeriod(subscription.id(), periodStart)) {
+            throw new ApiException(
+                    HttpStatus.CONFLICT, "CC.CONFLICT", "Invoice already exists for this billing period");
+        }
+        long subtotal = BillingMath.subtotalMinor(row.unitAmountMinor(), subscription.quantity());
+        long tax = BillingMath.taxMinor(subtotal, row.taxRateBp());
+        long total = Math.addExact(subtotal, tax);
+        Instant now = now();
+        int year = now.atZone(ZoneOffset.UTC).getYear();
+        String number = store.nextInvoiceNumber(year);
+        BillingInvoice invoice = new BillingInvoice(
+                UUID.randomUUID(),
+                number,
+                subscription.id(),
+                subscription.customerId(),
+                subscription.editionCode(),
+                row.planCode(),
+                row.planName(),
+                row.currency(),
+                row.interval(),
+                row.unitAmountMinor(),
+                subscription.quantity(),
+                subtotal,
+                row.taxRateBp(),
+                tax,
+                total,
+                periodStart,
+                periodEnd,
+                InvoiceStatus.DRAFT,
+                null,
+                null,
+                null,
+                now,
+                actorId,
+                null,
+                null);
+        store.insertInvoice(invoice);
+        InvoiceView view = invoice(invoice.id());
+        var operation = operations.record(
+                OP_INVOICE_CREATE,
+                "BILLING_INVOICE",
+                invoice.id().toString(),
+                actorId,
+                reason,
+                "L2",
+                key,
+                REF_INVOICE + invoice.id());
+        audit.append(
+                actorType,
+                actorId.toString(),
+                "BILLING_INVOICE_CREATED",
+                "BILLING_INVOICE",
+                invoice.id().toString(),
+                Map.of(
+                        "operationId", operation.id().toString(),
+                        "number", invoice.number(),
+                        "totalMinor", String.valueOf(invoice.totalMinor()),
+                        "currency", invoice.currency(),
+                        "source", "PORTAL"));
+        return view;
+    }
+
+    @Transactional
+    public InvoiceView provisionIssueInvoice(
+            UUID actorId,
+            String actorType,
+            UUID id,
+            LocalDate dueDate,
+            String rawReason,
+            String idempotencyKey) {
+        String key = requireIdempotencyKey(idempotencyKey);
+        Optional<UUID> replay = replayId(key, OP_INVOICE_ISSUE, REF_INVOICE);
+        if (replay.isPresent()) {
+            return invoice(replay.get());
+        }
+        String reason = requireReason(rawReason);
+        lockInvoice(id);
+        InvoiceRow row = requireInvoice(id);
+        if (row.invoice().status() != InvoiceStatus.DRAFT) {
+            throw new ApiException(
+                    HttpStatus.CONFLICT, "CC.CONFLICT", "Invoice cannot be issued from status " + row.invoice().status());
+        }
+        Instant now = now();
+        LocalDate today = LocalDate.now(ZoneOffset.UTC);
+        LocalDate due = dueDate == null ? today.plusDays(defaultDueDays) : dueDate;
+        if (due.isBefore(today)) {
+            throw invalid("dueDate must not be in the past");
+        }
+        if (store.markInvoiceIssued(id, now, due) != 1) {
+            throw new ApiException(
+                    HttpStatus.CONFLICT, "CC.CONFLICT", "Invoice cannot be issued from status " + row.invoice().status());
+        }
+        InvoiceView view = invoice(id);
+        var operation = operations.record(
+                OP_INVOICE_ISSUE,
+                "BILLING_INVOICE",
+                id.toString(),
+                actorId,
+                reason,
+                "L2",
+                key,
+                REF_INVOICE + id);
+        audit.append(
+                actorType,
+                actorId.toString(),
+                "BILLING_INVOICE_ISSUED",
+                "BILLING_INVOICE",
+                id.toString(),
+                Map.of(
+                        "operationId", operation.id().toString(),
+                        "number", row.invoice().number(),
+                        "dueDate", due.toString(),
+                        "source", "PORTAL"));
+        return view;
+    }
+
+    @Transactional
+    public InvoiceView provisionRecordPayment(
+            UUID actorId,
+            String actorType,
+            UUID invoiceId,
+            long amountMinor,
+            String method,
+            String rawReference,
+            LocalDate receivedOn,
+            String rawNote,
+            String rawReason,
+            String idempotencyKey) {
+        String key = requireIdempotencyKey(idempotencyKey);
+        Optional<UUID> replay = replayId(key, OP_PAYMENT_RECORD, REF_INVOICE);
+        if (replay.isPresent()) {
+            return invoice(replay.get());
+        }
+        String reason = requireReason(rawReason);
+        if (amountMinor <= 0) {
+            throw invalid("amountMinor must be greater than zero");
+        }
+        if (!"CARD".equals(method) && !"BANK_TRANSFER".equals(method)) {
+            throw invalid("Payment method must be CARD or BANK_TRANSFER");
+        }
+        String reference = trimToNull(rawReference);
+        if (reference != null && reference.length() > 120) {
+            throw invalid("Payment reference is too long");
+        }
+        String note = trimToNull(rawNote);
+        if (note != null && note.length() > 300) {
+            throw invalid("Payment note is too long");
+        }
+        LocalDate today = LocalDate.now(ZoneOffset.UTC);
+        LocalDate received = receivedOn == null ? today : receivedOn;
+        if (received.isAfter(today)) {
+            throw invalid("receivedOn must not be in the future");
+        }
+        lockInvoice(invoiceId);
+        InvoiceRow row = requireInvoice(invoiceId);
+        BillingInvoice invoice = row.invoice();
+        if (invoice.status() == InvoiceStatus.DRAFT) {
+            throw new ApiException(HttpStatus.CONFLICT, "CC.CONFLICT", "Invoice must be issued before payment");
+        }
+        if (invoice.status() == InvoiceStatus.VOID) {
+            throw new ApiException(HttpStatus.CONFLICT, "CC.CONFLICT", "Invoice is void");
+        }
+        if (invoice.status() == InvoiceStatus.PAID) {
+            throw new ApiException(HttpStatus.CONFLICT, "CC.CONFLICT", "Invoice is already paid");
+        }
+        long balance = invoice.balanceMinor(row.paidMinor());
+        if (amountMinor > balance) {
+            throw new ApiException(
+                    HttpStatus.CONFLICT,
+                    "CC.CONFLICT",
+                    "Payment exceeds invoice balance (" + balance + " " + invoice.currency() + ")");
+        }
+        Instant now = now();
+        UUID paymentId = UUID.randomUUID();
+        BillingPayment payment = new BillingPayment(
+                paymentId,
+                invoiceId,
+                amountMinor,
+                invoice.currency(),
+                method,
+                reference,
+                received,
+                note,
+                now,
+                actorId);
+        store.insertPayment(payment);
+        long paid = store.paidMinor(invoiceId);
+        boolean fullyPaid = paid >= invoice.totalMinor();
+        if (fullyPaid) {
+            if (store.markInvoicePaid(invoiceId, now) != 1) {
+                throw new ApiException(HttpStatus.CONFLICT, "CC.CONFLICT", "Invoice could not be marked paid");
+            }
+        }
+        InvoiceView view = invoice(invoiceId);
+        var operation = operations.record(
+                OP_PAYMENT_RECORD,
+                "BILLING_INVOICE",
+                invoiceId.toString(),
+                actorId,
+                reason,
+                "L2",
+                key,
+                REF_INVOICE + invoiceId);
+        audit.append(
+                actorType,
+                actorId.toString(),
+                "BILLING_PAYMENT_RECORDED",
+                "BILLING_INVOICE",
+                invoiceId.toString(),
+                Map.of(
+                        "operationId", operation.id().toString(),
+                        "paymentId", paymentId.toString(),
+                        "number", invoice.number(),
+                        "amountMinor", String.valueOf(amountMinor),
+                        "currency", invoice.currency(),
+                        "method", method,
+                        "fullyPaid", String.valueOf(fullyPaid),
+                        "source", "PORTAL"));
+        return view;
+    }
+
     // ---- Chargement et mapping ----
 
     private BillingPlan requirePlan(UUID id) {

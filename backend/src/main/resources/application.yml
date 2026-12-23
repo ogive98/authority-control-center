@@ -74,6 +74,17 @@ cc:
     command-expiring-window: ${CC_SUPERVISION_COMMAND_EXPIRING:PT5M}
   billing:
     default-due-days: ${CC_BILLING_DEFAULT_DUE_DAYS:30}
+  portal:
+    # URL publique du site marchand (Stripe redirige vers /portail?checkout=success)
+    public-url: ${CC_PORTAL_PUBLIC_URL:http://localhost:4200}
+    session-ttl: ${CC_PORTAL_SESSION_TTL:PT24H}
+    # auto : Stripe si clé secrète fournie, sinon virement manuel
+    payment-mode: ${CC_PORTAL_PAYMENT_MODE:auto}
+    license-grace-days: ${CC_PORTAL_LICENSE_GRACE_DAYS:7}
+    stripe-secret-key: ${CC_STRIPE_SECRET_KEY:}
+    stripe-webhook-secret: ${CC_STRIPE_WEBHOOK_SECRET:}
+    stripe-api-base: ${CC_STRIPE_API_BASE:https://api.stripe.com}
+    webhook-tolerance: ${CC_STRIPE_WEBHOOK_TOLERANCE:PT5M}
   slo:
     # vidage des agrégats minute vers cc_slo_minute (CC-ADR-022)
     flush-interval-ms: ${CC_SLO_FLUSH_INTERVAL_MS:30000}

@@ -118,6 +118,17 @@ public class InstanceStore {
                 .list();
     }
 
+    public List<ManagedInstance> listInstancesByCustomer(UUID customerId, int limit) {
+        return jdbc.sql("""
+                select id, customer_id, tenant_id, name, edition_code, environment, status, created_at, updated_at
+                from cc_managed_instance where customer_id = ?
+                order by created_at desc, id desc limit ?
+                """)
+                .params(customerId, limit)
+                .query(INSTANCE_MAPPER)
+                .list();
+    }
+
     public int updateInstanceStatus(UUID id, String status, Instant updatedAt) {
         return jdbc.sql("update cc_managed_instance set status = ?, updated_at = ? where id = ?")
                 .params(status, Timestamp.from(updatedAt), id)

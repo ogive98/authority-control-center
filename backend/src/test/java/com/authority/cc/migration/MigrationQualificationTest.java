@@ -69,7 +69,11 @@ class MigrationQualificationTest {
                 "cc_billing_subscription",
                 "cc_billing_invoice",
                 "cc_billing_payment",
-                "cc_slo_minute"
+                "cc_slo_minute",
+                "cc_portal_account",
+                "cc_portal_session",
+                "cc_portal_checkout",
+                "cc_portal_payment_event"
             }) {
                 try (ResultSet rs = statement.executeQuery(
                         "SELECT count(*) FROM information_schema.tables WHERE table_name = '" + table + "'")) {

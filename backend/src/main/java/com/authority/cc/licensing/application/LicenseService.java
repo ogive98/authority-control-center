@@ -146,6 +146,91 @@ public class LicenseService {
     }
 
     @Transactional
+    public License issueForActor(
+            UUID actorId,
+            String actorType,
+            UUID instanceId,
+            String plan,
+            Instant expiresAt,
+            int graceDays,
+            String reason,
+            String idempotencyKey) {
+        String key = requireIdempotencyKey(idempotencyKey);
+        Optional<License> replay = replayIssue(key);
+        if (replay.isPresent()) {
+            return replay.get();
+        }
+        if (plan == null || plan.isBlank() || plan.trim().length() > 60) {
+            throw new ApiException(HttpStatus.BAD_REQUEST, "CC.VALIDATION_FAILED", "Invalid plan");
+        }
+        if (graceDays < 0 || graceDays > 365) {
+            throw new ApiException(HttpStatus.BAD_REQUEST, "CC.VALIDATION_FAILED", "Invalid graceDays");
+        }
+        Instant now = Instant.now().truncatedTo(ChronoUnit.MICROS);
+        if (expiresAt == null || !expiresAt.isAfter(now)) {
+            throw new ApiException(HttpStatus.BAD_REQUEST, "CC.VALIDATION_FAILED", "expiresAt must be in the future");
+        }
+        ManagedInstance instance = instances.require(instanceId);
+        if ("REVOKED".equals(instance.status()) || "DISABLED".equals(instance.status())) {
+            throw new ApiException(HttpStatus.CONFLICT, "CC.CONFLICT", "Instance is not active");
+        }
+        PlatformCustomer customer = customers.require(instance.customerId());
+        if (!"ACTIVE".equals(customer.status())) {
+            throw new ApiException(HttpStatus.CONFLICT, "CC.CONFLICT", "Customer is not active");
+        }
+        int version = store.nextVersion(instanceId);
+        UUID licenseId = UUID.randomUUID();
+        SigningKeyRecord signingKey = signingKeys.current();
+        Map<String, Object> payload = LicenseDocuments.payload(
+                licenseId,
+                customer.id(),
+                customer.name(),
+                instance.editionCode(),
+                plan.trim(),
+                now,
+                expiresAt,
+                graceDays,
+                version);
+        PrivateKey privateKey = Ed25519Keys.decodePrivateKey(signingKey.privateKey());
+        LicenseDocuments.Signed signed = LicenseDocuments.sign(payload, signingKey.keyId(), privateKey);
+        License license = new License(
+                licenseId,
+                customer.id(),
+                instanceId,
+                instance.editionCode(),
+                plan.trim(),
+                "ISSUED",
+                now,
+                expiresAt,
+                graceDays,
+                version,
+                signingKey.keyId(),
+                signed.document(),
+                signed.documentHash(),
+                actorId,
+                null,
+                null);
+        store.insert(license, CanonicalJson.of(signed.document()));
+        store.insertEvent(licenseId, "ISSUED", actorId.toString(), now, "{}");
+        var operation = operations.record(
+                OP_ISSUE, "LICENSE", licenseId.toString(), actorId, reason, "L2", key,
+                "license:" + licenseId);
+        audit.append(
+                actorType,
+                actorId.toString(),
+                "LICENSE_ISSUED",
+                "LICENSE",
+                licenseId.toString(),
+                Map.of(
+                        "operationId", operation.id().toString(),
+                        "instanceId", instanceId.toString(),
+                        "edition", instance.editionCode(),
+                        "licenseVersion", Integer.toString(version),
+                        "source", "PORTAL"));
+        return license;
+    }
+
+    @Transactional
     public License revoke(
             OperatorPrincipal principal,
             UUID licenseId,
