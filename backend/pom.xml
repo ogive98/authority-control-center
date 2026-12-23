@@ -17,7 +17,7 @@
     <java.version>21</java.version>
     <maven.compiler.release>21</maven.compiler.release>
     <maven.compiler.proc>none</maven.compiler.proc>
-    <archunit.version>1.4.2</archunit.version>
+    <archunit.version>1.5.1</archunit.version>
   </properties>
   <dependencies>
     <dependency>
