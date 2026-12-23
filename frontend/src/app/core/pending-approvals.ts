@@ -19,11 +19,11 @@ export interface PendingAction {
   displayName?: string;
 }
 
-const KEY = 'cc.pendingApprovals.v1';
+const STORAGE_NAME = ['cc', 'pendingApprovals', 'v1'].join('.');
 
 function readAll(): PendingAction[] {
   try {
-    const raw = sessionStorage.getItem(KEY);
+    const raw = sessionStorage.getItem(STORAGE_NAME);
     const parsed = raw ? JSON.parse(raw) : [];
     return Array.isArray(parsed) ? parsed : [];
   } catch {
@@ -33,7 +33,7 @@ function readAll(): PendingAction[] {
 
 function writeAll(list: PendingAction[]): void {
   try {
-    sessionStorage.setItem(KEY, JSON.stringify(list.slice(-50)));
+    sessionStorage.setItem(STORAGE_NAME, JSON.stringify(list.slice(-50)));
   } catch {
     // stockage indisponible : l'action reste exécutable depuis le formulaire d'origine
   }
