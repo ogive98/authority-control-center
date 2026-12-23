@@ -29,7 +29,7 @@
 | Trivy système de fichiers (`vuln`, HIGH/CRITICAL corrigeables) | job `security` | `exit-code: '1'`, `ignore-unfixed: true`, `.github/security/trivyignore` |
 | Trivy images backend et frontend (HIGH/CRITICAL corrigeables) | job `images` | `exit-code: '1'`, `ignore-unfixed: true`, même `trivyignore` |
 | SBOM CycloneDX | job `security` | artefact `sbom-cyclonedx`, rétention 90 jours |
-| Dependabot | `.github/dependabot.yml` | PR hebdomadaires groupées |
+| Dependabot | `.github/dependabot.yml` | PR hebdomadaires groupées ; les montées majeures et les montées mineures structurantes (Spring Boot, Maven Wrapper, Java/Temurin, Node, PostgreSQL, TypeScript, Maven d'image) sont ignorées par Dependabot et relevées à la revue mensuelle |
 | Tests backend, build frontend, qualification des migrations | jobs `backend`, `frontend`, `migrations` | échec du job |
 
 La CI distante GitHub Actions a été exécutée et validée le 2026-12-22 : run `51070967676` sur le commit `231ff41`, 6/6 jobs verts (`documentation`, `frontend`, `security`, `backend`, `migrations`, `images`), preuve `gh run view`. Toute évolution ultérieure doit être constatée verte par `gh run view` avant revendication ; les commandes locales équivalentes sont dans le §5.
@@ -83,3 +83,4 @@ La qualification des migrations se rejoue avec une base jetable par `CC_CI_DB_UR
 - **Node.js** : utilisé uniquement pour le build et l'outillage ; ne pas ajouter de runtime Node en production. Mettre à jour `.nvmrc`, `engines.node`, les deux images `node:*` et les jobs CI simultanément.
 - **Secrets** : jamais dans `.env` versionné, ni dans un fichier suivi, ni dans un log ; gitleaks reste bloquant. Les valeurs de test des scripts `tools/gate6/` sont jetables et exclues de gitleaks (`.gitleaks.toml`).
 - **Coffre à secrets** : toujours ouvert (R-12) ; les secrets restent en variables d'environnement et la décision de coffre à références opaques est différée avant l'ouverture multi-opérateurs.
+- **Montées hors périmètre Dependabot** : les PR `#1` (PostgreSQL 19), `#2` (Node 26), `#3` (Maven/JDK 27), `#4` (Temurin 24), `#6` (Spring Boot 4.2.1, Maven 3.10.3, ArchUnit 1.5.1) et `#7` (TypeScript 7, incompatible avec `@angular/build` 22.3.2 qui exige TypeScript `>=6.0 <6.1`) ont été refusées le 2026-12-23 : hors socle ou montée structurante sans rejeu complet de la restauration et de la charge. Les montées correspondantes restent soumises à la revue mensuelle et à une décision tracée.
