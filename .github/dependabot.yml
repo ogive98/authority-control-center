@@ -57,9 +57,6 @@ updates:
         update-types:
           - "version-update:semver-major"
       - dependency-name: "maven"
-        update-types:
-          - "version-update:semver-major"
-          - "version-update:semver-minor"
     labels:
       - dependencies
       - docker
