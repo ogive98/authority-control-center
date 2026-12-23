@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: AUTHORITY PRO Control Center — Control API (draft Gate 1)
-  version: 0.11.0-draft
+  version: 0.12.0-draft
   description: >
     Contrat brouillon de la verticale pilote (gate 1). Endpoints agent et opérateur
     autour de la licence, des entitlements séparés, de l'enrôlement et du heartbeat.
@@ -49,6 +49,15 @@ info:
     rejeu idempotent, hash de charge canonique), repli tracé SINGLE_OPERATOR pour
     un administrateur unique, changement de rôles, liste et révocation ciblée des
     sessions, plafond de 5 sessions actives par opérateur.
+    L12 (CC-ADR-022) : mesure continue des SLO — échantillonnage des 4 SLI
+    (santé, connexion opérateur, battement signé, retrait de licence), agrégats
+    conservateurs par minute persistés (V13 cc_slo_minute, rétention 35 jours),
+    lecture GET /operator/slo/overview (fenêtres 1h/24h/7d/28d) avec
+    disponibilité, budget d'erreur, latences p50/p95/p99/max, séries par pas,
+    statuts sauvegarde/restauration (manifestes locaux CC_SLO_STATUS_DIR) et
+    alertes calculées (SLO_NO_DATA, SLO_AVAILABILITY_*, SLO_LATENCY_BREACH,
+    SLO_BACKUP_*, SLO_RESTORE_*) ; ETag conditionnel (304) sur /operator/editions
+    et /operator/me uniquement.
 servers:
   - url: /control/v1
 paths:
@@ -1498,6 +1507,26 @@ paths:
               schema: { $ref: '#/components/schemas/SupervisionOperationsPage' }
         '400': { $ref: '#/components/responses/Problem' }
         '401': { $ref: '#/components/responses/Problem' }
+  /operator/slo/overview:
+    get:
+      summary: Synthèse de mesure continue des SLO (fenêtre 1h, 24h, 7d ou 28d)
+      operationId: getSloOverview
+      security:
+        - operatorSession: []
+      parameters:
+        - name: window
+          in: query
+          description: Fenêtre d'agrégation et pas (1m, 10m, 1h, 6h)
+          schema: { type: string, enum: [1h, 24h, 7d, 28d], default: 24h }
+      responses:
+        '200':
+          description: Synthèse SLO (aucun ETag, contenu dynamique)
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/SloOverview' }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
   /operator/audit:
     get:
       summary: Journal d'audit chaîné (permission audit.read, pagination par séquence décroissante)
@@ -4216,6 +4245,118 @@ components:
         byType:
           type: object
           additionalProperties: { type: integer }
+    SloWindowView:
+      type: object
+      required: [key, from, to, hours, stepSeconds]
+      properties:
+        key: { type: string, enum: [1h, 24h, 7d, 28d] }
+        from: { type: string, format: date-time }
+        to: { type: string, format: date-time }
+        hours: { type: integer }
+        stepSeconds: { type: integer, format: int64 }
+    SloTargetsView:
+      type: object
+      required: [availabilityPercent, loginP95Ms, heartbeatP95Ms, licenseP95Ms, errorBudgetMinutes28d, backupMaxAgeHours, restoreMaxAgeDays]
+      properties:
+        availabilityPercent: { type: number }
+        loginP95Ms: { type: integer }
+        heartbeatP95Ms: { type: integer }
+        licenseP95Ms: { type: integer }
+        errorBudgetMinutes28d: { type: number }
+        backupMaxAgeHours: { type: integer }
+        restoreMaxAgeDays: { type: integer }
+    SloAvailabilityView:
+      type: object
+      required: [samples, errors, availabilityPercent, errorBudgetRemainingPercent, status, targetPercent]
+      properties:
+        samples: { type: integer, format: int64 }
+        errors: { type: integer, format: int64 }
+        availabilityPercent: { type: number, nullable: true }
+        errorBudgetRemainingPercent: { type: number, nullable: true }
+        status: { type: string, enum: [OK, WARN, BREACH, NO_DATA] }
+        targetPercent: { type: number }
+    SloLatencyView:
+      type: object
+      required: [endpoint, method, path, targetP95Ms, p50Ms, p95Ms, p99Ms, maxMs, requests, errors, errorRatePercent, status]
+      properties:
+        endpoint: { type: string, enum: [health, login, heartbeat, license] }
+        method: { type: string }
+        path: { type: string }
+        targetP95Ms: { type: integer }
+        p50Ms: { type: integer, nullable: true, description: 'Percentile conservateur (borne supérieure de bucket)' }
+        p95Ms: { type: integer, nullable: true }
+        p99Ms: { type: integer, nullable: true }
+        maxMs: { type: integer }
+        requests: { type: integer, format: int64 }
+        errors: { type: integer, format: int64 }
+        errorRatePercent: { type: number }
+        status: { type: string, enum: [OK, WARN, BREACH, NO_DATA] }
+    SloSeriesPoint:
+      type: object
+      required: [at]
+      properties:
+        at: { type: string, format: date-time }
+        availabilityPercent: { type: number, nullable: true }
+        loginP95Ms: { type: integer, nullable: true }
+        heartbeatP95Ms: { type: integer, nullable: true }
+        licenseP95Ms: { type: integer, nullable: true }
+        healthRequests: { type: integer, format: int64, nullable: true }
+        healthErrors: { type: integer, format: int64, nullable: true }
+    SloBackupStatus:
+      type: object
+      required: [configured, status, maxAgeHours]
+      properties:
+        configured: { type: boolean }
+        status: { type: string, enum: [OK, WARN, BREACH, MISSING, NOT_CONFIGURED] }
+        lastBackupAt: { type: string, format: date-time, nullable: true }
+        ageHours: { type: integer, format: int64, nullable: true }
+        file: { type: string, nullable: true }
+        schemaVersion: { type: string, nullable: true }
+        maxAgeHours: { type: integer }
+    SloRestoreStatus:
+      type: object
+      required: [configured, status, maxAgeDays, maxDurationSeconds]
+      properties:
+        configured: { type: boolean }
+        status: { type: string, enum: [OK, WARN, BREACH, MISSING, NOT_CONFIGURED] }
+        lastRestoreAt: { type: string, format: date-time, nullable: true }
+        ageDays: { type: integer, format: int64, nullable: true }
+        durationSeconds: { type: integer, format: int64, nullable: true }
+        file: { type: string, nullable: true }
+        maxAgeDays: { type: integer }
+        maxDurationSeconds: { type: integer }
+    SloAlert:
+      type: object
+      required: [code, severity, subjectType, subjectId, subjectLabel, observedAt, message]
+      properties:
+        code:
+          type: string
+          enum: [SLO_NO_DATA, SLO_AVAILABILITY_BREACH, SLO_AVAILABILITY_BUDGET_LOW, SLO_LATENCY_BREACH, SLO_BACKUP_MISSING, SLO_BACKUP_STALE, SLO_RESTORE_NOT_MEASURED, SLO_RESTORE_STALE, SLO_RESTORE_SLOW]
+        severity: { type: string, enum: [CRITICAL, WARN, INFO] }
+        subjectType: { type: string, enum: [SLO, OPS] }
+        subjectId: { type: string }
+        subjectLabel: { type: string }
+        observedAt: { type: string, format: date-time }
+        message: { type: string }
+    SloOverview:
+      type: object
+      required: [generatedAt, window, targets, availability, latencies, series, backup, restore, alerts]
+      properties:
+        generatedAt: { type: string, format: date-time }
+        window: { $ref: '#/components/schemas/SloWindowView' }
+        targets: { $ref: '#/components/schemas/SloTargetsView' }
+        availability: { $ref: '#/components/schemas/SloAvailabilityView' }
+        latencies:
+          type: array
+          items: { $ref: '#/components/schemas/SloLatencyView' }
+        series:
+          type: array
+          items: { $ref: '#/components/schemas/SloSeriesPoint' }
+        backup: { $ref: '#/components/schemas/SloBackupStatus' }
+        restore: { $ref: '#/components/schemas/SloRestoreStatus' }
+        alerts:
+          type: array
+          items: { $ref: '#/components/schemas/SloAlert' }
     SupervisionAlert:
       type: object
       required: [code, severity, subjectType, subjectId, subjectLabel]

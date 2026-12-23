@@ -104,4 +104,22 @@ cd backend && ./mvnw -B -DskipTests package && cd ..
 node tools/gate6/load.mjs
 ```
 
-Variables : `CC_GATE6_LOAD_LEVELS` (défaut `1,10,50`), `CC_GATE6_LOAD_NOMINAL_LEVEL` (défaut `10`), `CC_GATE6_LOAD_DATABASE`.
+Variables : `CC_GATE6_LOAD_LEVELS` (défaut `1,10,50`), `CC_GATE6_LOAD_NOMINAL_LEVEL` (défaut `10`), `CC_GATE6_LOAD_DATABASE`, `CC_GATE6_VIRTUAL_THREADS=true` (threads virtuels Java, option G7).
+
+## 6. A/B threads virtuels Java (G7 — 2026-12-23, CC-ADR-022)
+
+Exécution successive de `node tools/gate6/load.mjs` en mode plateforme (défaut) puis `CC_GATE6_VIRTUAL_THREADS=true`, sur la même base jetable, plateforme 4.1.4, 12 processeurs, 8 Go, Node.js v24.24.0, 15 scénarios chacune, **6/6 dans les deux modes, 0 erreur**. Les deux journaux portent `"virtualThreads":false` puis `"virtualThreads":true`.
+
+| Scénario | Simultanéité | p95 plateforme (ms) | p95 threads virtuels (ms) | Cible p95 à 10 |
+|---|---|---|---|---|
+| health | 10 | 18 | 11 | — |
+| login | 10 | 610 | 401 | < 2 000 ms |
+| heartbeat | 10 | 255 | 233 | < 500 ms |
+| license | 10 | 53 | 52 | < 300 ms |
+| me | 10 | 13 | 12 | — |
+| login | 50 | 1 728 | 1 664 | saturation |
+| heartbeat | 50 | 672 | 770 | saturation |
+| license | 50 | 504 | 531 | saturation |
+| me | 50 | 39 | 47 | saturation |
+
+**Conclusion** : gain modeste à charge nominale (dominé par BCrypt pour la connexion) et comportement mixte à 50 simultanées (battement plus lent en virtuel sur ce poste partagé). Les threads virtuels restent **option opt-in** (`CC_VIRTUAL_THREADS=true`), le défaut ne change pas ; à réévaluer sur une charge de production réelle. Voir [`SLO-SLI.md`](SLO-SLI.md) et [CC-ADR-022](../adr/CC-ADR-022-mesure-continue-slo-performance-g5-g7-g8.md).

@@ -1,4 +1,4 @@
-import { Component, computed, effect, inject, signal, untracked } from '@angular/core';
+import { Component, computed, effect, inject, signal, untracked, ChangeDetectionStrategy } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { Router } from '@angular/router';
 import {
@@ -25,6 +25,7 @@ import {
 
 @Component({
   selector: 'cc-supervision-page',
+  changeDetection: ChangeDetectionStrategy.OnPush,
   imports: [FormsModule],
   template: `
     <section class="ops-head">
@@ -164,6 +165,7 @@ import {
         }
       </section>
 
+      @defer (on viewport) {
       <section class="card">
         <h2>Activité des commandes (7 jours, UTC)</h2>
         <div class="bar-legend">
@@ -195,6 +197,9 @@ import {
           Expirées : {{ sumDaily(ov, 'expired') }} · annulées : {{ sumDaily(ov, 'cancelled') }} sur la fenêtre.
         </p>
       </section>
+      } @placeholder {
+        <section class="card"><p class="empty">Activité des commandes chargée à l’affichage…</p></section>
+      }
 
       <section class="card">
         <div class="card-head">
@@ -286,6 +291,7 @@ import {
         }
       </section>
 
+      @defer (on viewport) {
       <section class="card">
         <div class="card-head">
           <h2>Historique des opérations ({{ operations().length }})</h2>
@@ -377,6 +383,9 @@ import {
           }
         }
       </section>
+      } @placeholder {
+        <section class="card"><p class="empty">Historique des opérations chargé à l’affichage…</p></section>
+      }
 
       <p class="hint">
         Instantané généré le {{ fmtDateTime(ov.generatedAt) }} — lecture seule, aucune écriture ni

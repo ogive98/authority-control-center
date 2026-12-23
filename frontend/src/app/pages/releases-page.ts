@@ -1,4 +1,4 @@
-import { Component, computed, effect, inject, signal, untracked } from '@angular/core';
+import { Component, computed, effect, inject, signal, untracked, ChangeDetectionStrategy } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { Router } from '@angular/router';
 import { ControlApi, Edition, ReleaseView, newIdempotencyKey } from '../core/api.service';
@@ -43,6 +43,7 @@ const EMPTY_SECURE: SecureForm = { reason: '', stepUp: '' };
 
 @Component({
   selector: 'cc-releases-page',
+  changeDetection: ChangeDetectionStrategy.OnPush,
   imports: [FormsModule],
   template: `
     <section class="ops-head">

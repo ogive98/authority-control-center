@@ -41,7 +41,7 @@ const reason = 'Exercice de restauration Gate 6';
 const t = assertions();
 const secrets = disposableSecrets();
 const currentJar = jarPath();
-const currentSchemaVersion = process.env.CC_GATE6_CURRENT_SCHEMA_VERSION ?? '12';
+const currentSchemaVersion = process.env.CC_GATE6_CURRENT_SCHEMA_VERSION ?? '13';
 const state = { totpSecret: '', installation: '', keys: null, license: '' };
 const stamp = Date.now();
 

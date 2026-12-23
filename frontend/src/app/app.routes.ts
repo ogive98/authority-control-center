@@ -83,6 +83,10 @@ export const routes: Routes = [
         path: 'approbations',
         loadComponent: () => import('./pages/approvals-page').then((m) => m.ApprovalsPage),
       },
+      {
+        path: 'slo',
+        loadComponent: () => import('./pages/slo-page').then((m) => m.SloPage),
+      },
     ],
   },
   { path: '**', redirectTo: '' },

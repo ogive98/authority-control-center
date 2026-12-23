@@ -570,6 +570,101 @@ export interface SupervisionOperationsPage {
   nextCursor?: string | null;
 }
 
+export interface SloWindowView {
+  key: string;
+  from: string;
+  to: string;
+  hours: number;
+  stepSeconds: number;
+}
+
+export interface SloTargetsView {
+  availabilityPercent: number;
+  loginP95Ms: number;
+  heartbeatP95Ms: number;
+  licenseP95Ms: number;
+  errorBudgetMinutes28d: number;
+  backupMaxAgeHours: number;
+  restoreMaxAgeDays: number;
+}
+
+export interface SloAvailabilityView {
+  samples: number;
+  errors: number;
+  availabilityPercent?: number | null;
+  errorBudgetRemainingPercent?: number | null;
+  status: string;
+  targetPercent: number;
+}
+
+export interface SloLatencyView {
+  endpoint: string;
+  method: string;
+  path: string;
+  targetP95Ms: number;
+  p50Ms?: number | null;
+  p95Ms?: number | null;
+  p99Ms?: number | null;
+  maxMs: number;
+  requests: number;
+  errors: number;
+  errorRatePercent: number;
+  status: string;
+}
+
+export interface SloSeriesPoint {
+  at: string;
+  availabilityPercent?: number | null;
+  loginP95Ms?: number | null;
+  heartbeatP95Ms?: number | null;
+  licenseP95Ms?: number | null;
+  healthRequests?: number | null;
+  healthErrors?: number | null;
+}
+
+export interface SloBackupStatus {
+  configured: boolean;
+  status: string;
+  lastBackupAt?: string | null;
+  ageHours?: number | null;
+  file?: string | null;
+  schemaVersion?: number | null;
+  maxAgeHours: number;
+}
+
+export interface SloRestoreStatus {
+  configured: boolean;
+  status: string;
+  lastRestoreAt?: string | null;
+  ageDays?: number | null;
+  durationSeconds?: number | null;
+  file?: string | null;
+  maxAgeDays: number;
+  maxDurationSeconds: number;
+}
+
+export interface SloAlert {
+  code: string;
+  severity: string;
+  subjectType: string;
+  subjectId: string;
+  subjectLabel: string;
+  observedAt?: string | null;
+  message: string;
+}
+
+export interface SloOverview {
+  generatedAt: string;
+  window: SloWindowView;
+  targets: SloTargetsView;
+  availability: SloAvailabilityView;
+  latencies: SloLatencyView[];
+  series: SloSeriesPoint[];
+  backup: SloBackupStatus;
+  restore: SloRestoreStatus;
+  alerts: SloAlert[];
+}
+
 export interface AuditEvent {
   sequence: number;
   id: string;
@@ -980,6 +1075,10 @@ export class ControlApi {
 
   revokeRelease(id: string, reason: string, stepUp: string, idempotencyKey: string): Observable<ReleaseView> {
     return this.post<ReleaseView>(`/releases/${id}/revoke`, { reason }, { stepUp, idempotencyKey });
+  }
+
+  getSloOverview(window: string): Observable<SloOverview> {
+    return this.get<SloOverview>('/slo/overview', { window });
   }
 
   getSupervisionOverview(edition: string | null): Observable<SupervisionOverview> {

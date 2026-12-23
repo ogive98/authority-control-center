@@ -63,6 +63,15 @@ Symptôme : une action d'administration ciblant un `ADMIN` (désactivation, réi
 5. Restaurer selon [`BACKUP-RESTORE.md`](BACKUP-RESTORE.md), vérifier `AUDIT_CHAIN_OK`, puis redémarrer.
 6. Une rupture de chaîne après une restauration valide ou sans explication d'exploitation est un incident à part entière : ne pas modifier l'audit à la main.
 
+## 5 bis. Alerte SLO (disponibilité, latence, sauvegarde, restauration)
+
+- **Détection** : console **SLO** (`/slo`) ou journal applicatif `SLO_ALERT <CODE> <sujet> <message>` (sans attendre l'ouverture de la console ; `SLO_ALERTS_CLEARED` à la disparition). Codes et seuils : [`SLO-SLI.md`](../hardening/SLO-SLI.md) §5.
+- **Disponibilité** (`SLO_AVAILABILITY_BREACH` / `SLO_AVAILABILITY_BUDGET_LOW`) : vérifier la sonde de santé, la base PostgreSQL et les logs ; un budget d'erreur restant < 25 % impose un gel des changements non correctifs jusqu'au retour dans la cible.
+- **Latence** (`SLO_LATENCY_BREACH`) : comparer aux mesures de [`LOAD-TEST.md`](../hardening/LOAD-TEST.md) ; vérifier charge, file d'audit (verrou ordre total), saturation CPU/mémoire ; un p95 conservateur au-dessus de la cible est un signal, pas une mesure exacte.
+- **Sonde santé absente** (`SLO_NO_DATA`) : aucune requête d'échantillonnage reçue depuis 10 min — service arrêté, routage proxy ou horloge ; une sonde externe reste la référence pour un arrêt complet.
+- **Sauvegarde** (`SLO_BACKUP_MISSING` / `SLO_BACKUP_STALE`) : vérifier l'ordonnanceur et `CC_SLO_STATUS_DIR` ; lancer une sauvegarde immédiate [`BACKUP-RESTORE.md`](BACKUP-RESTORE.md). `BREACH` (CRITICAL) au-delà de 48 h : incident, informer le propriétaire.
+- **Restauration** (`SLO_RESTORE_NOT_MEASURED` INFO, `SLO_RESTORE_STALE` > 90 j, `SLO_RESTORE_SLOW` > 4 h) : planifier un exercice de restauration et de retour arrière ([`RESTORE-AND-ROLLBACK-TEST.md`](../hardening/RESTORE-AND-ROLLBACK-TEST.md)).
+
 ## 6. Limites livrées
 
 | Besoin | État |
@@ -75,5 +84,6 @@ Symptôme : une action d'administration ciblant un `ADMIN` (désactivation, réi
 | Approuver une action d'administration sensible en double contrôle | livré (CC-ADR-021 ; console **Approbations**, API `/control/v1/operator/approvals/**`, ADMIN distinct du demandeur et de la cible, step-up TOTP + motif) |
 | Révoquer une session ciblée, plafond de 5 sessions actives | livré (CC-ADR-021 ; console **Opérateurs** → **Sessions**, API `…/operators/{id}/sessions`) |
 | Perte du second administrateur (`409 CC.APPROVAL_UNAVAILABLE`) | break-glass : CLI `--provision` sur l'hôte (§4 bis) |
+| Consulter la mesure continue des SLO et les alertes | livré (CC-ADR-022 ; console **SLO**, API `/control/v1/operator/slo/overview`, journal `SLO_ALERT`) |
 
 Devant un besoin hors de cette liste, ne pas improviser de modification manuelle de la base : arrêter le service, conserver les preuves et planifier le lot correspondant.

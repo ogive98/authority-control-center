@@ -1,6 +1,10 @@
 spring:
   application:
     name: authority-control-center
+  # G7 : threads virtuels opt-in (A/B mesuré, CC-ADR-022)
+  threads:
+    virtual:
+      enabled: ${CC_VIRTUAL_THREADS:false}
   datasource:
     url: ${CC_DB_URL:jdbc:postgresql://127.0.0.1:5440/authority_cc}
     username: ${CC_DB_USER:cc}
@@ -70,3 +74,19 @@ cc:
     command-expiring-window: ${CC_SUPERVISION_COMMAND_EXPIRING:PT5M}
   billing:
     default-due-days: ${CC_BILLING_DEFAULT_DUE_DAYS:30}
+  slo:
+    # vidage des agrégats minute vers cc_slo_minute (CC-ADR-022)
+    flush-interval-ms: ${CC_SLO_FLUSH_INTERVAL_MS:30000}
+    evaluate-interval-ms: ${CC_SLO_EVALUATE_INTERVAL_MS:60000}
+    evaluate-initial-delay-ms: ${CC_SLO_EVALUATE_INITIAL_DELAY_MS:15000}
+    no-data-after: ${CC_SLO_NO_DATA_AFTER:PT10M}
+    retention-days: ${CC_SLO_RETENTION_DAYS:35}
+    # répertoire de manifestes non secrets cc-backup-*.json / restore-*.json (optionnel)
+    ops-status-dir: ${CC_SLO_STATUS_DIR:}
+    targets:
+      availability-percent: ${CC_SLO_AVAILABILITY_TARGET:99.5}
+      login-p95-ms: ${CC_SLO_LOGIN_P95_MS:2000}
+      heartbeat-p95-ms: ${CC_SLO_HEARTBEAT_P95_MS:500}
+      license-p95-ms: ${CC_SLO_LICENSE_P95_MS:300}
+      backup-max-age-hours: ${CC_SLO_BACKUP_MAX_AGE_HOURS:24}
+      restore-max-age-days: ${CC_SLO_RESTORE_MAX_AGE_DAYS:90}

@@ -1,4 +1,4 @@
-import { Component, computed, inject, signal } from '@angular/core';
+import { Component, computed, inject, signal, ChangeDetectionStrategy } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { Router, RouterLink, RouterLinkActive, RouterOutlet } from '@angular/router';
 import { AuthService } from '../core/auth.service';
@@ -6,6 +6,7 @@ import { EditionContext } from '../core/edition-context.service';
 
 const NAV: { path: string; label: string; permission: string }[] = [
   { path: '/supervision', label: 'Supervision', permission: 'read' },
+  { path: '/slo', label: 'SLO', permission: 'read' },
   { path: '/clients', label: 'Clients', permission: 'read' },
   { path: '/instances', label: 'Instances', permission: 'read' },
   { path: '/licences', label: 'Licences', permission: 'read' },
@@ -24,6 +25,7 @@ const NAV: { path: string; label: string; permission: string }[] = [
 
 @Component({
   selector: 'cc-shell-page',
+  changeDetection: ChangeDetectionStrategy.OnPush,
   imports: [RouterOutlet, RouterLink, RouterLinkActive, FormsModule],
   template: `
     <div class="cc-shell">

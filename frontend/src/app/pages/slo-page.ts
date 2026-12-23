@@ -1,0 +1,521 @@
+import { ChangeDetectionStrategy, Component, inject, signal } from '@angular/core';
+import { FormsModule } from '@angular/forms';
+import { Router } from '@angular/router';
+import { ControlApi, SloLatencyView, SloOverview, SloSeriesPoint } from '../core/api.service';
+import { AuthService, problemMessage } from '../core/auth.service';
+import { fmtDateTime, fmtDurationMs, isUnauthorized, severityTone } from '../core/ui';
+
+@Component({
+  selector: 'cc-slo-page',
+  changeDetection: ChangeDetectionStrategy.OnPush,
+  imports: [FormsModule],
+  template: `
+    <section class="ops-head">
+      <div>
+        <h1>SLO — mesure continue</h1>
+        <p>
+          Indicateurs transverses de la plateforme : disponibilité de la sonde de santé, latence
+          p95 conservatrice (borne supérieure d’histogramme) de la connexion, du battement signé et
+          du retrait de licence, fraîcheur des sauvegardes et des exercices de restauration.
+        </p>
+      </div>
+      <div class="ops-actions">
+        <div class="filter-row">
+          <label for="slo-window">Fenêtre</label>
+          <select id="slo-window" name="window" [ngModel]="windowKey()" (ngModelChange)="onWindowChange($event)">
+            <option value="1h">1 heure</option>
+            <option value="24h">24 heures</option>
+            <option value="7d">7 jours</option>
+            <option value="28d">28 jours</option>
+          </select>
+        </div>
+        <button class="btn ghost" type="button" (click)="reload()" [disabled]="loading()">Actualiser</button>
+      </div>
+    </section>
+
+    @if (error()) {
+      <p class="alert error" role="alert">{{ error() }}</p>
+    }
+
+    @if (overview(); as ov) {
+      <div class="kpi-grid">
+        <article class="metric-card">
+          <div class="metric-head">
+            <h2>Disponibilité (sonde santé)</h2>
+            <span [class]="badgeClass(statusTone(ov.availability.status))">{{ statusLabel(ov.availability.status) }}</span>
+          </div>
+          <div class="metric-value">
+            {{ ov.availability.availabilityPercent !== null && ov.availability.availabilityPercent !== undefined ? ov.availability.availabilityPercent + '%' : '—' }}
+            <small>cible ≥ {{ ov.targets.availabilityPercent }}% · {{ ov.availability.samples }} OK · {{ ov.availability.errors }} erreurs</small>
+          </div>
+          <div class="meter" aria-label="Disponibilité">
+            <span
+              [class]="'seg ' + statusTone(ov.availability.status)"
+              [style.width.%]="availabilityWidth(ov)"
+            ></span>
+          </div>
+          <div class="metric-rows">
+            <div class="metric-row">
+              <span>Budget d’erreur restant</span>
+              <span><strong>{{ fmtPercent(ov.availability.errorBudgetRemainingPercent) }}</strong></span>
+            </div>
+            <div class="metric-row">
+              <span>Budget 28 jours</span>
+              <span>{{ ov.targets.errorBudgetMinutes28d }} min</span>
+            </div>
+            <div class="metric-row">
+              <span>Fenêtre</span>
+              <span>{{ ov.window.key }} · pas {{ stepLabel(ov.window.stepSeconds) }}</span>
+            </div>
+          </div>
+        </article>
+
+        @for (l of ov.latencies; track l.endpoint) {
+          <article class="metric-card">
+            <div class="metric-head">
+              <h2>{{ endpointLabel(l.endpoint) }}</h2>
+              <span [class]="badgeClass(statusTone(l.status))">{{ statusLabel(l.status) }}</span>
+            </div>
+            <div class="metric-value">
+              {{ fmtMs(l.p95Ms) }}<small>p95 conservateur · cible &lt; {{ l.targetP95Ms }} ms</small>
+            </div>
+            <div class="meter" [title]="'p95 ' + fmtMs(l.p95Ms) + ' / cible ' + l.targetP95Ms + ' ms'">
+              <span [class]="'seg ' + statusTone(l.status)" [style.width.%]="latencyWidth(l)"></span>
+            </div>
+            <div class="metric-rows">
+              <div class="metric-row">
+                <span>p50 / p99 / max</span>
+                <span>{{ fmtMs(l.p50Ms) }} / {{ fmtMs(l.p99Ms) }} / {{ fmtMs(l.maxMs) }}</span>
+              </div>
+              <div class="metric-row">
+                <span>Requêtes OK / erreurs</span>
+                <span>{{ l.requests }} / {{ l.errors }} ({{ l.errorRatePercent }}%)</span>
+              </div>
+              <div class="metric-row">
+                <span class="mono">{{ l.method }} {{ l.path }}</span>
+              </div>
+            </div>
+          </article>
+        }
+
+        <article class="metric-card">
+          <div class="metric-head">
+            <h2>Sauvegarde</h2>
+            <span [class]="badgeClass(statusTone(ov.backup.status))">{{ statusLabel(ov.backup.status) }}</span>
+          </div>
+          <div class="metric-value">
+            {{ ov.backup.ageHours !== null && ov.backup.ageHours !== undefined ? ov.backup.ageHours + ' h' : '—' }}
+            <small>ancienneté · max {{ ov.backup.maxAgeHours }} h</small>
+          </div>
+          <div class="metric-rows">
+            <div class="metric-row">
+              <span>Dernière sauvegarde</span>
+              <span>{{ fmtDateTime(ov.backup.lastBackupAt) }}</span>
+            </div>
+            <div class="metric-row">
+              <span>Schéma / fichier</span>
+              <span class="mono">{{ ov.backup.schemaVersion ?? '—' }} · {{ ov.backup.file || '—' }}</span>
+            </div>
+            <div class="metric-row">
+              <span>Source</span>
+              <span>{{ ov.backup.configured ? 'manifestes cc-backup-*.json' : 'répertoire non configuré' }}</span>
+            </div>
+          </div>
+        </article>
+
+        <article class="metric-card">
+          <div class="metric-head">
+            <h2>Restauration</h2>
+            <span [class]="badgeClass(statusTone(ov.restore.status))">{{ statusLabel(ov.restore.status) }}</span>
+          </div>
+          <div class="metric-value">
+            {{ ov.restore.ageDays !== null && ov.restore.ageDays !== undefined ? ov.restore.ageDays + ' j' : '—' }}
+            <small>ancienneté · max {{ ov.restore.maxAgeDays }} j</small>
+          </div>
+          <div class="metric-rows">
+            <div class="metric-row">
+              <span>Dernier exercice</span>
+              <span>{{ fmtDateTime(ov.restore.lastRestoreAt) }}</span>
+            </div>
+            <div class="metric-row">
+              <span>Durée mesurée</span>
+              <span>{{ fmtSeconds(ov.restore.durationSeconds) }} / {{ fmtSeconds(ov.restore.maxDurationSeconds) }} max</span>
+            </div>
+            <div class="metric-row">
+              <span>Source</span>
+              <span>{{ ov.restore.configured ? 'manifestes restore-*.json' : 'répertoire non configuré' }}</span>
+            </div>
+          </div>
+        </article>
+      </div>
+
+      <section class="card">
+        <div class="card-head">
+          <h2>Alertes SLO ({{ ov.alerts.length }})</h2>
+          <div class="chips">
+            <span class="badge danger">CRITICAL · {{ alertCount(ov, 'CRITICAL') }}</span>
+            <span class="badge warn">WARN · {{ alertCount(ov, 'WARN') }}</span>
+            <span class="badge edition">INFO · {{ alertCount(ov, 'INFO') }}</span>
+          </div>
+        </div>
+        @if (ov.alerts.length === 0) {
+          <p class="empty">Aucune alerte : les SLO et l’exploitation sont dans les cibles.</p>
+        } @else {
+          <div class="severity-list">
+            @for (a of ov.alerts; track a.code + a.subjectId + a.severity) {
+              <div [class]="'severity-item ' + a.severity">
+                <span [class]="badgeClass(severityTone(a.severity))">{{ a.severity }}</span>
+                <span class="mono">{{ a.code }}</span>
+                <span class="subject">{{ a.subjectLabel }}</span>
+                <span class="slo-message">{{ a.message }}</span>
+                <span class="when">{{ fmtDateTime(a.observedAt) }}</span>
+              </div>
+            }
+          </div>
+        }
+        <p class="hint">
+          Les alertes non INFO sont aussi journalisées côté serveur (SLO_ALERT) à chaque changement,
+          sans attendre l’ouverture de la console.
+        </p>
+      </section>
+
+      @defer (on viewport) {
+        <section class="card">
+          <div class="card-head">
+            <h2>Disponibilité par pas ({{ ov.window.key }})</h2>
+            <span class="badge edition">cible ≥ {{ ov.targets.availabilityPercent }}%</span>
+          </div>
+          @if (availabilityPoints(ov).length === 0) {
+            <p class="empty">Aucun échantillon sur la fenêtre.</p>
+          } @else {
+            <div class="bars">
+              @for (p of availabilityPoints(ov); track p.at) {
+                <div class="bar-row">
+                  <span class="bar-day">{{ pointLabel(ov, p.at) }}</span>
+                  <div class="bar-tracks">
+                    <div class="bar-track" [title]="'Disponibilité ' + p.value + '%'">
+                      <span [class]="'bar ' + p.tone" [style.width.%]="p.width"></span>
+                    </div>
+                  </div>
+                  <span class="bar-nums">{{ p.value }}% · {{ p.requests }} sondes</span>
+                </div>
+              }
+            </div>
+          }
+        </section>
+
+        <section class="card">
+          <div class="card-head">
+            <h2>Séries p95 par endpoint ({{ ov.window.key }})</h2>
+            <div class="chips">
+              @for (l of ov.latencies; track l.endpoint) {
+                <span [class]="badgeClass(statusTone(l.status))">{{ l.endpoint }} · {{ fmtMs(l.p95Ms) }}</span>
+              }
+            </div>
+          </div>
+          <div class="slo-series">
+            @for (l of ov.latencies; track l.endpoint) {
+              <div class="slo-series-block">
+                <h3>{{ endpointLabel(l.endpoint) }} — p95 (cible {{ l.targetP95Ms }} ms)</h3>
+                @if (latencyPoints(ov, l).length === 0) {
+                  <p class="empty">Aucun échantillon sur la fenêtre.</p>
+                } @else {
+                  <div class="bars">
+                    @for (p of latencyPoints(ov, l); track p.at) {
+                      <div class="bar-row">
+                        <span class="bar-day">{{ pointLabel(ov, p.at) }}</span>
+                        <div class="bar-tracks">
+                          <div class="bar-track" [title]="'p95 ' + fmtMs(p.value)">
+                            <span [class]="'bar ' + p.tone" [style.width.%]="p.width"></span>
+                          </div>
+                        </div>
+                        <span class="bar-nums">{{ fmtMs(p.value) }}</span>
+                      </div>
+                    }
+                  </div>
+                }
+              </div>
+            }
+          </div>
+          <p class="hint">
+            Barres normalisées sur 2 × la cible (p95 conservateur, borne supérieure du bucket
+            d’histogramme) ; rouge au-delà de la cible. Pas de 1 min (1 h), 10 min (24 h), 1 h (7 j),
+            6 h (28 j).
+          </p>
+        </section>
+
+        <section class="card">
+          <h2>Détail des latences</h2>
+          <div class="table-wrap">
+            <table class="ops-table">
+              <thead>
+                <tr>
+                  <th>Endpoint</th>
+                  <th>Statut</th>
+                  <th>p50</th>
+                  <th>p95</th>
+                  <th>p99</th>
+                  <th>Max</th>
+                  <th>Cible p95</th>
+                  <th>OK / erreurs</th>
+                  <th>Taux d’erreur</th>
+                </tr>
+              </thead>
+              <tbody>
+                @for (l of ov.latencies; track l.endpoint) {
+                  <tr>
+                    <td>
+                      <strong>{{ endpointLabel(l.endpoint) }}</strong>
+                      <div class="small muted mono">{{ l.method }} {{ l.path }}</div>
+                    </td>
+                    <td>
+                      <span [class]="badgeClass(statusTone(l.status))">{{ statusLabel(l.status) }}</span>
+                    </td>
+                    <td>{{ fmtMs(l.p50Ms) }}</td>
+                    <td>{{ fmtMs(l.p95Ms) }}</td>
+                    <td>{{ fmtMs(l.p99Ms) }}</td>
+                    <td>{{ fmtMs(l.maxMs) }}</td>
+                    <td>{{ l.targetP95Ms }} ms</td>
+                    <td>{{ l.requests }} / {{ l.errors }}</td>
+                    <td>{{ l.errorRatePercent }}%</td>
+                  </tr>
+                }
+              </tbody>
+            </table>
+          </div>
+        </section>
+      } @placeholder {
+        <section class="card">
+          <p class="empty">Séries et détail chargés à l’affichage…</p>
+        </section>
+      }
+
+      <p class="hint">
+        Instantané généré le {{ fmtDateTime(ov.generatedAt) }} — échantillonnage en mémoire par minute,
+        agrégats persistés dans <span class="mono">cc_slo_minute</span> (rétention 35 jours). Sources :
+        sondes santé, connexions, battements signés, retraits de licence et manifestes
+        <span class="mono">CC_SLO_STATUS_DIR</span>.
+      </p>
+    } @else if (!error()) {
+      <p class="empty">Chargement de la mesure SLO…</p>
+    }
+  `,
+})
+export class SloPage {
+  private readonly api = inject(ControlApi);
+  private readonly auth = inject(AuthService);
+  private readonly router = inject(Router);
+
+  readonly overview = signal<SloOverview | null>(null);
+  readonly windowKey = signal('24h');
+  readonly loading = signal(false);
+  readonly error = signal('');
+
+  protected readonly fmtDateTime = fmtDateTime;
+  protected readonly severityTone = severityTone;
+
+  private seq = 0;
+
+  constructor() {
+    this.reload();
+  }
+
+  onWindowChange(value: string): void {
+    this.windowKey.set(value);
+    this.reload();
+  }
+
+  reload(): void {
+    const seq = ++this.seq;
+    this.loading.set(true);
+    this.error.set('');
+    this.api.getSloOverview(this.windowKey()).subscribe({
+      next: (overview) => {
+        if (seq !== this.seq) {
+          return;
+        }
+        this.overview.set(overview);
+        this.loading.set(false);
+      },
+      error: (err) => {
+        if (seq !== this.seq) {
+          return;
+        }
+        this.loading.set(false);
+        this.fail(err);
+      },
+    });
+  }
+
+  private fail(err: unknown): void {
+    if (isUnauthorized(err)) {
+      this.auth.clear();
+      void this.router.navigateByUrl('/login');
+      return;
+    }
+    this.error.set(problemMessage(err));
+  }
+
+  badgeClass(toneClass: string): string {
+    return toneClass ? 'badge ' + toneClass : 'badge';
+  }
+
+  statusTone(status: string): string {
+    switch (status) {
+      case 'OK':
+        return 'ok';
+      case 'WARN':
+        return 'warn';
+      case 'BREACH':
+      case 'MISSING':
+        return 'danger';
+      case 'NO_DATA':
+      case 'NOT_CONFIGURED':
+        return 'edition';
+      default:
+        return '';
+    }
+  }
+
+  statusLabel(status: string): string {
+    switch (status) {
+      case 'OK':
+        return 'OK';
+      case 'WARN':
+        return 'À surveiller';
+      case 'BREACH':
+        return 'Dépassement';
+      case 'NO_DATA':
+        return 'Sans données';
+      case 'MISSING':
+        return 'Absent';
+      case 'NOT_CONFIGURED':
+        return 'Non configuré';
+      default:
+        return status;
+    }
+  }
+
+  endpointLabel(endpoint: string): string {
+    switch (endpoint) {
+      case 'login':
+        return 'Connexion opérateur';
+      case 'heartbeat':
+        return 'Battement signé';
+      case 'license':
+        return 'Retrait de licence';
+      case 'health':
+        return 'Sonde de santé';
+      default:
+        return endpoint;
+    }
+  }
+
+  alertCount(ov: SloOverview, severity: string): number {
+    return ov.alerts.filter((a) => a.severity === severity).length;
+  }
+
+  fmtMs(value: number | null | undefined): string {
+    return value === null || value === undefined ? '—' : fmtDurationMs(value);
+  }
+
+  fmtPercent(value: number | null | undefined): string {
+    return value === null || value === undefined ? '—' : value + '%';
+  }
+
+  fmtSeconds(value: number | null | undefined): string {
+    if (value === null || value === undefined) {
+      return '—';
+    }
+    if (value < 60) {
+      return `${value} s`;
+    }
+    const minutes = Math.floor(value / 60);
+    const seconds = value % 60;
+    return `${minutes} min ${seconds} s`;
+  }
+
+  stepLabel(stepSeconds: number): string {
+    if (stepSeconds < 60) {
+      return `${stepSeconds} s`;
+    }
+    if (stepSeconds < 3600) {
+      return `${stepSeconds / 60} min`;
+    }
+    return `${stepSeconds / 3600} h`;
+  }
+
+  availabilityWidth(ov: SloOverview): number {
+    const value = ov.availability.availabilityPercent;
+    return value === null || value === undefined ? 0 : Math.max(0, Math.min(100, value));
+  }
+
+  latencyWidth(l: SloLatencyView): number {
+    if (l.p95Ms === null || l.p95Ms === undefined) {
+      return 0;
+    }
+    return Math.max(2, Math.min(100, (l.p95Ms / (l.targetP95Ms * 2)) * 100));
+  }
+
+  availabilityPoints(ov: SloOverview): { at: string; value: number; width: number; tone: string; requests: number }[] {
+    return ov.series.flatMap((p) => {
+      if (p.availabilityPercent === null || p.availabilityPercent === undefined) {
+        return [];
+      }
+      return [{
+        at: p.at,
+        value: p.availabilityPercent,
+        width: Math.max(2, Math.min(100, p.availabilityPercent)),
+        tone: p.availabilityPercent < ov.targets.availabilityPercent ? 'danger' : 'ok',
+        requests: p.healthRequests ?? 0,
+      }];
+    });
+  }
+
+  latencyPoints(
+    ov: SloOverview,
+    l: SloLatencyView,
+  ): { at: string; value: number; width: number; tone: string }[] {
+    return ov.series.flatMap((p) => {
+      const value = this.pointLatency(p, l.endpoint);
+      if (value === null) {
+        return [];
+      }
+      return [{
+        at: p.at,
+        value,
+        width: Math.max(2, Math.min(100, (value / (l.targetP95Ms * 2)) * 100)),
+        tone: value > l.targetP95Ms ? 'danger' : 'ok',
+      }];
+    });
+  }
+
+  pointLabel(ov: SloOverview, at: string): string {
+    const date = new Date(at);
+    if (Number.isNaN(date.getTime())) {
+      return at;
+    }
+    if (ov.window.hours > 24) {
+      return date.toLocaleString('fr-FR', {
+        day: '2-digit',
+        month: '2-digit',
+        hour: '2-digit',
+        minute: ov.window.stepSeconds >= 3600 ? undefined : '2-digit',
+      });
+    }
+    return date.toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' });
+  }
+
+  private pointLatency(p: SloSeriesPoint, endpoint: string): number | null {
+    switch (endpoint) {
+      case 'login':
+        return p.loginP95Ms ?? null;
+      case 'heartbeat':
+        return p.heartbeatP95Ms ?? null;
+      case 'license':
+        return p.licenseP95Ms ?? null;
+      default:
+        return null;
+    }
+  }
+}

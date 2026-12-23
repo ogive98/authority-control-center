@@ -1,4 +1,4 @@
-import { Component, inject, signal } from '@angular/core';
+import { Component, inject, signal, ChangeDetectionStrategy } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { Router } from '@angular/router';
 import { ControlApi, Customer } from '../core/api.service';
@@ -30,6 +30,7 @@ const EMPTY_ACTION: ActionForm = { name: '', reason: '', stepUp: '' };
 
 @Component({
   selector: 'cc-clients-page',
+  changeDetection: ChangeDetectionStrategy.OnPush,
   imports: [FormsModule],
   template: `
     <section class="ops-head">

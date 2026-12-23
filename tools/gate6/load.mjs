@@ -75,7 +75,11 @@ async function measure(name, count, concurrency, request) {
 console.log(`Charge Gate 6 — base jetable ${database}, niveaux ${levels.join(', ')}`);
 recreateDatabase(database);
 applyRoles(database);
-const env = backendEnv({ database, secrets, port: 8121, extra: { CC_AUTH_RATE_LIMIT: '1000000' } });
+const extra = { CC_AUTH_RATE_LIMIT: '1000000' };
+if (process.env.CC_GATE6_VIRTUAL_THREADS === 'true') {
+  extra.CC_VIRTUAL_THREADS = 'true';
+}
+const env = backendEnv({ database, secrets, port: 8121, extra });
 const provisioned = provisionOperator({ env, email, password });
 state.totpSecret = provisioned.totpSecret;
 const server = await startBackend({ env, label: 'backend charge' });
@@ -159,6 +163,6 @@ t.check('chaîne d\'audit cohérente avec l\'activité',
   Number(psql(database, 'select count(*) from cc_audit_event')) > 0);
 
 const ok = t.summary('Charge Gate 6');
-console.log(`Horodatage : ${new Date().toISOString()} — ${JSON.stringify({ node: process.version, cpus: cpus().length, memoryGb: Math.round(totalmem() / 1073741824), levels: levels.join(','), volumes, levels })}`);
+console.log(`Horodatage : ${new Date().toISOString()} — ${JSON.stringify({ node: process.version, cpus: cpus().length, memoryGb: Math.round(totalmem() / 1073741824), levels: levels.join(','), volumes, virtualThreads: extra.CC_VIRTUAL_THREADS === 'true' })}`);
 server.stop();
 process.exit(ok ? 0 : 1);

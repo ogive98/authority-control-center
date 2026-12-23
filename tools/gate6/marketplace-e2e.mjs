@@ -48,13 +48,13 @@ recreateDatabase(database);
 applyRoles(database);
 const env = backendEnv({ database, secrets, port: 8103 });
 
-await t.run('provisionnement (migrations V1–V12 par cc_migrator)', async () => {
+await t.run('provisionnement (migrations V1–V13 par cc_migrator)', async () => {
   applyRoles(database);
   const provisioned = provisionOperator({ env, email, password });
   applyRoles(database);
   state.totpSecret = provisioned.totpSecret;
   const versions = psql(database, "select string_agg(version, ',' order by installed_rank) from flyway_schema_history where success");
-  t.check('migrations V1 à V12 appliquées', versions === '1,2,3,4,5,6,7,8,9,10,11,12', versions);
+  t.check('migrations V1 à V13 appliquées', versions === '1,2,3,4,5,6,7,8,9,10,11,12,13', versions);
 });
 
 let server;

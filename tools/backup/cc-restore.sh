@@ -13,6 +13,7 @@ target="${2:?usage : cc-restore.sh <archive.pgpa> <base_cible_vide>}"
 [ -f "${archive}.sha256" ] || { echo "Empreinte absente : ${archive}.sha256" >&2; exit 1; }
 [ -f "${archive}.json" ] || { echo "Manifeste absent : ${archive}.json" >&2; exit 1; }
 
+started_epoch="$(date +%s)"
 work="$(mktemp -d)"
 chmod 700 "${work}"
 trap 'rm -rf "${work}"' EXIT
@@ -64,4 +65,17 @@ else
 fi
 echo "RESTORED database=${target} schema=$(cat "${work}/schema-version") auditHead=${sequence}"
 echo "AUDIT_HEAD_ANCHORED sequence=${sequence}"
+
+# Manifeste non secret pour la mesure SLO (CC-ADR-022) : date de fin et durée de l'exercice.
+if [ -n "${CC_SLO_STATUS_DIR:-}" ]; then
+    finished_epoch="$(date +%s)"
+    duration_seconds="$((finished_epoch - started_epoch))"
+    mkdir -p "${CC_SLO_STATUS_DIR}"
+    restore_stamp="$(date -u +%Y%m%dT%H%M%SZ)"
+    printf '{"completedAt":"%s","durationSeconds":%d,"database":"%s","file":"%s"}\n' \
+        "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "${duration_seconds}" "${target}" "$(basename "${archive}")" \
+        > "${CC_SLO_STATUS_DIR}/restore-${restore_stamp}.json"
+    chmod 644 "${CC_SLO_STATUS_DIR}/restore-${restore_stamp}.json"
+fi
+
 echo "  Étapes suivantes : tools/db/roles.sql, puis java -jar <jar> --verify-audit sur ${target}"

@@ -1,5 +1,5 @@
 import { DecimalPipe, JsonPipe } from '@angular/common';
-import { Component, inject, signal } from '@angular/core';
+import { Component, inject, signal, ChangeDetectionStrategy } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { Router, RouterLink } from '@angular/router';
 import { catchError, forkJoin, of } from 'rxjs';
@@ -133,6 +133,7 @@ function defaultConsentUntil(): string {
 
 @Component({
   selector: 'cc-support-page',
+  changeDetection: ChangeDetectionStrategy.OnPush,
   imports: [FormsModule, RouterLink, JsonPipe, DecimalPipe],
   template: `
     <section class="ops-head">

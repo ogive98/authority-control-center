@@ -40,7 +40,7 @@
 | RTO mesuré | 18 s (18 000 ms ; 19 s au rejeu précédent) (cible : 4 h) |
 | Archive altérée : restauration refusée | validé |
 
-**Bilan : 20 contrôles sur 20 validés** (rejeu 2026-12-22, PostgreSQL 16.16, schéma précédent V7 → courant V11).
+**Bilan : 20 contrôles sur 20 validés** (rejeu 2026-12-22, PostgreSQL 16.16, schéma précédent V7 → courant V11 ; rejeu L12 le 2026-12-23 sur schéma courant V13 : 20/20, RTO mesuré 20 s / 20 488 ms, migration V13 appliquée par le rôle migrateur, retour arrière N-1 toujours conditionné à la restauration, [CC-ADR-022](../adr/CC-ADR-022-mesure-continue-slo-performance-g5-g7-g8.md)).
 
 ## 3. Enseignements
 

@@ -1,4 +1,4 @@
-import { Component, inject, signal } from '@angular/core';
+import { Component, inject, signal, ChangeDetectionStrategy } from '@angular/core';
 import { Router } from '@angular/router';
 import { AuditEvent, ControlApi } from '../core/api.service';
 import { AuthService, problemMessage } from '../core/auth.service';
@@ -6,6 +6,7 @@ import { fmtDateTime, isUnauthorized, shortId } from '../core/ui';
 
 @Component({
   selector: 'cc-audit-page',
+  changeDetection: ChangeDetectionStrategy.OnPush,
   imports: [],
   template: `
     <section class="ops-head">

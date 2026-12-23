@@ -66,6 +66,13 @@ cat > "${archive}.json" <<EOF
 EOF
 chmod 600 "${archive}.json" "${archive}.sha256"
 
+# Manifeste non secret exposé à la mesure SLO (CC-ADR-022) ; l'archive reste dans CC_BACKUP_DIR.
+if [ -n "${CC_SLO_STATUS_DIR:-}" ]; then
+    mkdir -p "${CC_SLO_STATUS_DIR}"
+    cp "${archive}.json" "${CC_SLO_STATUS_DIR}/cc-backup-${stamp}.json"
+    chmod 644 "${CC_SLO_STATUS_DIR}/cc-backup-${stamp}.json"
+fi
+
 echo "BACKUP_OK file=${archive}"
 echo "  schema=$(cat "${work}/schema-version") auditHead=$(cat "${work}/audit-head-sequence") sha256=${digest}"
 echo "  Phrase secrète et manifeste à conserver séparément de l'archive ; test de restauration : tools/backup/cc-restore.sh"

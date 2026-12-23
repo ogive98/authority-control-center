@@ -68,7 +68,8 @@ class MigrationQualificationTest {
                 "cc_billing_plan",
                 "cc_billing_subscription",
                 "cc_billing_invoice",
-                "cc_billing_payment"
+                "cc_billing_payment",
+                "cc_slo_minute"
             }) {
                 try (ResultSet rs = statement.executeQuery(
                         "SELECT count(*) FROM information_schema.tables WHERE table_name = '" + table + "'")) {
@@ -174,6 +175,23 @@ class MigrationQualificationTest {
                 assertTrue(
                         definition.contains("'CANCELLED'") && definition.contains("'EXPIRED'"),
                         "approval_state check must include CANCELLED and EXPIRED (V12): " + definition);
+            }
+            try (ResultSet rs = statement.executeQuery("""
+                    select
+                      (select count(*) from information_schema.columns
+                        where table_name = 'cc_slo_minute'
+                          and column_name in ('bucket_start', 'endpoint', 'requests', 'errors', 'le_50', 'le_100',
+                            'le_200', 'le_300', 'le_500', 'le_1000', 'le_2000', 'le_5000', 'le_10000', 'le_inf',
+                            'max_ms', 'updated_at')),
+                      (select count(*) from pg_indexes
+                        where tablename = 'cc_slo_minute' and indexname = 'cc_slo_minute_bucket_idx'),
+                      (select count(*) from pg_constraint
+                        where conrelid = 'cc_slo_minute'::regclass and conname = 'cc_slo_minute_endpoint_check')
+                    """)) {
+                rs.next();
+                assertEquals(16, rs.getInt(1), "V13 cc_slo_minute columns expected");
+                assertEquals(1, rs.getInt(2), "cc_slo_minute_bucket_idx expected (V13)");
+                assertEquals(1, rs.getInt(3), "cc_slo_minute_endpoint_check expected (V13)");
             }
         }
         verifyLeastPrivilegeRoles();
