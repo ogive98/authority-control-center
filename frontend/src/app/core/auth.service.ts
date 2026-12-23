@@ -171,6 +171,24 @@ export function problemMessage(error: unknown): string {
     if (problem?.code === 'CC.VALIDATION_FAILED') {
       return problem.detail ? 'Données invalides : ' + problem.detail + '.' : 'Données invalides.';
     }
+    if (problem?.code === 'CC.APPROVAL_UNAVAILABLE') {
+      return 'Aucun administrateur éligible pour approuver cette action (double contrôle).';
+    }
+    if (problem?.code === 'CC.APPROVAL_EXPIRED') {
+      return 'La demande d’approbation a expiré. Relancez l’action.';
+    }
+    if (problem?.code === 'CC.APPROVAL_REJECTED') {
+      return 'La demande d’approbation a été rejetée.';
+    }
+    if (problem?.code === 'CC.APPROVAL_CANCELLED') {
+      return 'La demande d’approbation a été annulée.';
+    }
+    if (problem?.code === 'CC.APPROVAL_PAYLOAD_MISMATCH') {
+      return 'La charge de la requête diffère de la demande approuvée.';
+    }
+    if (problem?.code === 'CC.APPROVAL_FORBIDDEN') {
+      return 'Action refusée : vous êtes le demandeur ou la cible de cette demande.';
+    }
     if (problem?.detail) {
       return problem.detail;
     }

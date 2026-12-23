@@ -45,6 +45,8 @@ cc:
     mfa-challenge-secret: ${CC_MFA_CHALLENGE_SECRET:}
     mfa-challenge-ttl: PT5M
     session-ttl: PT15M
+    # plafond de sessions actives par opérateur : au-delà, la plus ancienne est évincée (CC-ADR-021)
+    max-sessions: ${CC_SECURITY_MAX_SESSIONS:5}
     cookie-secure: ${CC_COOKIE_SECURE:false}
     enrollment-token-ttl: PT24H
     agent-clock-skew: PT5M
@@ -55,6 +57,9 @@ cc:
     # requêtes d'authentification admises par adresse IP et par fenêtre
     auth-rate-limit: ${CC_AUTH_RATE_LIMIT:10}
     auth-rate-window: ${CC_AUTH_RATE_WINDOW:PT60S}
+  approval:
+    # durée de validité d'une demande soumise au double contrôle (CC-ADR-021)
+    ttl: ${CC_APPROVAL_TTL:PT15M}
   agent:
     command-default-ttl: ${CC_COMMAND_DEFAULT_TTL:PT10M}
     command-max-ttl: ${CC_COMMAND_MAX_TTL:PT1H}

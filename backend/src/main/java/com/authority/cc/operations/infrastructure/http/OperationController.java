@@ -23,7 +23,7 @@ public class OperationController {
 
     @GetMapping("/{id}")
     public Operation get(@PathVariable UUID id, @AuthenticationPrincipal OperatorPrincipal principal) {
-        OperatorGuard.requireRead(principal);
+        OperatorGuard.requireAuditRead(principal);
         return operations.requireById(id);
     }
 }

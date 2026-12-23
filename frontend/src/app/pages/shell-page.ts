@@ -4,6 +4,24 @@ import { Router, RouterLink, RouterLinkActive, RouterOutlet } from '@angular/rou
 import { AuthService } from '../core/auth.service';
 import { EditionContext } from '../core/edition-context.service';
 
+const NAV: { path: string; label: string; permission: string }[] = [
+  { path: '/supervision', label: 'Supervision', permission: 'read' },
+  { path: '/clients', label: 'Clients', permission: 'read' },
+  { path: '/instances', label: 'Instances', permission: 'read' },
+  { path: '/licences', label: 'Licences', permission: 'read' },
+  { path: '/entitlements', label: 'Entitlements', permission: 'read' },
+  { path: '/commands', label: 'Commandes', permission: 'read' },
+  { path: '/registry', label: 'Registre', permission: 'read' },
+  { path: '/releases', label: 'Releases', permission: 'read' },
+  { path: '/facturation', label: 'Facturation', permission: 'read' },
+  { path: '/marketplace', label: 'Marketplace', permission: 'read' },
+  { path: '/support', label: 'Support', permission: 'read' },
+  { path: '/audit', label: 'Audit', permission: 'audit.read' },
+  { path: '/editions', label: 'Éditions', permission: 'read' },
+  { path: '/operateurs', label: 'Opérateurs', permission: 'admin' },
+  { path: '/approbations', label: 'Approbations', permission: 'admin' },
+];
+
 @Component({
   selector: 'cc-shell-page',
   imports: [RouterOutlet, RouterLink, RouterLinkActive, FormsModule],
@@ -41,21 +59,8 @@ import { EditionContext } from '../core/edition-context.service';
       </header>
 
       <nav class="cc-tabs" aria-label="Navigation principale">
-        <a routerLink="/supervision" routerLinkActive="active">Supervision</a>
-        <a routerLink="/clients" routerLinkActive="active">Clients</a>
-        <a routerLink="/instances" routerLinkActive="active">Instances</a>
-        <a routerLink="/licences" routerLinkActive="active">Licences</a>
-        <a routerLink="/entitlements" routerLinkActive="active">Entitlements</a>
-        <a routerLink="/commands" routerLinkActive="active">Commandes</a>
-        <a routerLink="/registry" routerLinkActive="active">Registre</a>
-        <a routerLink="/releases" routerLinkActive="active">Releases</a>
-        <a routerLink="/facturation" routerLinkActive="active">Facturation</a>
-        <a routerLink="/marketplace" routerLinkActive="active">Marketplace</a>
-        <a routerLink="/support" routerLinkActive="active">Support</a>
-        <a routerLink="/audit" routerLinkActive="active">Audit</a>
-        <a routerLink="/editions" routerLinkActive="active">Éditions</a>
-        @if (isAdmin()) {
-          <a routerLink="/operateurs" routerLinkActive="active">Opérateurs</a>
+        @for (item of nav(); track item.path) {
+          <a [routerLink]="item.path" routerLinkActive="active">{{ item.label }}</a>
         }
       </nav>
 
@@ -94,7 +99,10 @@ export class ShellPage {
   readonly editions = inject(EditionContext);
   private readonly router = inject(Router);
   readonly busy = signal(false);
-  readonly isAdmin = computed(() => this.auth.operator()?.roles.includes('ADMIN') ?? false);
+  readonly nav = computed(() => {
+    const permissions = this.auth.permissions();
+    return NAV.filter((item) => permissions.includes(item.permission));
+  });
 
   constructor() {
     this.editions.load();

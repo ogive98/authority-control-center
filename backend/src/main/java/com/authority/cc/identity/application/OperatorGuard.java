@@ -29,6 +29,13 @@ public final class OperatorGuard {
         }
     }
 
+    public static void requireAuditRead(OperatorPrincipal principal) {
+        requireSession(principal);
+        if (!principal.permissions().contains("audit.read")) {
+            throw new ApiException(HttpStatus.FORBIDDEN, "CC.FORBIDDEN", "Operator lacks audit.read permission");
+        }
+    }
+
     private static void requireSession(OperatorPrincipal principal) {
         if (principal == null) {
             throw new ApiException(HttpStatus.UNAUTHORIZED, "CC.SESSION_REQUIRED", "Authentication required");

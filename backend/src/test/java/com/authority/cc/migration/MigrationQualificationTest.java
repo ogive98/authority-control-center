@@ -146,6 +146,35 @@ class MigrationQualificationTest {
                 assertEquals("NO", rs.getString(2), "must_change_password must be not null (V9)");
                 assertEquals(2, rs.getInt(3), "V9 signing key columns expected");
             }
+            try (ResultSet rs = statement.executeQuery("""
+                    select
+                      (select count(*) from information_schema.columns
+                        where table_name = 'cc_operation'
+                          and column_name in ('decided_by', 'decided_at', 'decision_reason', 'expires_at', 'payload_hash', 'payload_summary')),
+                      (select count(*) from information_schema.columns
+                        where table_name = 'cc_operation'
+                          and column_name in ('decided_by', 'decided_at', 'decision_reason', 'expires_at', 'payload_hash', 'payload_summary')
+                          and is_nullable = 'YES'),
+                      (select count(*) from pg_indexes
+                        where tablename = 'cc_operation' and indexname = 'cc_operation_pending_idx'),
+                      (select count(*) from pg_indexes
+                        where tablename = 'cc_operator_session' and indexname = 'cc_operator_session_active_idx')
+                    """)) {
+                rs.next();
+                assertEquals(6, rs.getInt(1), "V12 cc_operation columns expected");
+                assertEquals(6, rs.getInt(2), "V12 cc_operation columns must be nullable");
+                assertEquals(1, rs.getInt(3), "cc_operation_pending_idx expected (V12)");
+                assertEquals(1, rs.getInt(4), "cc_operator_session_active_idx expected (V12)");
+            }
+            try (ResultSet rs = statement.executeQuery(
+                    "select pg_get_constraintdef(oid) from pg_constraint"
+                            + " where conrelid = 'cc_operation'::regclass and conname = 'cc_operation_approval_state_check'")) {
+                assertTrue(rs.next(), "cc_operation_approval_state_check expected");
+                String definition = rs.getString(1);
+                assertTrue(
+                        definition.contains("'CANCELLED'") && definition.contains("'EXPIRED'"),
+                        "approval_state check must include CANCELLED and EXPIRED (V12): " + definition);
+            }
         }
         verifyLeastPrivilegeRoles();
     }

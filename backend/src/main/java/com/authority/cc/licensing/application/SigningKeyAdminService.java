@@ -1,7 +1,12 @@
 package com.authority.cc.licensing.application;
 
+import com.authority.cc.identity.application.ApprovalPendingException;
+import com.authority.cc.identity.application.ApprovalService;
+import com.authority.cc.identity.application.ApprovalService.ApprovalExecution;
+import com.authority.cc.identity.application.ApprovalService.Recorded;
 import com.authority.cc.identity.application.OperatorGuard;
 import com.authority.cc.identity.application.StepUpService;
+import com.authority.cc.identity.domain.ApprovalPolicy;
 import com.authority.cc.identity.domain.OperatorPrincipal;
 import com.authority.cc.licensing.application.SigningKeyService.PublicKeyHistoryItem;
 import com.authority.cc.licensing.application.SigningKeyService.Rotation;
@@ -12,7 +17,7 @@ import com.authority.cc.shared.audit.AuditService;
 import com.authority.cc.shared.error.ApiException;
 import java.time.Instant;
 import java.time.temporal.ChronoUnit;
-import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -20,17 +25,21 @@ import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
-/** Rotation de la paire Ed25519 de signature (R-21, CC-ADR-017) — réservé au rôle ADMIN. */
+/**
+ * Rotation de la paire Ed25519 de signature (R-21, CC-ADR-017 ; double contrôle CC-ADR-021) —
+ * réservé au rôle ADMIN.
+ */
 @Service
 public class SigningKeyAdminService {
 
-    private static final String OP_SIGNING_KEY_ROTATE = "SIGNING_KEY_ROTATE";
+    private static final String OP_SIGNING_KEY_ROTATE = ApprovalPolicy.OP_SIGNING_KEY_ROTATE;
     private static final String REF_SIGNING_KEY = "signing-key:";
 
     private final SigningKeyStore store;
     private final SigningKeyService signingKeys;
     private final StepUpService stepUp;
     private final OperationService operations;
+    private final ApprovalService approvals;
     private final AuditService audit;
 
     public SigningKeyAdminService(
@@ -38,11 +47,13 @@ public class SigningKeyAdminService {
             SigningKeyService signingKeys,
             StepUpService stepUp,
             OperationService operations,
+            ApprovalService approvals,
             AuditService audit) {
         this.store = store;
         this.signingKeys = signingKeys;
         this.stepUp = stepUp;
         this.operations = operations;
+        this.approvals = approvals;
         this.audit = audit;
     }
 
@@ -51,37 +62,57 @@ public class SigningKeyAdminService {
         return signingKeys.publicKeyHistory();
     }
 
-    @Transactional
+    @Transactional(noRollbackFor = ApprovalPendingException.class)
     public SigningKeyRotationView rotate(
             OperatorPrincipal principal, String rawReason, String stepUpCode, String idempotencyKey) {
         OperatorGuard.requireAdmin(principal);
         String key = requireIdempotencyKey(idempotencyKey);
         var existing = operations.findByIdempotencyKey(key);
+        ApprovalExecution execution = null;
         if (existing.isPresent()) {
-            if (!OP_SIGNING_KEY_ROTATE.equals(existing.get().operationType())) {
-                throw new ApiException(
-                        HttpStatus.CONFLICT, "CC.CONFLICT", "Idempotency key already used for another operation");
+            var relaunch = approvals.relaunch(
+                    principal, existing.get(), OP_SIGNING_KEY_ROTATE, null, Map.of(), rawReason, stepUpCode);
+            if (relaunch.isReplay()) {
+                String reference = relaunch.replay().resultReference();
+                if (reference == null || !reference.startsWith(REF_SIGNING_KEY)) {
+                    throw new ApiException(
+                            HttpStatus.CONFLICT, "CC.CONFLICT", "Idempotent operation result is unavailable");
+                }
+                SigningKeyRecord replayed = store.findByKeyId(reference.substring(REF_SIGNING_KEY.length()))
+                        .orElseThrow(() -> new ApiException(
+                                HttpStatus.CONFLICT, "CC.CONFLICT", "Idempotent operation result is unavailable"));
+                return new SigningKeyRotationView(
+                        replayed.keyId(),
+                        replayed.algorithm(),
+                        replayed.publicKey(),
+                        replayed.status(),
+                        replayed.createdAt(),
+                        null);
             }
-            String reference = existing.get().resultReference();
-            if (reference == null || !reference.startsWith(REF_SIGNING_KEY)) {
-                throw new ApiException(HttpStatus.CONFLICT, "CC.CONFLICT", "Idempotent operation result is unavailable");
-            }
-            SigningKeyRecord replayed = store.findByKeyId(reference.substring(REF_SIGNING_KEY.length()))
-                    .orElseThrow(() -> new ApiException(
-                            HttpStatus.CONFLICT, "CC.CONFLICT", "Idempotent operation result is unavailable"));
-            return new SigningKeyRotationView(
-                    replayed.keyId(),
-                    replayed.algorithm(),
-                    replayed.publicKey(),
-                    replayed.status(),
-                    replayed.createdAt(),
-                    null);
+            execution = relaunch.execution();
+        } else {
+            stepUp.requireValid(principal.operatorId(), stepUpCode);
         }
-        stepUp.requireValid(principal.operatorId(), stepUpCode);
         String reason = requireReason(rawReason);
+        if (existing.isEmpty()) {
+            execution = approvals.gateNew(
+                    principal,
+                    OP_SIGNING_KEY_ROTATE,
+                    "SIGNING_KEY",
+                    null,
+                    null,
+                    false,
+                    false,
+                    null,
+                    Map.of(),
+                    reason,
+                    "L3",
+                    key);
+        }
+        Instant now = now();
         Rotation rotation = signingKeys.rotate(reason);
         SigningKeyRecord next = rotation.next();
-        var operation = operations.record(
+        Recorded recorded = approvals.recordOutcome(
                 OP_SIGNING_KEY_ROTATE,
                 "SIGNING_KEY",
                 next.keyId(),
@@ -89,9 +120,11 @@ public class SigningKeyAdminService {
                 reason,
                 "L3",
                 key,
-                REF_SIGNING_KEY + next.keyId());
-        Map<String, String> metadata = new HashMap<>();
-        metadata.put("operationId", operation.id().toString());
+                REF_SIGNING_KEY + next.keyId(),
+                true,
+                execution,
+                now);
+        Map<String, String> metadata = new LinkedHashMap<>(recorded.auditTrace());
         metadata.put("newKeyId", next.keyId());
         metadata.put("previousKeyId", rotation.previousKeyId() == null ? "" : rotation.previousKeyId());
         audit.append(
@@ -129,6 +162,10 @@ public class SigningKeyAdminService {
             throw new ApiException(HttpStatus.BAD_REQUEST, "CC.VALIDATION_FAILED", "Idempotency-Key is too long");
         }
         return key;
+    }
+
+    private static Instant now() {
+        return Instant.now().truncatedTo(ChronoUnit.MICROS);
     }
 
     public record SigningKeyRotationView(

@@ -34,15 +34,25 @@
 
 Les moyens de révocation sont livrés (CC-ADR-017) : administration des opérateurs (rôle `ADMIN`, code TOTP, motif) dans **Opérateurs** ou par API sous `/control/v1/operator/operators/**`.
 
-1. **Désactiver le compte** : **Opérateurs** → **Désactiver** (`POST /control/v1/operator/operators/{id}/disable`) — toutes ses sessions sont révoquées immédiatement, toute connexion renvoie `403 CC.OPERATOR_DISABLED`. L'opérateur ne peut pas se désactiver lui-même ; le dernier administrateur actif ne peut pas être désactivé (utiliser d'abord un autre administrateur).
+1. **Désactiver le compte** : **Opérateurs** → **Désactiver** (`POST /control/v1/operator/operators/{id}/disable`) — toutes ses sessions sont révoquées immédiatement, toute connexion renvoie `403 CC.OPERATOR_DISABLED`. L'opérateur ne peut pas se désactiver lui-même ; le dernier administrateur actif ne peut pas être désactivé (utiliser d'abord un autre administrateur). Avec au moins deux `ADMIN` actifs, une action dont la cible est un `ADMIN` (ou créant/promouvant un `ADMIN`, ou la rotation de clé) est soumise au double contrôle : réponse `202`, approbation par un `ADMIN` distinct du demandeur et de la cible dans **Approbations** (`/control/v1/operator/approvals/**`, délai 15 min), puis exécution par le demandeur avec la même clé d'idempotence. Si la cible est l'un des deux seuls `ADMIN`, l'API répond `409 CC.APPROVAL_UNAVAILABLE` : voir §4 bis.
 2. **Si le mot de passe est suspecté** : **Réinitialiser le mot de passe** (`…/reset-password`) — impose un changement à la prochaine connexion et révoque toutes les sessions. Si le compte reste actif, l'opérateur peut aussi changer son mot de passe depuis la console (`POST /control/v1/operator/auth/password`).
 3. **Si le second facteur est suspecté** (application TOTP ou clés de secours copiées) : **Réinitialiser le TOTP** (`…/reset-totp`) — nouveau secret et nouveau lot de 3 clés de secours affichés une seule fois, anciennes clés de secours invalidées, toutes les sessions révoquées.
-4. **Révoquer les sessions seules** (`…/revoke-sessions`) si seul le poste/session est suspecté : renvoie le nombre de sessions révoquées.
+4. **Révoquer les sessions seules** si seul le poste/session est suspecté : révocation groupée (`…/revoke-sessions`, renvoie le nombre de sessions révoquées) ou ciblée dans **Opérateurs** → **Sessions** (`GET /control/v1/operator/operators/{id}/sessions`, `POST …/sessions/{sessionId}/revoke`, contrôle simple, audit `OPERATOR_SESSION_REVOKED`). Le plafond de 5 sessions actives est appliqué à chaque connexion (éviction de la plus ancienne, audit `OPERATOR_SESSION_EVICTED`).
 5. **Révocation des moyens d'action** : révoquer les installations, licences et entitlements modifiés ou suspectés, à partir d'une session légitime.
 6. **Clé de signature suspectée** : exécuter la rotation Ed25519 ([`KEY-ROTATION.md`](KEY-ROTATION.md) §6) ; si `CC_MFA_ENCRYPTION_KEY` ou `CC_SIGNING_MASTER_KEY` sont suspectées, exécuter leur rotation (§1 et §2).
 7. **Sur suspicion forte** : arrêter le backend (`docker compose stop backend`). Le service est alors indisponible pour tous.
 8. **Rétablissement** : restaurer la dernière sauvegarde saine ([`BACKUP-RESTORE.md`](BACKUP-RESTORE.md)) si des données ont été modifiées, puis vérifier `--verify-audit`.
 9. Toutes les mesures sont tracées : opérations `OPERATOR_DISABLE`, `OPERATOR_PASSWORD_RESET`, `OPERATOR_TOTP_RESET`, `OPERATOR_REVOKE_SESSIONS`, `SIGNING_KEY_ROTATE` et audits `OPERATOR_DISABLED`, `OPERATOR_PASSWORD_RESET`, `OPERATOR_TOTP_RESET`, `OPERATOR_SESSIONS_REVOKED`, `SIGNING_KEY_ROTATED` (aucun secret en clair).
+
+## 4 bis. Verrouillage par perte du second administrateur (R-22)
+
+Symptôme : une action d'administration ciblant un `ADMIN` (désactivation, réinitialisation, changement de rôle, révocation de sessions) ou la rotation de clé renvoie `409 CC.APPROVAL_UNAVAILABLE` alors qu'il existe exactement deux `ADMIN` actifs et que la cible est l'un d'eux : aucun approbateur distinct n'est éligible. Aucun repli en contrôle simple n'est possible par l'API (fail-closed, [CC-ADR-021](../adr/CC-ADR-021-multi-operateurs-separation-taches.md)).
+
+1. Ne pas modifier la base à la main ni tenter de désactiver le double contrôle.
+2. Rétablir un troisième administrateur par la voie break-glass : sur l'hôte, exécuter la CLI de provisionnement (`java -jar <backend>.jar --provision` avec `CC_OPERATOR_EMAIL`, `CC_OPERATOR_PASSWORD`, `CC_OPERATOR_DISPLAY_NAME`, accès direct à la base et aux secrets MFA) pour créer un nouvel `ADMIN` actif ; remettre le secret TOTP et les clés de secours à son titulaire par un canal distinct.
+3. Le nouvel `ADMIN` se connecte, change son mot de passe provisoire, puis approuve la demande initiale (ou la remplace) dans **Approbations** ; l'exécution reste à la charge du demandeur avec la même clé d'idempotence.
+4. Vérifier l'audit (`--verify-audit`, `APPROVAL_*`, `OPERATOR_PROVISIONED`) et consigner l'usage du break-glass.
+5. Ramener ensuite le nombre d'`ADMIN` actifs à la cible d'exploitation sans jamais supprimer le dernier `ADMIN` actif.
 
 ## 5. Chaîne d'audit rompue
 
@@ -62,5 +72,8 @@ Les moyens de révocation sont livrés (CC-ADR-017) : administration des opérat
 | Désactiver un opérateur, réinitialiser son mot de passe ou son secret TOTP, révoquer ses sessions | livré (CC-ADR-017 ; console **Opérateurs**, API `/control/v1/operator/operators/**`, rôle ADMIN + step-up) |
 | Renouveler la paire de clés Ed25519 de signature | livré (CC-ADR-017 ; console **Opérateurs** → **Clés de signature**, API `/control/v1/operator/signing-keys/rotate`) |
 | Renouveler `CC_MFA_ENCRYPTION_KEY` | livré (CC-ADR-017 ; [`KEY-ROTATION.md`](KEY-ROTATION.md) §2) |
+| Approuver une action d'administration sensible en double contrôle | livré (CC-ADR-021 ; console **Approbations**, API `/control/v1/operator/approvals/**`, ADMIN distinct du demandeur et de la cible, step-up TOTP + motif) |
+| Révoquer une session ciblée, plafond de 5 sessions actives | livré (CC-ADR-021 ; console **Opérateurs** → **Sessions**, API `…/operators/{id}/sessions`) |
+| Perte du second administrateur (`409 CC.APPROVAL_UNAVAILABLE`) | break-glass : CLI `--provision` sur l'hôte (§4 bis) |
 
 Devant un besoin hors de cette liste, ne pas improviser de modification manuelle de la base : arrêter le service, conserver les preuves et planifier le lot correspondant.

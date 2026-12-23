@@ -1,10 +1,15 @@
 package com.authority.cc.identity.application;
 
+import com.authority.cc.identity.application.ApprovalService.ApprovalExecution;
+import com.authority.cc.identity.application.ApprovalService.Recorded;
+import com.authority.cc.identity.domain.ApprovalPolicy;
 import com.authority.cc.identity.domain.Operator;
 import com.authority.cc.identity.domain.OperatorPrincipal;
 import com.authority.cc.identity.infrastructure.persistence.OperatorStore;
+import com.authority.cc.identity.infrastructure.persistence.OperatorStore.ActiveSessionRow;
 import com.authority.cc.identity.infrastructure.persistence.OperatorStore.OperatorSummary;
 import com.authority.cc.operations.application.OperationService;
+import com.authority.cc.operations.domain.Operation;
 import com.authority.cc.shared.audit.AuditService;
 import com.authority.cc.shared.crypto.MfaCrypto;
 import com.authority.cc.shared.crypto.RecoveryCodes;
@@ -12,6 +17,7 @@ import com.authority.cc.shared.crypto.Totp;
 import com.authority.cc.shared.error.ApiException;
 import java.time.Instant;
 import java.time.temporal.ChronoUnit;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -25,19 +31,25 @@ import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
-/** Révocation, réinitialisation et création d'opérateurs (R-21, CC-ADR-017) — réservé au rôle ADMIN. */
+/**
+ * Révocation, réinitialisation, rôles et création d'opérateurs (R-21, CC-ADR-017 ; double contrôle
+ * CC-ADR-021) — réservé au rôle ADMIN.
+ */
 @Service
 public class OperatorAdminService {
 
-    private static final String OP_OPERATOR_CREATE = "OPERATOR_CREATE";
-    private static final String OP_OPERATOR_DISABLE = "OPERATOR_DISABLE";
-    private static final String OP_OPERATOR_ENABLE = "OPERATOR_ENABLE";
-    private static final String OP_OPERATOR_PASSWORD_RESET = "OPERATOR_PASSWORD_RESET";
-    private static final String OP_OPERATOR_TOTP_RESET = "OPERATOR_TOTP_RESET";
-    private static final String OP_OPERATOR_REVOKE_SESSIONS = "OPERATOR_REVOKE_SESSIONS";
+    private static final String OP_OPERATOR_CREATE = ApprovalPolicy.OP_OPERATOR_CREATE;
+    private static final String OP_OPERATOR_DISABLE = ApprovalPolicy.OP_OPERATOR_DISABLE;
+    private static final String OP_OPERATOR_ENABLE = ApprovalPolicy.OP_OPERATOR_ENABLE;
+    private static final String OP_OPERATOR_PASSWORD_RESET = ApprovalPolicy.OP_OPERATOR_PASSWORD_RESET;
+    private static final String OP_OPERATOR_TOTP_RESET = ApprovalPolicy.OP_OPERATOR_TOTP_RESET;
+    private static final String OP_OPERATOR_REVOKE_SESSIONS = ApprovalPolicy.OP_OPERATOR_REVOKE_SESSIONS;
+    private static final String OP_OPERATOR_ROLES_CHANGE = ApprovalPolicy.OP_OPERATOR_ROLES_CHANGE;
+    private static final String OP_OPERATOR_SESSION_REVOKE = "OPERATOR_SESSION_REVOKE";
 
     private static final String REF_OPERATOR = "operator:";
     private static final String REF_OPERATOR_SESSIONS = "operator-sessions:";
+    private static final String REF_OPERATOR_SESSION = "operator-session:";
     private static final String ISSUER = "AUTHORITY Control Center";
     private static final Set<String> ALLOWED_ROLES = Set.of("OPERATOR", "ADMIN", "AUDITOR");
     private static final Pattern EMAIL = Pattern.compile("^[^@\\s]+@[^@\\s]+\\.[^@\\s]+$");
@@ -47,6 +59,7 @@ public class OperatorAdminService {
     private final MfaCrypto mfaCrypto;
     private final StepUpService stepUp;
     private final OperationService operations;
+    private final ApprovalService approvals;
     private final AuditService audit;
 
     public OperatorAdminService(
@@ -55,12 +68,14 @@ public class OperatorAdminService {
             MfaCrypto mfaCrypto,
             StepUpService stepUp,
             OperationService operations,
+            ApprovalService approvals,
             AuditService audit) {
         this.store = store;
         this.passwordEncoder = passwordEncoder;
         this.mfaCrypto = mfaCrypto;
         this.stepUp = stepUp;
         this.operations = operations;
+        this.approvals = approvals;
         this.audit = audit;
     }
 
@@ -69,7 +84,7 @@ public class OperatorAdminService {
         return store.listSummaries(now()).stream().map(OperatorAdminService::toView).toList();
     }
 
-    @Transactional
+    @Transactional(noRollbackFor = ApprovalPendingException.class)
     public OperatorCreatedView create(
             OperatorPrincipal principal,
             String rawEmail,
@@ -81,24 +96,51 @@ public class OperatorAdminService {
             String idempotencyKey) {
         OperatorGuard.requireAdmin(principal);
         String key = requireIdempotencyKey(idempotencyKey);
-        Optional<UUID> replay = replayId(key, OP_OPERATOR_CREATE, REF_OPERATOR);
-        if (replay.isPresent()) {
-            return new OperatorCreatedView(requireView(replay.get()), null, null, List.of());
-        }
-        stepUp.requireValid(principal.operatorId(), stepUpCode);
-        String reason = requireReason(rawReason);
         String email = rawEmail == null ? "" : rawEmail.trim().toLowerCase(Locale.ROOT);
+        String displayName = rawDisplayName == null ? "" : rawDisplayName.trim();
+        List<String> roles = normalizeRoles(rawRoles);
+        Map<String, Object> params = new LinkedHashMap<>();
+        params.put("email", email);
+        params.put("displayName", displayName);
+        params.put("roles", roles);
+        boolean sensitive = ApprovalPolicy.actionSensitive(OP_OPERATOR_CREATE, false, roles);
+        var existing = operations.findByIdempotencyKey(key);
+        ApprovalExecution execution = null;
+        if (existing.isPresent()) {
+            var relaunch = approvals.relaunch(
+                    principal, existing.get(), OP_OPERATOR_CREATE, null, params, rawReason, stepUpCode);
+            if (relaunch.isReplay()) {
+                return new OperatorCreatedView(requireView(replayIdFromOp(relaunch.replay(), REF_OPERATOR)), null, null, List.of());
+            }
+            execution = relaunch.execution();
+        } else {
+            stepUp.requireValid(principal.operatorId(), stepUpCode);
+        }
+        String reason = requireReason(rawReason);
         if (email.length() > 254 || !EMAIL.matcher(email).matches()) {
             throw invalid("Invalid email address");
         }
-        String displayName = rawDisplayName == null ? "" : rawDisplayName.trim();
         if (displayName.isEmpty() || displayName.length() > 120) {
             throw invalid("displayName must contain 1 to 120 characters");
         }
-        List<String> roles = normalizeRoles(rawRoles);
         validatePassword(rawPassword);
         if (store.emailExists(email)) {
             throw new ApiException(HttpStatus.CONFLICT, "CC.CONFLICT", "Operator email already exists");
+        }
+        if (existing.isEmpty()) {
+            execution = approvals.gateNew(
+                    principal,
+                    OP_OPERATOR_CREATE,
+                    "OPERATOR",
+                    null,
+                    null,
+                    false,
+                    false,
+                    roles,
+                    params,
+                    reason,
+                    "L2",
+                    key);
         }
         Instant now = now();
         UUID id = UUID.randomUUID();
@@ -118,7 +160,7 @@ public class OperatorAdminService {
                 null);
         store.insert(operator);
         List<String> recoveryCodes = issueRecoveryCodes(id, now);
-        var operation = operations.record(
+        Recorded recorded = approvals.recordOutcome(
                 OP_OPERATOR_CREATE,
                 "OPERATOR",
                 id.toString(),
@@ -126,23 +168,26 @@ public class OperatorAdminService {
                 reason,
                 "L2",
                 key,
-                REF_OPERATOR + id);
+                REF_OPERATOR + id,
+                sensitive,
+                execution,
+                now);
+        Map<String, String> metadata = new LinkedHashMap<>(recorded.auditTrace());
+        metadata.put("email", email);
+        metadata.put("roles", String.join(",", roles));
+        metadata.put("mustChangePassword", "true");
         audit.append(
                 "OPERATOR",
                 principal.operatorId().toString(),
                 "OPERATOR_CREATED",
                 "OPERATOR",
                 id.toString(),
-                Map.of(
-                        "operationId", operation.id().toString(),
-                        "email", email,
-                        "roles", String.join(",", roles),
-                        "mustChangePassword", "true"));
+                metadata);
         return new OperatorCreatedView(
                 requireView(id), totpSecret, Totp.otpauthUri(ISSUER, email, totpSecret), recoveryCodes);
     }
 
-    @Transactional
+    @Transactional(noRollbackFor = ApprovalPendingException.class)
     public OperatorAdminView disable(
             OperatorPrincipal principal,
             UUID id,
@@ -151,11 +196,18 @@ public class OperatorAdminService {
             String idempotencyKey) {
         OperatorGuard.requireAdmin(principal);
         String key = requireIdempotencyKey(idempotencyKey);
-        Optional<UUID> replay = replayId(key, OP_OPERATOR_DISABLE, REF_OPERATOR);
-        if (replay.isPresent()) {
-            return requireView(replay.get());
+        var existing = operations.findByIdempotencyKey(key);
+        ApprovalExecution execution = null;
+        if (existing.isPresent()) {
+            var relaunch = approvals.relaunch(
+                    principal, existing.get(), OP_OPERATOR_DISABLE, id.toString(), Map.of(), rawReason, stepUpCode);
+            if (relaunch.isReplay()) {
+                return requireView(replayIdFromOp(relaunch.replay(), REF_OPERATOR));
+            }
+            execution = relaunch.execution();
+        } else {
+            stepUp.requireValid(principal.operatorId(), stepUpCode);
         }
-        stepUp.requireValid(principal.operatorId(), stepUpCode);
         String reason = requireReason(rawReason);
         Operator target = requireOperator(id);
         if (target.id().equals(principal.operatorId())) {
@@ -168,12 +220,27 @@ public class OperatorAdminService {
             throw new ApiException(
                     HttpStatus.CONFLICT, "CC.CONFLICT", "Cannot disable the last active administrator");
         }
+        if (existing.isEmpty()) {
+            execution = approvals.gateNew(
+                    principal,
+                    OP_OPERATOR_DISABLE,
+                    "OPERATOR",
+                    id.toString(),
+                    id,
+                    target.isAdmin(),
+                    target.isAdmin() && !target.id().equals(principal.operatorId()),
+                    null,
+                    Map.of(),
+                    reason,
+                    "L2",
+                    key);
+        }
         Instant now = now();
         if (store.disable(id, reason, now) != 1) {
             throw new ApiException(HttpStatus.CONFLICT, "CC.CONFLICT", "Operator is already disabled");
         }
         int revoked = store.revokeAllSessions(id, now);
-        var operation = operations.record(
+        Recorded recorded = approvals.recordOutcome(
                 OP_OPERATOR_DISABLE,
                 "OPERATOR",
                 id.toString(),
@@ -181,21 +248,24 @@ public class OperatorAdminService {
                 reason,
                 "L2",
                 key,
-                REF_OPERATOR + id);
+                REF_OPERATOR + id,
+                ApprovalPolicy.actionSensitive(OP_OPERATOR_DISABLE, target.isAdmin(), null),
+                execution,
+                now);
+        Map<String, String> metadata = new LinkedHashMap<>(recorded.auditTrace());
+        metadata.put("email", target.email());
+        metadata.put("revokedSessions", Integer.toString(revoked));
         audit.append(
                 "OPERATOR",
                 principal.operatorId().toString(),
                 "OPERATOR_DISABLED",
                 "OPERATOR",
                 id.toString(),
-                Map.of(
-                        "operationId", operation.id().toString(),
-                        "email", target.email(),
-                        "revokedSessions", Integer.toString(revoked)));
+                metadata);
         return requireView(id);
     }
 
-    @Transactional
+    @Transactional(noRollbackFor = ApprovalPendingException.class)
     public OperatorAdminView enable(
             OperatorPrincipal principal,
             UUID id,
@@ -204,21 +274,43 @@ public class OperatorAdminService {
             String idempotencyKey) {
         OperatorGuard.requireAdmin(principal);
         String key = requireIdempotencyKey(idempotencyKey);
-        Optional<UUID> replay = replayId(key, OP_OPERATOR_ENABLE, REF_OPERATOR);
-        if (replay.isPresent()) {
-            return requireView(replay.get());
+        var existing = operations.findByIdempotencyKey(key);
+        ApprovalExecution execution = null;
+        if (existing.isPresent()) {
+            var relaunch = approvals.relaunch(
+                    principal, existing.get(), OP_OPERATOR_ENABLE, id.toString(), Map.of(), rawReason, stepUpCode);
+            if (relaunch.isReplay()) {
+                return requireView(replayIdFromOp(relaunch.replay(), REF_OPERATOR));
+            }
+            execution = relaunch.execution();
+        } else {
+            stepUp.requireValid(principal.operatorId(), stepUpCode);
         }
-        stepUp.requireValid(principal.operatorId(), stepUpCode);
         String reason = requireReason(rawReason);
         Operator target = requireOperator(id);
         if (target.isActive()) {
             throw new ApiException(HttpStatus.CONFLICT, "CC.CONFLICT", "Operator is already active");
         }
+        if (existing.isEmpty()) {
+            execution = approvals.gateNew(
+                    principal,
+                    OP_OPERATOR_ENABLE,
+                    "OPERATOR",
+                    id.toString(),
+                    id,
+                    target.isAdmin(),
+                    false,
+                    null,
+                    Map.of(),
+                    reason,
+                    "L2",
+                    key);
+        }
         Instant now = now();
         if (store.enable(id, now) != 1) {
             throw new ApiException(HttpStatus.CONFLICT, "CC.CONFLICT", "Operator is already active");
         }
-        var operation = operations.record(
+        Recorded recorded = approvals.recordOutcome(
                 OP_OPERATOR_ENABLE,
                 "OPERATOR",
                 id.toString(),
@@ -226,18 +318,23 @@ public class OperatorAdminService {
                 reason,
                 "L2",
                 key,
-                REF_OPERATOR + id);
+                REF_OPERATOR + id,
+                ApprovalPolicy.actionSensitive(OP_OPERATOR_ENABLE, target.isAdmin(), null),
+                execution,
+                now);
+        Map<String, String> metadata = new LinkedHashMap<>(recorded.auditTrace());
+        metadata.put("email", target.email());
         audit.append(
                 "OPERATOR",
                 principal.operatorId().toString(),
                 "OPERATOR_ENABLED",
                 "OPERATOR",
                 id.toString(),
-                Map.of("operationId", operation.id().toString(), "email", target.email()));
+                metadata);
         return requireView(id);
     }
 
-    @Transactional
+    @Transactional(noRollbackFor = ApprovalPendingException.class)
     public OperatorAdminView resetPassword(
             OperatorPrincipal principal,
             UUID id,
@@ -247,20 +344,48 @@ public class OperatorAdminService {
             String idempotencyKey) {
         OperatorGuard.requireAdmin(principal);
         String key = requireIdempotencyKey(idempotencyKey);
-        Optional<UUID> replay = replayId(key, OP_OPERATOR_PASSWORD_RESET, REF_OPERATOR);
-        if (replay.isPresent()) {
-            return requireView(replay.get());
+        var existing = operations.findByIdempotencyKey(key);
+        ApprovalExecution execution = null;
+        if (existing.isPresent()) {
+            var relaunch = approvals.relaunch(
+                    principal,
+                    existing.get(),
+                    OP_OPERATOR_PASSWORD_RESET,
+                    id.toString(),
+                    Map.of(),
+                    rawReason,
+                    stepUpCode);
+            if (relaunch.isReplay()) {
+                return requireView(replayIdFromOp(relaunch.replay(), REF_OPERATOR));
+            }
+            execution = relaunch.execution();
+        } else {
+            stepUp.requireValid(principal.operatorId(), stepUpCode);
         }
-        stepUp.requireValid(principal.operatorId(), stepUpCode);
         String reason = requireReason(rawReason);
         Operator target = requireOperator(id);
         validatePassword(rawNewPassword);
+        if (existing.isEmpty()) {
+            execution = approvals.gateNew(
+                    principal,
+                    OP_OPERATOR_PASSWORD_RESET,
+                    "OPERATOR",
+                    id.toString(),
+                    id,
+                    target.isAdmin(),
+                    target.isActive() && target.isAdmin() && !target.id().equals(principal.operatorId()),
+                    null,
+                    Map.of(),
+                    reason,
+                    "L2",
+                    key);
+        }
         Instant now = now();
         if (store.updatePassword(id, passwordEncoder.encode(rawNewPassword), true, now) != 1) {
             throw new ApiException(HttpStatus.NOT_FOUND, "CC.NOT_FOUND", "Operator not found");
         }
         int revoked = store.revokeAllSessions(id, now);
-        var operation = operations.record(
+        Recorded recorded = approvals.recordOutcome(
                 OP_OPERATOR_PASSWORD_RESET,
                 "OPERATOR",
                 id.toString(),
@@ -268,21 +393,24 @@ public class OperatorAdminService {
                 reason,
                 "L2",
                 key,
-                REF_OPERATOR + id);
+                REF_OPERATOR + id,
+                ApprovalPolicy.actionSensitive(OP_OPERATOR_PASSWORD_RESET, target.isAdmin(), null),
+                execution,
+                now);
+        Map<String, String> metadata = new LinkedHashMap<>(recorded.auditTrace());
+        metadata.put("email", target.email());
+        metadata.put("revokedSessions", Integer.toString(revoked));
         audit.append(
                 "OPERATOR",
                 principal.operatorId().toString(),
                 "OPERATOR_PASSWORD_RESET",
                 "OPERATOR",
                 id.toString(),
-                Map.of(
-                        "operationId", operation.id().toString(),
-                        "email", target.email(),
-                        "revokedSessions", Integer.toString(revoked)));
+                metadata);
         return requireView(id);
     }
 
-    @Transactional
+    @Transactional(noRollbackFor = ApprovalPendingException.class)
     public TotpResetView resetTotp(
             OperatorPrincipal principal,
             UUID id,
@@ -291,13 +419,35 @@ public class OperatorAdminService {
             String idempotencyKey) {
         OperatorGuard.requireAdmin(principal);
         String key = requireIdempotencyKey(idempotencyKey);
-        Optional<UUID> replay = replayId(key, OP_OPERATOR_TOTP_RESET, REF_OPERATOR);
-        if (replay.isPresent()) {
-            return new TotpResetView(requireView(replay.get()), null, null, List.of());
+        var existing = operations.findByIdempotencyKey(key);
+        ApprovalExecution execution = null;
+        if (existing.isPresent()) {
+            var relaunch = approvals.relaunch(
+                    principal, existing.get(), OP_OPERATOR_TOTP_RESET, id.toString(), Map.of(), rawReason, stepUpCode);
+            if (relaunch.isReplay()) {
+                return new TotpResetView(requireView(replayIdFromOp(relaunch.replay(), REF_OPERATOR)), null, null, List.of());
+            }
+            execution = relaunch.execution();
+        } else {
+            stepUp.requireValid(principal.operatorId(), stepUpCode);
         }
-        stepUp.requireValid(principal.operatorId(), stepUpCode);
         String reason = requireReason(rawReason);
         Operator target = requireOperator(id);
+        if (existing.isEmpty()) {
+            execution = approvals.gateNew(
+                    principal,
+                    OP_OPERATOR_TOTP_RESET,
+                    "OPERATOR",
+                    id.toString(),
+                    id,
+                    target.isAdmin(),
+                    target.isActive() && target.isAdmin() && !target.id().equals(principal.operatorId()),
+                    null,
+                    Map.of(),
+                    reason,
+                    "L2",
+                    key);
+        }
         Instant now = now();
         String totpSecret = Totp.generateSecret();
         if (store.updateTotpSecret(id, mfaCrypto.encrypt(totpSecret), now) != 1) {
@@ -306,7 +456,7 @@ public class OperatorAdminService {
         int invalidated = store.consumeAllUnusedRecoveryCodes(id, now);
         List<String> recoveryCodes = issueRecoveryCodes(id, now);
         int revoked = store.revokeAllSessions(id, now);
-        var operation = operations.record(
+        Recorded recorded = approvals.recordOutcome(
                 OP_OPERATOR_TOTP_RESET,
                 "OPERATOR",
                 id.toString(),
@@ -314,23 +464,26 @@ public class OperatorAdminService {
                 reason,
                 "L2",
                 key,
-                REF_OPERATOR + id);
+                REF_OPERATOR + id,
+                ApprovalPolicy.actionSensitive(OP_OPERATOR_TOTP_RESET, target.isAdmin(), null),
+                execution,
+                now);
+        Map<String, String> metadata = new LinkedHashMap<>(recorded.auditTrace());
+        metadata.put("email", target.email());
+        metadata.put("revokedSessions", Integer.toString(revoked));
+        metadata.put("invalidatedRecoveryCodes", Integer.toString(invalidated));
         audit.append(
                 "OPERATOR",
                 principal.operatorId().toString(),
                 "OPERATOR_TOTP_RESET",
                 "OPERATOR",
                 id.toString(),
-                Map.of(
-                        "operationId", operation.id().toString(),
-                        "email", target.email(),
-                        "revokedSessions", Integer.toString(revoked),
-                        "invalidatedRecoveryCodes", Integer.toString(invalidated)));
+                metadata);
         return new TotpResetView(
                 requireView(id), totpSecret, Totp.otpauthUri(ISSUER, target.email(), totpSecret), recoveryCodes);
     }
 
-    @Transactional
+    @Transactional(noRollbackFor = ApprovalPendingException.class)
     public SessionsRevokedView revokeSessions(
             OperatorPrincipal principal,
             UUID id,
@@ -340,19 +493,44 @@ public class OperatorAdminService {
         OperatorGuard.requireAdmin(principal);
         String key = requireIdempotencyKey(idempotencyKey);
         var existing = operations.findByIdempotencyKey(key);
+        ApprovalExecution execution = null;
         if (existing.isPresent()) {
-            if (!OP_OPERATOR_REVOKE_SESSIONS.equals(existing.get().operationType())) {
-                throw new ApiException(
-                        HttpStatus.CONFLICT, "CC.CONFLICT", "Idempotency key already used for another operation");
+            var relaunch = approvals.relaunch(
+                    principal,
+                    existing.get(),
+                    OP_OPERATOR_REVOKE_SESSIONS,
+                    id.toString(),
+                    Map.of(),
+                    rawReason,
+                    stepUpCode);
+            if (relaunch.isReplay()) {
+                return parseSessionsReplay(relaunch.replay().resultReference(), id);
             }
-            return parseSessionsReplay(existing.get().resultReference(), id);
+            execution = relaunch.execution();
+        } else {
+            stepUp.requireValid(principal.operatorId(), stepUpCode);
         }
-        stepUp.requireValid(principal.operatorId(), stepUpCode);
         String reason = requireReason(rawReason);
         Operator target = requireOperator(id);
+        if (existing.isEmpty()) {
+            execution = approvals.gateNew(
+                    principal,
+                    OP_OPERATOR_REVOKE_SESSIONS,
+                    "OPERATOR",
+                    id.toString(),
+                    id,
+                    target.isAdmin(),
+                    target.isActive() && target.isAdmin() && !target.id().equals(principal.operatorId()),
+                    null,
+                    Map.of(),
+                    reason,
+                    "L2",
+                    key);
+        }
         Instant now = now();
         int revoked = store.revokeAllSessions(id, now);
-        var operation = operations.record(
+        String reference = REF_OPERATOR_SESSIONS + id + ":" + revoked;
+        Recorded recorded = approvals.recordOutcome(
                 OP_OPERATOR_REVOKE_SESSIONS,
                 "OPERATOR",
                 id.toString(),
@@ -360,18 +538,180 @@ public class OperatorAdminService {
                 reason,
                 "L2",
                 key,
-                REF_OPERATOR_SESSIONS + id + ":" + revoked);
+                reference,
+                ApprovalPolicy.actionSensitive(OP_OPERATOR_REVOKE_SESSIONS, target.isAdmin(), null),
+                execution,
+                now);
+        Map<String, String> metadata = new LinkedHashMap<>(recorded.auditTrace());
+        metadata.put("email", target.email());
+        metadata.put("revokedSessions", Integer.toString(revoked));
         audit.append(
                 "OPERATOR",
                 principal.operatorId().toString(),
                 "OPERATOR_SESSIONS_REVOKED",
                 "OPERATOR",
                 id.toString(),
-                Map.of(
-                        "operationId", operation.id().toString(),
-                        "email", target.email(),
-                        "revokedSessions", Integer.toString(revoked)));
+                metadata);
         return new SessionsRevokedView(id, revoked);
+    }
+
+    @Transactional(noRollbackFor = ApprovalPendingException.class)
+    public OperatorAdminView changeRoles(
+            OperatorPrincipal principal,
+            UUID id,
+            List<String> rawRoles,
+            String rawReason,
+            String stepUpCode,
+            String idempotencyKey) {
+        OperatorGuard.requireAdmin(principal);
+        String key = requireIdempotencyKey(idempotencyKey);
+        List<String> roles = normalizeRoles(rawRoles);
+        Map<String, Object> params = Map.of("roles", roles);
+        var existing = operations.findByIdempotencyKey(key);
+        ApprovalExecution execution = null;
+        if (existing.isPresent()) {
+            var relaunch = approvals.relaunch(
+                    principal, existing.get(), OP_OPERATOR_ROLES_CHANGE, id.toString(), params, rawReason, stepUpCode);
+            if (relaunch.isReplay()) {
+                return requireView(replayIdFromOp(relaunch.replay(), REF_OPERATOR));
+            }
+            execution = relaunch.execution();
+        } else {
+            stepUp.requireValid(principal.operatorId(), stepUpCode);
+        }
+        String reason = requireReason(rawReason);
+        Operator target = requireOperator(id);
+        if (target.id().equals(principal.operatorId())) {
+            throw new ApiException(HttpStatus.CONFLICT, "CC.CONFLICT", "Cannot change your own roles");
+        }
+        List<String> currentRoles = normalizeRoles(target.roles());
+        if (currentRoles.equals(roles)) {
+            throw new ApiException(HttpStatus.CONFLICT, "CC.CONFLICT", "Roles are unchanged");
+        }
+        if (ApprovalPolicy.removalLeavesNoActiveAdmin(
+                target.isActive() && target.isAdmin(),
+                roles.contains("ADMIN"),
+                store.countActiveAdmins())) {
+            throw new ApiException(
+                    HttpStatus.CONFLICT, "CC.CONFLICT", "Cannot remove ADMIN from the last active administrator");
+        }
+        boolean sensitive = ApprovalPolicy.actionSensitive(OP_OPERATOR_ROLES_CHANGE, target.isAdmin(), roles);
+        if (existing.isEmpty()) {
+            execution = approvals.gateNew(
+                    principal,
+                    OP_OPERATOR_ROLES_CHANGE,
+                    "OPERATOR",
+                    id.toString(),
+                    id,
+                    target.isAdmin(),
+                    target.isActive() && target.isAdmin() && !target.id().equals(principal.operatorId()),
+                    roles,
+                    params,
+                    reason,
+                    sensitive ? "L3" : "L1",
+                    key);
+        }
+        Instant now = now();
+        if (store.updateRoles(id, roles, now) != 1) {
+            throw new ApiException(HttpStatus.NOT_FOUND, "CC.NOT_FOUND", "Operator not found");
+        }
+        Recorded recorded = approvals.recordOutcome(
+                OP_OPERATOR_ROLES_CHANGE,
+                "OPERATOR",
+                id.toString(),
+                principal.operatorId(),
+                reason,
+                sensitive ? "L3" : "L1",
+                key,
+                REF_OPERATOR + id,
+                sensitive,
+                execution,
+                now);
+        Map<String, String> metadata = new LinkedHashMap<>(recorded.auditTrace());
+        metadata.put("email", target.email());
+        metadata.put("rolesBefore", String.join(",", currentRoles));
+        metadata.put("rolesAfter", String.join(",", roles));
+        audit.append(
+                "OPERATOR",
+                principal.operatorId().toString(),
+                "OPERATOR_ROLES_CHANGED",
+                "OPERATOR",
+                id.toString(),
+                metadata);
+        return requireView(id);
+    }
+
+    public List<OperatorSessionView> listSessions(OperatorPrincipal principal, UUID id) {
+        OperatorGuard.requireAdmin(principal);
+        requireOperator(id);
+        Instant now = now();
+        return store.listActiveSessions(id, now).stream()
+                .map(row -> toSessionView(row, principal.sessionId()))
+                .toList();
+    }
+
+    @Transactional
+    public SessionRevokedView revokeSession(
+            OperatorPrincipal principal,
+            UUID id,
+            UUID sessionId,
+            String rawReason,
+            String stepUpCode,
+            String idempotencyKey) {
+        OperatorGuard.requireAdmin(principal);
+        String key = requireIdempotencyKey(idempotencyKey);
+        var existing = operations.findByIdempotencyKey(key);
+        if (existing.isPresent()) {
+            if (!OP_OPERATOR_SESSION_REVOKE.equals(existing.get().operationType())) {
+                throw new ApiException(
+                        HttpStatus.CONFLICT, "CC.CONFLICT", "Idempotency key already used for another operation");
+            }
+            String expected = REF_OPERATOR_SESSION + id + ":" + sessionId;
+            if (!expected.equals(existing.get().resultReference())) {
+                throw new ApiException(
+                        HttpStatus.CONFLICT, "CC.CONFLICT", "Idempotency key already used for another operation");
+            }
+            return new SessionRevokedView(id, sessionId);
+        }
+        stepUp.requireValid(principal.operatorId(), stepUpCode);
+        String reason = requireReason(rawReason);
+        Operator target = requireOperator(id);
+        Instant now = now();
+        if (store.revokeSessionOfOperator(id, sessionId, now) != 1) {
+            throw new ApiException(HttpStatus.NOT_FOUND, "CC.NOT_FOUND", "Active session not found");
+        }
+        var operation = operations.record(
+                OP_OPERATOR_SESSION_REVOKE,
+                "OPERATOR",
+                id.toString(),
+                principal.operatorId(),
+                reason,
+                "L2",
+                key,
+                REF_OPERATOR_SESSION + id + ":" + sessionId);
+        Map<String, String> metadata = new LinkedHashMap<>();
+        metadata.put("operationId", operation.id().toString());
+        metadata.put("email", target.email());
+        metadata.put("sessionId", sessionId.toString());
+        metadata.put("approvalMode", ApprovalPolicy.SINGLE_OPERATOR);
+        audit.append(
+                "OPERATOR",
+                principal.operatorId().toString(),
+                "OPERATOR_SESSION_REVOKED",
+                "OPERATOR",
+                id.toString(),
+                metadata);
+        return new SessionRevokedView(id, sessionId);
+    }
+
+    private static OperatorSessionView toSessionView(ActiveSessionRow row, UUID currentSessionId) {
+        return new OperatorSessionView(
+                row.sessionId(),
+                row.createdAt(),
+                row.expiresAt(),
+                row.ipAddress(),
+                row.userAgent(),
+                row.sessionId().equals(currentSessionId));
     }
 
     private SessionsRevokedView parseSessionsReplay(String reference, UUID requestedId) {
@@ -481,21 +821,13 @@ public class OperatorAdminService {
         return key;
     }
 
-    private Optional<UUID> replayId(String key, String expectedType, String refPrefix) {
-        var existing = operations.findByIdempotencyKey(key);
-        if (existing.isEmpty()) {
-            return Optional.empty();
-        }
-        if (!expectedType.equals(existing.get().operationType())) {
-            throw new ApiException(
-                    HttpStatus.CONFLICT, "CC.CONFLICT", "Idempotency key already used for another operation");
-        }
-        String reference = existing.get().resultReference();
+    private static UUID replayIdFromOp(Operation operation, String refPrefix) {
+        String reference = operation.resultReference();
         if (reference == null || !reference.startsWith(refPrefix)) {
             throw new ApiException(HttpStatus.CONFLICT, "CC.CONFLICT", "Idempotent operation result is unavailable");
         }
         try {
-            return Optional.of(UUID.fromString(reference.substring(refPrefix.length())));
+            return UUID.fromString(reference.substring(refPrefix.length()));
         } catch (IllegalArgumentException e) {
             throw new ApiException(HttpStatus.CONFLICT, "CC.CONFLICT", "Idempotent operation result is unavailable");
         }
@@ -529,4 +861,14 @@ public class OperatorAdminService {
             OperatorAdminView operator, String totpSecret, String totpUri, List<String> recoveryCodes) {}
 
     public record SessionsRevokedView(UUID operatorId, int revokedSessions) {}
+
+    public record OperatorSessionView(
+            UUID sessionId,
+            Instant createdAt,
+            Instant expiresAt,
+            String ipAddress,
+            String userAgent,
+            boolean current) {}
+
+    public record SessionRevokedView(UUID operatorId, UUID sessionId) {}
 }

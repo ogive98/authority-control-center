@@ -3,6 +3,8 @@ package com.authority.cc.identity.infrastructure.http;
 import com.authority.cc.identity.application.OperatorAdminService;
 import com.authority.cc.identity.application.OperatorAdminService.OperatorAdminView;
 import com.authority.cc.identity.application.OperatorAdminService.OperatorCreatedView;
+import com.authority.cc.identity.application.OperatorAdminService.OperatorSessionView;
+import com.authority.cc.identity.application.OperatorAdminService.SessionRevokedView;
 import com.authority.cc.identity.application.OperatorAdminService.SessionsRevokedView;
 import com.authority.cc.identity.application.OperatorAdminService.TotpResetView;
 import com.authority.cc.identity.application.SessionContext;
@@ -121,6 +123,39 @@ public class OperatorAdminController {
         return operators.revokeSessions(principal, id, request.reason(), stepUpCode, idempotencyKey);
     }
 
+    @PostMapping("/{id}/roles")
+    public OperatorAdminView changeRoles(
+            @PathVariable UUID id,
+            @Valid @RequestBody ChangeRolesRequest request,
+            @RequestHeader(value = "X-Step-Up-Code", required = false) String stepUpCode,
+            @RequestHeader(value = "Idempotency-Key", required = false) String idempotencyKey,
+            @AuthenticationPrincipal OperatorPrincipal principal,
+            HttpServletRequest http) {
+        sessions.requireCsrf(http, SessionContext.require(http));
+        return operators.changeRoles(
+                principal, id, request.roles(), request.reason(), stepUpCode, idempotencyKey);
+    }
+
+    @GetMapping("/{id}/sessions")
+    public List<OperatorSessionView> listSessions(
+            @PathVariable UUID id, @AuthenticationPrincipal OperatorPrincipal principal) {
+        return operators.listSessions(principal, id);
+    }
+
+    @PostMapping("/{id}/sessions/{sessionId}/revoke")
+    public SessionRevokedView revokeSession(
+            @PathVariable UUID id,
+            @PathVariable UUID sessionId,
+            @Valid @RequestBody ReasonRequest request,
+            @RequestHeader(value = "X-Step-Up-Code", required = false) String stepUpCode,
+            @RequestHeader(value = "Idempotency-Key", required = false) String idempotencyKey,
+            @AuthenticationPrincipal OperatorPrincipal principal,
+            HttpServletRequest http) {
+        sessions.requireCsrf(http, SessionContext.require(http));
+        return operators.revokeSession(
+                principal, id, sessionId, request.reason(), stepUpCode, idempotencyKey);
+    }
+
     public record CreateOperatorRequest(
             @NotBlank @Size(max = 254) String email,
             @NotBlank @Size(max = 120) String displayName,
@@ -130,6 +165,9 @@ public class OperatorAdminController {
 
     public record ResetPasswordRequest(
             @NotBlank @Size(max = 200) String newPassword, @NotBlank @Size(min = 8, max = 500) String reason) {}
+
+    public record ChangeRolesRequest(
+            @NotEmpty List<String> roles, @NotBlank @Size(min = 8, max = 500) String reason) {}
 
     public record ReasonRequest(@NotBlank @Size(min = 8, max = 500) String reason) {}
 }

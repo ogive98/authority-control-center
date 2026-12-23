@@ -1,15 +1,17 @@
-import { Component, inject, signal } from '@angular/core';
+import { Component, computed, inject, signal } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { Router } from '@angular/router';
 import {
+  ApprovalPending,
   ControlApi,
   OperatorAdminView,
-  OperatorCreatedView,
-  OperatorTotpResetView,
+  OperatorSessionView,
   PublicKeyHistoryItem,
+  isApprovalPending,
   newIdempotencyKey,
 } from '../core/api.service';
 import { AuthService, problemMessage } from '../core/auth.service';
+import { PendingAction, PendingKind, rememberPending } from '../core/pending-approvals';
 import { fmtDateTime, isUnauthorized } from '../core/ui';
 
 interface CreateOperatorForm {
@@ -25,6 +27,12 @@ interface SecureForm {
   reason: string;
   stepUp: string;
   newPassword: string;
+  roles: string[];
+}
+
+interface SessionRevokeForm {
+  reason: string;
+  stepUp: string;
 }
 
 interface SecretsNotice {
@@ -35,7 +43,7 @@ interface SecretsNotice {
   recoveryCodes: string[];
 }
 
-type OperatorAction = 'disable' | 'enable' | 'reset-password' | 'reset-totp' | 'revoke-sessions';
+type OperatorAction = 'disable' | 'enable' | 'reset-password' | 'reset-totp' | 'revoke-sessions' | 'roles';
 
 const ROLES = ['OPERATOR', 'ADMIN', 'AUDITOR'];
 const EMPTY_CREATE: CreateOperatorForm = {
@@ -46,7 +54,8 @@ const EMPTY_CREATE: CreateOperatorForm = {
   reason: '',
   stepUp: '',
 };
-const EMPTY_SECURE: SecureForm = { reason: '', stepUp: '', newPassword: '' };
+const EMPTY_SECURE: SecureForm = { reason: '', stepUp: '', newPassword: '', roles: [] };
+const EMPTY_SESSION_FORM: SessionRevokeForm = { reason: '', stepUp: '' };
 
 const ACTION_LABELS: Record<OperatorAction, string> = {
   disable: 'Désactiver l’opérateur',
@@ -54,6 +63,7 @@ const ACTION_LABELS: Record<OperatorAction, string> = {
   'reset-password': 'Réinitialiser le mot de passe',
   'reset-totp': 'Réinitialiser le TOTP et les clés de secours',
   'revoke-sessions': 'Révoquer toutes les sessions',
+  roles: 'Modifier les rôles',
 };
 
 @Component({
@@ -65,11 +75,18 @@ const ACTION_LABELS: Record<OperatorAction, string> = {
         <h1>Opérateurs &amp; clés de signature</h1>
         <p>
           Gestion réservée au rôle ADMIN : création, désactivation, réinitialisation du mot de passe
-          ou du TOTP, révocation des sessions et rotation de la paire Ed25519 de signature. Chaque
-          action exige un motif, un code TOTP (step-up) et une clé d’idempotence.
+          ou du TOTP, révocation des sessions, changement de rôles et rotation de la paire Ed25519 de
+          signature. Chaque action exige un motif, un code TOTP (step-up) et une clé d’idempotence.
+          Dès deux administrateurs actifs, les actions sensibles passent en double contrôle (202 en
+          attente d’approbation par un autre administrateur).
         </p>
       </div>
       <div class="ops-actions">
+        @if (dualControl()) {
+          <span class="badge warn">Double contrôle actif</span>
+        } @else {
+          <span class="badge">Administrateur unique</span>
+        }
         <button class="btn ghost" type="button" (click)="reload()" [disabled]="loading()">Actualiser</button>
       </div>
     </section>
@@ -252,6 +269,12 @@ const ACTION_LABELS: Record<OperatorAction, string> = {
                   <button class="btn ghost small" type="button" (click)="pickAction(op, 'revoke-sessions')">
                     Révoquer sessions
                   </button>
+                  <button class="btn ghost small" type="button" (click)="pickAction(op, 'roles')">
+                    Rôles
+                  </button>
+                  <button class="btn ghost small" type="button" (click)="openSessions(op)">
+                    Sessions ({{ op.activeSessions }})
+                  </button>
                 </td>
               </tr>
             } @empty {
@@ -287,9 +310,31 @@ const ACTION_LABELS: Record<OperatorAction, string> = {
             @case ('revoke-sessions') {
               Toutes les sessions actives de l’opérateur sont révoquées immédiatement.
             }
+            @case ('roles') {
+              Les rôles sont remplacés par la sélection. Refusé pour votre propre compte, si les rôles
+              sont identiques ou si le dernier administrateur actif perd le rôle ADMIN. Toucher un
+              administrateur déclenche le double contrôle.
+            }
           }
         </p>
         <form class="ops-form" (ngSubmit)="submitAction()">
+          @if (actionKind() === 'roles') {
+            <div class="field span2">
+              <label>Nouveaux rôles *</label>
+              <div class="role-checks">
+                @for (role of allRoles; track role) {
+                  <label class="check">
+                    <input
+                      type="checkbox"
+                      [checked]="actionForm().roles.includes(role)"
+                      (change)="toggleActionRole(role, $any($event.target).checked)"
+                    />
+                    {{ role }}
+                  </label>
+                }
+              </div>
+            </div>
+          }
           @if (actionKind() === 'reset-password') {
             <div class="field">
               <label for="act-pwd">Nouveau mot de passe * (12 caractères min.)</label>
@@ -334,6 +379,92 @@ const ACTION_LABELS: Record<OperatorAction, string> = {
             <button class="btn ghost" type="button" (click)="actionTarget.set(null)">Annuler</button>
           </div>
         </form>
+      </section>
+    }
+
+    @if (sessionsTarget(); as target) {
+      <section class="card">
+        <h2>Sessions actives — {{ target.displayName }}</h2>
+        <p class="hint">
+          Plafond de 5 sessions actives par opérateur : au-delà, les plus anciennes sont évincées à
+          la connexion. La révocation ciblée est immédiate (contrôle simple, motif et code TOTP requis).
+        </p>
+        <div class="table-wrap">
+          <table class="ops-table">
+            <thead>
+              <tr>
+                <th>Session</th>
+                <th>Créée le</th>
+                <th>Expire le</th>
+                <th>Adresse IP</th>
+                <th>Agent</th>
+                <th>Action</th>
+              </tr>
+            </thead>
+            <tbody>
+              @for (session of sessions(); track session.sessionId) {
+                <tr [class.selected]="sessionRevoke()?.sessionId === session.sessionId">
+                  <td class="mono small">
+                    {{ session.sessionId }}
+                    @if (session.current) {
+                      <span class="badge ok">session courante</span>
+                    }
+                  </td>
+                  <td class="small">{{ fmtDateTime(session.createdAt) }}</td>
+                  <td class="small">{{ fmtDateTime(session.expiresAt) }}</td>
+                  <td class="small">{{ session.ipAddress || '—' }}</td>
+                  <td class="small">{{ session.userAgent || '—' }}</td>
+                  <td class="actions">
+                    <button class="btn danger small" type="button" (click)="pickSessionRevoke(session)">
+                      Révoquer
+                    </button>
+                  </td>
+                </tr>
+              } @empty {
+                <tr>
+                  <td colspan="6" class="small">Aucune session active.</td>
+                </tr>
+              }
+            </tbody>
+          </table>
+        </div>
+        @if (sessionRevoke(); as session) {
+          <form class="ops-form" (ngSubmit)="submitSessionRevoke()">
+            <div class="field">
+              <label for="ses-reason">Motif de révocation * (8 caractères min.)</label>
+              <input
+                id="ses-reason"
+                name="sessionReason"
+                maxlength="500"
+                required
+                [ngModel]="sessionForm().reason"
+                (ngModelChange)="patchSessionForm('reason', $event)"
+              />
+            </div>
+            <div class="field">
+              <label for="ses-stepup">Code TOTP * (step-up)</label>
+              <input
+                id="ses-stepup"
+                name="sessionStepUp"
+                inputmode="numeric"
+                maxlength="6"
+                autocomplete="one-time-code"
+                required
+                [ngModel]="sessionForm().stepUp"
+                (ngModelChange)="patchSessionForm('stepUp', $event)"
+              />
+            </div>
+            <div class="form-actions">
+              <button class="btn danger" type="submit" [disabled]="busy()">
+                Révoquer la session {{ session.sessionId.slice(0, 8) }}
+              </button>
+              <button class="btn ghost" type="button" (click)="sessionRevoke.set(null)">Annuler</button>
+            </div>
+          </form>
+        }
+        <div class="form-actions">
+          <button class="btn ghost small" type="button" (click)="sessionsTarget.set(null)">Fermer</button>
+        </div>
       </section>
     }
 
@@ -442,6 +573,13 @@ export class OperatorsPage {
   readonly actionKind = signal<OperatorAction | null>(null);
   readonly actionForm = signal<SecureForm>({ ...EMPTY_SECURE });
   readonly rotateForm = signal<SecureForm>({ ...EMPTY_SECURE });
+  readonly sessionsTarget = signal<OperatorAdminView | null>(null);
+  readonly sessions = signal<OperatorSessionView[]>([]);
+  readonly sessionRevoke = signal<OperatorSessionView | null>(null);
+  readonly sessionForm = signal<SessionRevokeForm>({ ...EMPTY_SESSION_FORM });
+  readonly dualControl = computed(
+    () => this.operators().filter((op) => op.status === 'ACTIVE' && op.roles.includes('ADMIN')).length >= 2,
+  );
 
   constructor() {
     this.reload();
@@ -484,6 +622,75 @@ export class OperatorsPage {
     }));
   }
 
+  toggleActionRole(role: string, checked: boolean): void {
+    this.actionForm.update((f) => ({
+      ...f,
+      roles: checked ? [...new Set([...f.roles, role])] : f.roles.filter((r) => r !== role),
+    }));
+  }
+
+  openSessions(operator: OperatorAdminView): void {
+    this.sessionsTarget.set(operator);
+    this.sessionRevoke.set(null);
+    this.sessionForm.set({ ...EMPTY_SESSION_FORM });
+    this.api.listOperatorSessions(operator.id).subscribe({
+      next: (sessions) => this.sessions.set(sessions),
+      error: (err) => this.fail(err),
+    });
+  }
+
+  pickSessionRevoke(session: OperatorSessionView): void {
+    this.sessionRevoke.set(session);
+    this.sessionForm.set({ ...EMPTY_SESSION_FORM });
+    this.error.set('');
+  }
+
+  patchSessionForm(field: keyof SessionRevokeForm, value: string): void {
+    this.sessionForm.update((f) => ({ ...f, [field]: value }));
+  }
+
+  submitSessionRevoke(): void {
+    const target = this.sessionsTarget();
+    const session = this.sessionRevoke();
+    const f = this.sessionForm();
+    if (!target || !session || this.busy()) {
+      return;
+    }
+    if (f.reason.trim().length < 8 || !/^\d{6}$/.test(f.stepUp.trim())) {
+      this.error.set('Renseignez un motif (8 caractères min.) et le code TOTP à 6 chiffres.');
+      return;
+    }
+    this.busy.set(true);
+    this.error.set('');
+    this.info.set('');
+    this.api
+      .revokeOperatorSession(target.id, session.sessionId, f.reason.trim(), f.stepUp.trim(), newIdempotencyKey())
+      .subscribe({
+        next: () => {
+          this.busy.set(false);
+          this.sessionRevoke.set(null);
+          this.sessionForm.set({ ...EMPTY_SESSION_FORM });
+          this.info.set('Session révoquée pour « ' + target.email + ' ».');
+          this.openSessions(target);
+          this.reload();
+        },
+        error: (err) => {
+          this.busy.set(false);
+          this.fail(err);
+        },
+      });
+  }
+
+  private pendingMessage(pending: ApprovalPending): string {
+    return (
+      'Action enregistrée en double contrôle (opération ' +
+      pending.operationId.slice(0, 8) +
+      ') : un autre administrateur doit l’approuver avant le ' +
+      fmtDateTime(pending.expiresAt) +
+      '. Aucun effet n’a été appliqué.'
+    );
+  }
+
   create(): void {
     if (this.busy()) {
       return;
@@ -506,6 +713,8 @@ export class OperatorsPage {
     this.error.set('');
     this.info.set('');
     this.notice.set(null);
+    const key = newIdempotencyKey();
+    const reason = f.reason.trim();
     this.api
       .createOperator(
         {
@@ -513,14 +722,28 @@ export class OperatorsPage {
           displayName: f.displayName.trim(),
           roles: f.roles,
           temporaryPassword: f.temporaryPassword,
-          reason: f.reason.trim(),
+          reason,
         },
         f.stepUp.trim(),
-        newIdempotencyKey(),
+        key,
       )
       .subscribe({
-        next: (created: OperatorCreatedView) => {
+        next: (created) => {
           this.busy.set(false);
+          if (isApprovalPending(created)) {
+            rememberPending({
+              operationId: created.operationId,
+              idempotencyKey: key,
+              kind: 'create',
+              email: f.email.trim().toLowerCase(),
+              displayName: f.displayName.trim(),
+              roles: f.roles,
+              reason,
+            });
+            this.info.set(this.pendingMessage(created));
+            this.reload();
+            return;
+          }
           this.createForm.set({ ...EMPTY_CREATE, roles: ['OPERATOR'] });
           this.info.set('Opérateur « ' + created.operator.email + ' » créé.');
           this.notice.set({
@@ -561,6 +784,10 @@ export class OperatorsPage {
       this.error.set('Le nouveau mot de passe doit contenir 12 à 200 caractères.');
       return;
     }
+    if (kind === 'roles' && f.roles.length === 0) {
+      this.error.set('Sélectionnez au moins un rôle.');
+      return;
+    }
     this.busy.set(true);
     this.error.set('');
     this.info.set('');
@@ -574,6 +801,20 @@ export class OperatorsPage {
       this.info.set(message);
       this.reload();
     };
+    const pending = (res: ApprovalPending, kind: PendingKind, extra: Partial<PendingAction> = {}) => {
+      rememberPending({
+        operationId: res.operationId,
+        idempotencyKey: key,
+        kind,
+        reason,
+        ...extra,
+      });
+      this.busy.set(false);
+      this.actionTarget.set(null);
+      this.actionForm.set({ ...EMPTY_SECURE });
+      this.info.set(this.pendingMessage(res));
+      this.reload();
+    };
     const failAction = (err: unknown) => {
       this.busy.set(false);
       this.fail(err);
@@ -581,25 +822,47 @@ export class OperatorsPage {
     switch (kind) {
       case 'disable':
         this.api.disableOperator(target.id, reason, stepUp, key).subscribe({
-          next: (op) => done('Opérateur « ' + op.email + ' » désactivé, sessions révoquées.'),
+          next: (res) => {
+            if (isApprovalPending(res)) {
+              pending(res, 'disable', { operatorId: target.id });
+              return;
+            }
+            done('Opérateur « ' + res.email + ' » désactivé, sessions révoquées.');
+          },
           error: failAction,
         });
         return;
       case 'enable':
         this.api.enableOperator(target.id, reason, stepUp, key).subscribe({
-          next: (op) => done('Opérateur « ' + op.email + ' » réactivé.'),
+          next: (res) => {
+            if (isApprovalPending(res)) {
+              pending(res, 'enable', { operatorId: target.id });
+              return;
+            }
+            done('Opérateur « ' + res.email + ' » réactivé.');
+          },
           error: failAction,
         });
         return;
       case 'reset-password':
         this.api.resetOperatorPassword(target.id, f.newPassword, reason, stepUp, key).subscribe({
-          next: (op) => done('Mot de passe de « ' + op.email + ' » réinitialisé, sessions révoquées.'),
+          next: (res) => {
+            if (isApprovalPending(res)) {
+              pending(res, 'reset-password', { operatorId: target.id });
+              return;
+            }
+            done('Mot de passe de « ' + res.email + ' » réinitialisé, sessions révoquées.');
+          },
           error: failAction,
         });
         return;
       case 'reset-totp':
         this.api.resetOperatorTotp(target.id, reason, stepUp, key).subscribe({
-          next: (reset: OperatorTotpResetView) => {
+          next: (reset) => {
+            if (isApprovalPending(reset)) {
+              pending(reset, 'reset-totp', { operatorId: target.id });
+              return;
+            }
             this.notice.set({
               title: 'Nouveaux secrets TOTP',
               email: reset.operator.email,
@@ -614,8 +877,25 @@ export class OperatorsPage {
         return;
       case 'revoke-sessions':
         this.api.revokeOperatorSessions(target.id, reason, stepUp, key).subscribe({
-          next: (result) =>
-            done('Sessions révoquées pour « ' + target.email + ' » : ' + result.revokedSessions + '.'),
+          next: (result) => {
+            if (isApprovalPending(result)) {
+              pending(result, 'revoke-sessions', { operatorId: target.id });
+              return;
+            }
+            done('Sessions révoquées pour « ' + target.email + ' » : ' + result.revokedSessions + '.');
+          },
+          error: failAction,
+        });
+        return;
+      case 'roles':
+        this.api.changeOperatorRoles(target.id, f.roles, reason, stepUp, key).subscribe({
+          next: (res) => {
+            if (isApprovalPending(res)) {
+              pending(res, 'roles', { operatorId: target.id, roles: f.roles });
+              return;
+            }
+            done('Rôles de « ' + res.email + ' » modifiés.');
+          },
           error: failAction,
         });
         return;
@@ -634,9 +914,22 @@ export class OperatorsPage {
     this.busy.set(true);
     this.error.set('');
     this.info.set('');
-    this.api.rotateSigningKey(f.reason.trim(), f.stepUp.trim(), newIdempotencyKey()).subscribe({
+    const key = newIdempotencyKey();
+    const reason = f.reason.trim();
+    this.api.rotateSigningKey(reason, f.stepUp.trim(), key).subscribe({
       next: (rotation) => {
         this.busy.set(false);
+        if (isApprovalPending(rotation)) {
+          rememberPending({
+            operationId: rotation.operationId,
+            idempotencyKey: key,
+            kind: 'rotate-signing-key',
+            reason,
+          });
+          this.info.set(this.pendingMessage(rotation));
+          this.reload();
+          return;
+        }
         this.rotateForm.set({ ...EMPTY_SECURE });
         this.info.set(
           'Nouvelle clé active : ' + rotation.newKeyId +

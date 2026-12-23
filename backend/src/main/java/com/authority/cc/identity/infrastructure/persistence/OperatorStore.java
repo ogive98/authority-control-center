@@ -180,6 +180,43 @@ public class OperatorStore {
                 .single();
     }
 
+    public int updateRoles(UUID id, List<String> roles, Instant now) {
+        return jdbc.sql("""
+                        update cc_operator
+                        set roles = string_to_array(?, ','), updated_at = ?
+                        where id = ?
+                        """)
+                .params(String.join(",", roles), Timestamp.from(now), id)
+                .update();
+    }
+
+    public List<ActiveSessionRow> listActiveSessions(UUID operatorId, Instant now) {
+        return jdbc.sql("""
+                select id, created_at, expires_at, ip_address, user_agent
+                from cc_operator_session
+                where operator_id = ? and revoked_at is null and expires_at > ?
+                order by created_at asc, id asc
+                """)
+                .params(operatorId, Timestamp.from(now))
+                .query((rs, rowNum) -> new ActiveSessionRow(
+                        rs.getObject("id", UUID.class),
+                        rs.getTimestamp("created_at").toInstant(),
+                        rs.getTimestamp("expires_at").toInstant(),
+                        rs.getString("ip_address"),
+                        rs.getString("user_agent")))
+                .list();
+    }
+
+    public int revokeSessionOfOperator(UUID operatorId, UUID sessionId, Instant now) {
+        return jdbc.sql("""
+                        update cc_operator_session
+                        set revoked_at = ?
+                        where id = ? and operator_id = ? and revoked_at is null and expires_at > ?
+                        """)
+                .params(Timestamp.from(now), sessionId, operatorId, Timestamp.from(now))
+                .update();
+    }
+
     public int consumeAllUnusedRecoveryCodes(UUID operatorId, Instant now) {
         return jdbc.sql("""
                         update cc_operator_recovery_code
@@ -360,6 +397,9 @@ public class OperatorStore {
 
     public record SessionRecord(
             UUID sessionId, String csrfHash, Instant expiresAt, Instant revokedAt, Operator operator) {}
+
+    public record ActiveSessionRow(
+            UUID sessionId, Instant createdAt, Instant expiresAt, String ipAddress, String userAgent) {}
 
     public record RecoveryCodeRecord(UUID id, UUID batchId, String codeHash) {}
 }

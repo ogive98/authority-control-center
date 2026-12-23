@@ -28,7 +28,7 @@ public class AuditController {
             @RequestParam(required = false) String cursor,
             @RequestParam(defaultValue = "25") int limit,
             @AuthenticationPrincipal OperatorPrincipal principal) {
-        OperatorGuard.requireRead(principal);
+        OperatorGuard.requireAuditRead(principal);
         int bounded = Math.max(1, Math.min(limit, 100));
         Long before = parseCursor(cursor);
         List<AuditEventView> rows = audit.list(before, bounded + 1);

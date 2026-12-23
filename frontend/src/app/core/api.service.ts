@@ -627,6 +627,56 @@ export interface SessionsRevokedView {
   revokedSessions: number;
 }
 
+export interface SessionRevokedView {
+  operatorId: string;
+  sessionId: string;
+}
+
+export interface OperatorSessionView {
+  sessionId: string;
+  createdAt: string;
+  expiresAt: string;
+  ipAddress?: string | null;
+  userAgent?: string | null;
+  current: boolean;
+}
+
+export interface ApprovalPending {
+  operationId: string;
+  operationType: string;
+  approvalState: 'PENDING_APPROVAL';
+  expiresAt: string;
+}
+
+export interface ApprovalView {
+  operationId: string;
+  operationType: string;
+  targetType: string;
+  targetId?: string | null;
+  requestedBy: string;
+  requestedAt: string;
+  reason: string;
+  riskLevel: string;
+  approvalState: string;
+  executionState: string;
+  expiresAt: string;
+  decidedBy?: string | null;
+  decidedAt?: string | null;
+  decisionReason?: string | null;
+  payloadSummary?: Record<string, unknown> | null;
+}
+
+export interface ApprovalPage {
+  items: ApprovalView[];
+  nextCursor?: string | null;
+}
+
+export function isApprovalPending(value: unknown): value is ApprovalPending {
+  return typeof value === 'object' && value !== null && 'approvalState' in value && 'operationId' in value
+    && (value as { approvalState?: unknown }).approvalState === 'PENDING_APPROVAL'
+    && !('requestedAt' in value);
+}
+
 export interface PublicKeyHistoryItem {
   keyId: string;
   algorithm: string;
@@ -1111,8 +1161,8 @@ export class ControlApi {
     },
     stepUp: string,
     idempotencyKey: string,
-  ): Observable<OperatorCreatedView> {
-    return this.post<OperatorCreatedView>('/operators', body, { stepUp, idempotencyKey });
+  ): Observable<OperatorCreatedView | ApprovalPending> {
+    return this.post<OperatorCreatedView | ApprovalPending>('/operators', body, { stepUp, idempotencyKey });
   }
 
   disableOperator(
@@ -1120,8 +1170,8 @@ export class ControlApi {
     reason: string,
     stepUp: string,
     idempotencyKey: string,
-  ): Observable<OperatorAdminView> {
-    return this.post<OperatorAdminView>(`/operators/${id}/disable`, { reason }, { stepUp, idempotencyKey });
+  ): Observable<OperatorAdminView | ApprovalPending> {
+    return this.post<OperatorAdminView | ApprovalPending>(`/operators/${id}/disable`, { reason }, { stepUp, idempotencyKey });
   }
 
   enableOperator(
@@ -1129,8 +1179,8 @@ export class ControlApi {
     reason: string,
     stepUp: string,
     idempotencyKey: string,
-  ): Observable<OperatorAdminView> {
-    return this.post<OperatorAdminView>(`/operators/${id}/enable`, { reason }, { stepUp, idempotencyKey });
+  ): Observable<OperatorAdminView | ApprovalPending> {
+    return this.post<OperatorAdminView | ApprovalPending>(`/operators/${id}/enable`, { reason }, { stepUp, idempotencyKey });
   }
 
   resetOperatorPassword(
@@ -1139,8 +1189,8 @@ export class ControlApi {
     reason: string,
     stepUp: string,
     idempotencyKey: string,
-  ): Observable<OperatorAdminView> {
-    return this.post<OperatorAdminView>(
+  ): Observable<OperatorAdminView | ApprovalPending> {
+    return this.post<OperatorAdminView | ApprovalPending>(
       `/operators/${id}/reset-password`,
       { newPassword, reason },
       { stepUp, idempotencyKey },
@@ -1152,8 +1202,12 @@ export class ControlApi {
     reason: string,
     stepUp: string,
     idempotencyKey: string,
-  ): Observable<OperatorTotpResetView> {
-    return this.post<OperatorTotpResetView>(`/operators/${id}/reset-totp`, { reason }, { stepUp, idempotencyKey });
+  ): Observable<OperatorTotpResetView | ApprovalPending> {
+    return this.post<OperatorTotpResetView | ApprovalPending>(
+      `/operators/${id}/reset-totp`,
+      { reason },
+      { stepUp, idempotencyKey },
+    );
   }
 
   revokeOperatorSessions(
@@ -1161,12 +1215,74 @@ export class ControlApi {
     reason: string,
     stepUp: string,
     idempotencyKey: string,
-  ): Observable<SessionsRevokedView> {
-    return this.post<SessionsRevokedView>(
+  ): Observable<SessionsRevokedView | ApprovalPending> {
+    return this.post<SessionsRevokedView | ApprovalPending>(
       `/operators/${id}/revoke-sessions`,
       { reason },
       { stepUp, idempotencyKey },
     );
+  }
+
+  changeOperatorRoles(
+    id: string,
+    roles: string[],
+    reason: string,
+    stepUp: string,
+    idempotencyKey: string,
+  ): Observable<OperatorAdminView | ApprovalPending> {
+    return this.post<OperatorAdminView | ApprovalPending>(
+      `/operators/${id}/roles`,
+      { roles, reason },
+      { stepUp, idempotencyKey },
+    );
+  }
+
+  listOperatorSessions(id: string): Observable<OperatorSessionView[]> {
+    return this.get<OperatorSessionView[]>(`/operators/${id}/sessions`);
+  }
+
+  revokeOperatorSession(
+    id: string,
+    sessionId: string,
+    reason: string,
+    stepUp: string,
+    idempotencyKey: string,
+  ): Observable<SessionRevokedView> {
+    return this.post<SessionRevokedView>(
+      `/operators/${id}/sessions/${sessionId}/revoke`,
+      { reason },
+      { stepUp, idempotencyKey },
+    );
+  }
+
+  listApprovals(state: string | null, cursor?: string | null, limit = 25): Observable<ApprovalPage> {
+    return this.get<ApprovalPage>('/approvals', { state, cursor, limit });
+  }
+
+  getApproval(operationId: string): Observable<ApprovalView> {
+    return this.get<ApprovalView>(`/approvals/${operationId}`);
+  }
+
+  approveOperation(
+    operationId: string,
+    reason: string,
+    stepUp: string,
+    idempotencyKey: string,
+  ): Observable<ApprovalView> {
+    return this.post<ApprovalView>(`/approvals/${operationId}/approve`, { reason }, { stepUp, idempotencyKey });
+  }
+
+  rejectOperation(
+    operationId: string,
+    reason: string,
+    stepUp: string,
+    idempotencyKey: string,
+  ): Observable<ApprovalView> {
+    return this.post<ApprovalView>(`/approvals/${operationId}/reject`, { reason }, { stepUp, idempotencyKey });
+  }
+
+  cancelApproval(operationId: string, idempotencyKey: string): Observable<ApprovalView> {
+    return this.post<ApprovalView>(`/approvals/${operationId}/cancel`, {}, { idempotencyKey });
   }
 
   listSigningKeys(): Observable<PublicKeyHistoryItem[]> {
@@ -1177,8 +1293,8 @@ export class ControlApi {
     reason: string,
     stepUp: string,
     idempotencyKey: string,
-  ): Observable<SigningKeyRotationView> {
-    return this.post<SigningKeyRotationView>('/signing-keys/rotate', { reason }, { stepUp, idempotencyKey });
+  ): Observable<SigningKeyRotationView | ApprovalPending> {
+    return this.post<SigningKeyRotationView | ApprovalPending>('/signing-keys/rotate', { reason }, { stepUp, idempotencyKey });
   }
 
   listMarketplacePublishers(cursor?: string | null): Observable<MarketplacePage<MarketplacePublisher>> {

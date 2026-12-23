@@ -17,4 +17,19 @@ public record Operation(
         String idempotencyKey,
         String resultReference,
         String correlationId,
-        Instant completedAt) {}
+        Instant completedAt,
+        UUID decidedBy,
+        Instant decidedAt,
+        String decisionReason,
+        Instant expiresAt,
+        String payloadHash,
+        String payloadSummary) {
+
+    public boolean isCompleted() {
+        return completedAt != null;
+    }
+
+    public boolean isExpiredAt(Instant now) {
+        return completedAt == null && expiresAt != null && !expiresAt.isAfter(now);
+    }
+}

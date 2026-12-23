@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: AUTHORITY PRO Control Center — Control API (draft Gate 1)
-  version: 0.10.0-draft
+  version: 0.11.0-draft
   description: >
     Contrat brouillon de la verticale pilote (gate 1). Endpoints agent et opérateur
     autour de la licence, des entitlements séparés, de l'enrôlement et du heartbeat.
@@ -41,6 +41,14 @@ info:
     un seul actif par ticket/instance, audits SUPPORT_DIAGNOSTIC_VIEWED),
     interventions déclarées, articles INTERNAL/CUSTOMER, historique client et
     tableau de bord. Aucune donnée métier ERP, aucune session distante.
+    L11 (CC-ADR-021) : multi-opérateurs et séparation des tâches — matrice de
+    permissions (ADMIN : read/write/admin/audit.read ; AUDITOR : read/audit.read ;
+    OPERATOR : read/write), double contrôle automatique dès deux administrateurs
+    actifs (liste fermée d'actions sensibles, approbateur distinct du demandeur et
+    de la cible, 202 Accepted en attente, approbation/rejet/annulation/expiration,
+    rejeu idempotent, hash de charge canonique), repli tracé SINGLE_OPERATOR pour
+    un administrateur unique, changement de rôles, liste et révocation ciblée des
+    sessions, plafond de 5 sessions actives par opérateur.
 servers:
   - url: /control/v1
 paths:
@@ -387,7 +395,7 @@ paths:
         '401': { $ref: '#/components/responses/Problem' }
   /operator/operations/{id}:
     get:
-      summary: Suivi d'une opération administrative
+      summary: Suivi d'une opération administrative (permission audit.read)
       operationId: getOperation
       security:
         - operatorSession: []
@@ -1492,7 +1500,7 @@ paths:
         '401': { $ref: '#/components/responses/Problem' }
   /operator/audit:
     get:
-      summary: Journal d'audit chaîné (pagination par séquence décroissante)
+      summary: Journal d'audit chaîné (permission audit.read, pagination par séquence décroissante)
       operationId: listAuditEvents
       security:
         - operatorSession: []
@@ -1972,6 +1980,8 @@ paths:
           content:
             application/json:
               schema: { $ref: '#/components/schemas/OperatorCreatedView' }
+        '202':
+          $ref: '#/components/responses/ApprovalPending'
         '400': { $ref: '#/components/responses/Problem' }
         '401': { $ref: '#/components/responses/Problem' }
         '403': { $ref: '#/components/responses/Problem' }
@@ -1998,6 +2008,8 @@ paths:
           content:
             application/json:
               schema: { $ref: '#/components/schemas/OperatorAdminView' }
+        '202':
+          $ref: '#/components/responses/ApprovalPending'
         '400': { $ref: '#/components/responses/Problem' }
         '403': { $ref: '#/components/responses/Problem' }
         '404': { $ref: '#/components/responses/Problem' }
@@ -2024,6 +2036,8 @@ paths:
           content:
             application/json:
               schema: { $ref: '#/components/schemas/OperatorAdminView' }
+        '202':
+          $ref: '#/components/responses/ApprovalPending'
         '400': { $ref: '#/components/responses/Problem' }
         '403': { $ref: '#/components/responses/Problem' }
         '404': { $ref: '#/components/responses/Problem' }
@@ -2050,6 +2064,8 @@ paths:
           content:
             application/json:
               schema: { $ref: '#/components/schemas/OperatorAdminView' }
+        '202':
+          $ref: '#/components/responses/ApprovalPending'
         '400': { $ref: '#/components/responses/Problem' }
         '403': { $ref: '#/components/responses/Problem' }
         '404': { $ref: '#/components/responses/Problem' }
@@ -2076,6 +2092,8 @@ paths:
           content:
             application/json:
               schema: { $ref: '#/components/schemas/OperatorTotpResetView' }
+        '202':
+          $ref: '#/components/responses/ApprovalPending'
         '400': { $ref: '#/components/responses/Problem' }
         '403': { $ref: '#/components/responses/Problem' }
         '404': { $ref: '#/components/responses/Problem' }
@@ -2102,6 +2120,213 @@ paths:
           content:
             application/json:
               schema: { $ref: '#/components/schemas/SessionsRevokedView' }
+        '202':
+          $ref: '#/components/responses/ApprovalPending'
+        '400': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
+  /operator/operators/{id}/roles:
+    post:
+      summary: Change les rôles d'un opérateur (ADMIN, step-up + Idempotency-Key ; double contrôle si admin touché)
+      operationId: changeOperatorRoles
+      security:
+        - operatorSession: []
+      parameters:
+        - $ref: '#/components/parameters/OperatorId'
+        - $ref: '#/components/parameters/IdempotencyKey'
+        - $ref: '#/components/parameters/StepUpCode'
+        - $ref: '#/components/parameters/CsrfToken'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ChangeOperatorRolesRequest' }
+      responses:
+        '200':
+          description: 'Rôles modifiés (rejeu : même vue)'
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/OperatorAdminView' }
+        '202':
+          $ref: '#/components/responses/ApprovalPending'
+        '400': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
+  /operator/operators/{id}/sessions:
+    get:
+      summary: Sessions actives d'un opérateur (rôle ADMIN), de la plus ancienne à la plus récente
+      operationId: listOperatorSessions
+      security:
+        - operatorSession: []
+      parameters:
+        - $ref: '#/components/parameters/OperatorId'
+      responses:
+        '200':
+          description: Sessions actives
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/OperatorSessionView' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+  /operator/operators/{id}/sessions/{sessionId}/revoke:
+    post:
+      summary: Révoque une session ciblée d'un opérateur (L2, ADMIN, step-up + Idempotency-Key ; contrôle simple)
+      operationId: revokeOperatorSession
+      security:
+        - operatorSession: []
+      parameters:
+        - $ref: '#/components/parameters/OperatorId'
+        - name: sessionId
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+        - $ref: '#/components/parameters/IdempotencyKey'
+        - $ref: '#/components/parameters/StepUpCode'
+        - $ref: '#/components/parameters/CsrfToken'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ReasonRequest' }
+      responses:
+        '200':
+          description: 'Session révoquée (rejeu : même vue)'
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/SessionRevokedView' }
+        '400': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
+  /operator/approvals:
+    get:
+      summary: Demandes d'approbation (rôle ADMIN ; état PENDING_APPROVAL par défaut, APPROVED accepté)
+      operationId: listApprovals
+      security:
+        - operatorSession: []
+      parameters:
+        - name: state
+          in: query
+          description: État filtré (défaut PENDING_APPROVAL)
+          schema: { type: string, enum: [PENDING_APPROVAL, APPROVED], default: PENDING_APPROVAL }
+        - name: cursor
+          in: query
+          description: Identifiant de la dernière opération de la page précédente
+          schema: { type: string, format: uuid }
+        - name: limit
+          in: query
+          schema: { type: integer, minimum: 1, maximum: 100, default: 25 }
+      responses:
+        '200':
+          description: Page de demandes d'approbation (les demandes expirées sont omises)
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ApprovalPage' }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+  /operator/approvals/{operationId}:
+    get:
+      summary: Détail d'une demande d'approbation (rôle ADMIN)
+      operationId: getApproval
+      security:
+        - operatorSession: []
+      parameters:
+        - name: operationId
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        '200':
+          description: Demande d'approbation
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ApprovalView' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+  /operator/approvals/{operationId}/approve:
+    post:
+      summary: Approuve une demande en attente (ADMIN distinct du demandeur et de la cible, step-up + Idempotency-Key)
+      operationId: approveOperation
+      security:
+        - operatorSession: []
+      parameters:
+        - name: operationId
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+        - $ref: '#/components/parameters/IdempotencyKey'
+        - $ref: '#/components/parameters/StepUpCode'
+        - $ref: '#/components/parameters/CsrfToken'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ReasonRequest' }
+      responses:
+        '200':
+          description: Demande approuvée (ou déjà approuvée par le même approbateur)
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ApprovalView' }
+        '400': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
+  /operator/approvals/{operationId}/reject:
+    post:
+      summary: Rejette une demande en attente (ADMIN distinct du demandeur et de la cible, step-up + Idempotency-Key)
+      operationId: rejectOperation
+      security:
+        - operatorSession: []
+      parameters:
+        - name: operationId
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+        - $ref: '#/components/parameters/IdempotencyKey'
+        - $ref: '#/components/parameters/StepUpCode'
+        - $ref: '#/components/parameters/CsrfToken'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ReasonRequest' }
+      responses:
+        '200':
+          description: Demande rejetée (ou déjà rejetée par le même approbateur)
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ApprovalView' }
+        '400': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
+  /operator/approvals/{operationId}/cancel:
+    post:
+      summary: Annule sa propre demande en attente (demandeur uniquement, Idempotency-Key)
+      operationId: cancelApproval
+      security:
+        - operatorSession: []
+      parameters:
+        - name: operationId
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+        - $ref: '#/components/parameters/IdempotencyKey'
+        - $ref: '#/components/parameters/CsrfToken'
+      responses:
+        '200':
+          description: Demande annulée (ou déjà annulée)
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ApprovalView' }
         '400': { $ref: '#/components/responses/Problem' }
         '403': { $ref: '#/components/responses/Problem' }
         '404': { $ref: '#/components/responses/Problem' }
@@ -2143,6 +2368,8 @@ paths:
           content:
             application/json:
               schema: { $ref: '#/components/schemas/SigningKeyRotationView' }
+        '202':
+          $ref: '#/components/responses/ApprovalPending'
         '400': { $ref: '#/components/responses/Problem' }
         '403': { $ref: '#/components/responses/Problem' }
         '409': { $ref: '#/components/responses/Problem' }
@@ -3139,6 +3366,14 @@ components:
       content:
         application/problem+json:
           schema: { $ref: '#/components/schemas/Problem' }
+    ApprovalPending:
+      description: >
+        Double contrôle requis : l'opération est enregistrée en attente
+        (PENDING_APPROVAL) et aucun effet métier n'est appliqué avant
+        approbation par un autre administrateur.
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/ApprovalPending' }
   schemas:
     Problem:
       type: object
@@ -3401,14 +3636,26 @@ components:
         requestedAt: { type: string, format: date-time }
         reason: { type: string }
         riskLevel: { type: string, enum: [L0, L1, L2, L3] }
-        approvalState: { type: string, enum: [NOT_REQUIRED, PENDING_APPROVAL, APPROVED, REJECTED] }
+        approvalState:
+          type: string
+          enum: [NOT_REQUIRED, PENDING_APPROVAL, APPROVED, REJECTED, CANCELLED, EXPIRED]
         executionState:
           type: string
           enum: [DRAFT, PENDING_APPROVAL, APPROVED, DISPATCHED, ACKNOWLEDGED, RUNNING, SUCCEEDED, FAILED, EXPIRED, CANCELLED]
         idempotencyKey: { type: string }
-        expiresAt: { type: string, format: date-time }
+        expiresAt: { type: string, format: date-time, nullable: true }
         resultReference: { type: string }
         correlationId: { type: string }
+        completedAt: { type: string, format: date-time, nullable: true }
+        decidedBy: { type: string, format: uuid, nullable: true, description: Approbateur ou rejetant (V12) }
+        decidedAt: { type: string, format: date-time, nullable: true }
+        decisionReason: { type: string, nullable: true }
+        payloadHash: { type: string, nullable: true, description: SHA-256 hex du payload canonique (V12) }
+        payloadSummary:
+          type: object
+          nullable: true
+          additionalProperties: true
+          description: Résumé non secret de la demande (approvalMode, paramètres) (V12)
     ReasonRequest:
       type: object
       required: [reason]
@@ -4369,6 +4616,71 @@ components:
       properties:
         operatorId: { type: string, format: uuid }
         revokedSessions: { type: integer, minimum: 0 }
+    SessionRevokedView:
+      type: object
+      required: [operatorId, sessionId]
+      properties:
+        operatorId: { type: string, format: uuid }
+        sessionId: { type: string, format: uuid }
+    OperatorSessionView:
+      type: object
+      required: [sessionId, createdAt, expiresAt, current]
+      properties:
+        sessionId: { type: string, format: uuid }
+        createdAt: { type: string, format: date-time }
+        expiresAt: { type: string, format: date-time }
+        ipAddress: { type: string, nullable: true }
+        userAgent: { type: string, nullable: true }
+        current: { type: boolean, description: Vrai si la session appartient à l'appelant }
+    ChangeOperatorRolesRequest:
+      type: object
+      required: [roles, reason]
+      properties:
+        roles:
+          type: array
+          minItems: 1
+          items: { type: string, enum: [OPERATOR, ADMIN, AUDITOR] }
+        reason: { type: string, minLength: 8, maxLength: 500 }
+    ApprovalPending:
+      type: object
+      required: [operationId, operationType, approvalState, expiresAt]
+      properties:
+        operationId: { type: string, format: uuid }
+        operationType: { type: string }
+        approvalState: { type: string, enum: [PENDING_APPROVAL] }
+        expiresAt: { type: string, format: date-time }
+    ApprovalView:
+      type: object
+      required: [operationId, operationType, targetType, requestedBy, requestedAt, reason, riskLevel, approvalState, executionState, expiresAt]
+      properties:
+        operationId: { type: string, format: uuid }
+        operationType: { type: string }
+        targetType: { type: string }
+        targetId: { type: string, nullable: true }
+        requestedBy: { type: string, format: uuid }
+        requestedAt: { type: string, format: date-time }
+        reason: { type: string }
+        riskLevel: { type: string, enum: [L0, L1, L2, L3] }
+        approvalState:
+          type: string
+          enum: [NOT_REQUIRED, PENDING_APPROVAL, APPROVED, REJECTED, CANCELLED, EXPIRED]
+        executionState: { type: string }
+        expiresAt: { type: string, format: date-time }
+        decidedBy: { type: string, format: uuid, nullable: true }
+        decidedAt: { type: string, format: date-time, nullable: true }
+        decisionReason: { type: string, nullable: true }
+        payloadSummary:
+          type: object
+          nullable: true
+          additionalProperties: true
+    ApprovalPage:
+      type: object
+      required: [items]
+      properties:
+        items:
+          type: array
+          items: { $ref: '#/components/schemas/ApprovalView' }
+        nextCursor: { type: string, nullable: true }
     CreateOperatorRequest:
       type: object
       required: [email, displayName, roles, temporaryPassword, reason]

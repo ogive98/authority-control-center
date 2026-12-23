@@ -29,6 +29,7 @@ public record OperatorPrincipal(
         }
         if (roles.contains(OperatorRole.ADMIN)) {
             perms.add("admin");
+            perms.add("audit.read");
         }
         if (roles.contains(OperatorRole.AUDITOR)) {
             perms.add("audit.read");

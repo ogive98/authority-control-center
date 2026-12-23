@@ -1,8 +1,8 @@
 # CC-ADR-021 — Multi-opérateurs et séparation des tâches (R-05, R-16)
 
-- **Statut** : **Proposed** (2026-12-23) — cadrage soumis à validation du propriétaire avant tout code.
+- **Statut** : **Accepted** (2026-12-23) — livré et prouvé sur base jetable (lot L11).
 - **Portée** : lot L11 — rendre effective la séparation des tâches promise par [CC-ADR-007](CC-ADR-007-modele-operation-administrative.md) dès qu'un second administrateur existe : matrice de rôles effective, gouvernance des rôles, double contrôle (four-eyes) des actions d'administration sensibles, plafond et révocation ciblée des sessions. Migration additive V12, contrats `/control/v1` v0.11.0-draft, console Angular, preuves E2E dédiées.
-- **Traçabilité** : suite de [CC-ADR-007](CC-ADR-007-modele-operation-administrative.md) (« la séparation demandeur/approbateur/exécutant et le double contrôle deviennent obligatoires dès qu'un second opérateur existe »), [CC-ADR-005](CC-ADR-005-identite-operateur-autonome.md), [CC-ADR-016](CC-ADR-016-durcissement-gate-6.md) (risques R-05, R-16), [CC-ADR-017](CC-ADR-017-identite-revocation-rotation.md) (administration des opérateurs). Le propriétaire a demandé le 2026-12-23 (« go suite logique […] puis enchaîne ») le cadrage de ce lot ; **aucun code n'est livré par ce document** : les décisions ci-dessous sont des propositions à valider.
+- **Traçabilité** : suite de [CC-ADR-007](CC-ADR-007-modele-operation-administrative.md) (« la séparation demandeur/approbateur/exécutant et le double contrôle deviennent obligatoires dès qu'un second opérateur existe »), [CC-ADR-005](CC-ADR-005-identite-operateur-autonome.md), [CC-ADR-016](CC-ADR-016-durcissement-gate-6.md) (risques R-05, R-16), [CC-ADR-017](CC-ADR-017-identite-revocation-rotation.md) (administration des opérateurs). Le propriétaire a validé le 2026-12-23 le cadrage puis la livraison du lot (« go suite logique […] puis enchaîne ») : les décisions ci-dessous sont mises en œuvre et prouvées sur base jetable.
 - **Contexte** : le pilote est mono-opérateur. Le rôle `ADMIN` peut créer, désactiver, réinitialiser un opérateur et faire tourner la paire Ed25519 avec pour seul garde-fou un step-up TOTP et un motif — le second facteur de la même personne, pas une seconde personne (R-05). Les rôles `OPERATOR`, `ADMIN`, `AUDITOR` existent (`cc_operator.roles`) et `OperatorPrincipal.permissions()` calcule `read`, `write`, `admin`, `audit.read`, mais `audit.read` n'est vérifié par aucune route (`AuditController` et `OperationController` appellent `OperatorGuard.requireRead`) : `AUDITOR` n'a aujourd'hui aucune capacité distincte d'un `OPERATOR` en lecture, et un `OPERATOR` lit l'audit brut (R-16). La table `cc_operation` prévoit déjà `requested_by`, `risk_level` (`L0..L3`), `approval_state` (`NOT_REQUIRED|PENDING_APPROVAL|APPROVED|REJECTED`) et `execution_state` (`… PENDING_APPROVAL → APPROVED …`), mais `OperationService.record` écrit toujours `NOT_REQUIRED` / `SUCCEEDED` ; la rotation de clé est déjà classée `L3`. Les sessions ont un TTL de 15 min (`cc.security.session-ttl`) sans plafond. La décision R-12 (coffre à secrets) reste différée avant toute ouverture multi-opérateurs.
 
 ## Décisions proposées
@@ -60,7 +60,7 @@ Cycle de vie et acteurs :
 
 - Pas de nouvelle table de workflow : `cc_operation` (V2) porte déjà `requested_by`, `risk_level`, `approval_state`, `execution_state`, `idempotency_key`, `correlation_id`, `completed_at`.
 - `V12__operator_approvals_and_roles.sql` (additive, V1–V11 inchangées) : ajout à `cc_operation` de `decided_by UUID REFERENCES cc_operator (id)`, `decided_at TIMESTAMPTZ`, `decision_reason TEXT`, `expires_at TIMESTAMPTZ`, `payload_hash TEXT`, `payload_summary JSONB` (toutes nullables : les lignes existantes restent valides) ; index partiel sur `expires_at` des opérations en attente (`PENDING_APPROVAL` ou `APPROVED` non exécutées).
-- `approval_state` existant inchangé ; `execution_state = EXPIRED` et `CANCELLED` déjà prévus par la contrainte V2. `SINGLE_OPERATOR` est consigné dans les métadonnées d'audit et `payload_summary` (pas de nouvelle colonne).
+- La contrainte `cc_operation_approval_state_check` est élargie en V12 à `CANCELLED` et `EXPIRED` ; index partiels `cc_operation_pending_idx` (`expires_at` des opérations en attente non exécutées) et `cc_operator_session_active_idx` (`operator_id, created_at` des sessions actives). `SINGLE_OPERATOR` est consigné dans les métadonnées d'audit et `payload_summary` (pas de nouvelle colonne).
 - Idempotence : l'index unique existant `cc_operation_idempotency_idx` reste la source de vérité ; re-soumission d'une opération `SUCCEEDED` → même résultat (règle actuelle) ; `PENDING_APPROVAL` → même `202` ; `APPROVED` → exécution ; clé réutilisée pour une autre charge → `409 CC.CONFLICT` (règle actuelle).
 - Aucune donnée de production touchée ; preuves sur base jetable uniquement.
 
@@ -90,13 +90,12 @@ Cycle de vie et acteurs :
 - Navigation et actions filtrées par les permissions de `/me` : Audit et Opérations masqués sans `audit.read` ; actions d'écriture masquées sans `write` ; écran Opérateurs réservé à `admin`.
 - Les états `PENDING_APPROVAL` (202) sont affichés sans ambiguïté : « Demande enregistrée — en attente d'un second administrateur ».
 
-### D-L11-09 — Preuves attendues à la livraison (hors cadrage)
+### D-L11-09 — Preuves livrées (2026-12-23)
 
-- Unitaires : matrice de permissions ; machine d'états des approbations (PENDING → APPROVED → SUCCEEDED ; REJECTED / CANCELLED / EXPIRED) ; auto-approbation et approbateur = cible refusés ; approbateur distinct exigé ; divergence de charge ; expiration ; usage unique ; dernier administrateur ; activation/désactivation automatique selon le nombre d'ADMIN actifs ; plafond de 5 sessions et éviction de la plus ancienne ; non-divulgation des secrets dans les vues d'approbation.
-- `MigrationQualificationTest` étendu à V12 (colonnes et index) ; `ArchUnit` inchangé.
-- Suite E2E dédiée `tools/gate6/approvals-e2e.mjs` sur base jetable : 2 ADMIN, 1 OPERATOR, 1 AUDITOR — contrôle simple en mono-opérateur ; passage automatique en double contrôle dès la 2e ADMIN ; `202` → approbation → exécution ; rejeu idempotent ; refus d'auto-approbation et d'approbateur = cible ; `CC.APPROVAL_UNAVAILABLE` ; expiration ; rejet ; annulation ; audit ; matrice `audit.read` (OPERATOR `403` sur `/audit`, AUDITOR lecture OK et `403` sur écriture, `403` sur `/operators`) ; rôles (`400`/`409`, dernier ADMIN) ; plafond de sessions.
-- Non-régression : `e2e.mjs` (42), `identity-e2e.mjs` (88), `marketplace-e2e.mjs` (66), `support-e2e.mjs` (98) verts ; `mvnw test`, `npm run build`, `node tools/check-docs.mjs` verts ; CI distante observée verte.
-- Documentation : ce ADR passe `Accepted` à la livraison ; `CONTRACTS-CONTROL-V1.md` + OpenAPI, `DATA-MODEL-CC.md` (V12), `THREAT-MODEL.md`, `RISK-REGISTER.md` (R-05, R-16, R-22), `README.md`.
+- Unitaires : matrice de permissions, machine d'états des approbations (`PENDING_APPROVAL → APPROVED → SUCCEEDED`, `REJECTED` / `CANCELLED` / `EXPIRED`), auto-approbation et approbateur = cible refusés, divergence de charge, expiration, usage unique, dernier administrateur, activation automatique selon le nombre d'ADMIN actifs, plafond de sessions — `mvnw test` : 147 tests, 0 échec (1 test conditionnel `MigrationQualificationTest`, qualifié séparément sur base jetable : 12 migrations appliquées, `validate` OK, exit 0) ; `ArchUnit` inchangé.
+- Suite E2E dédiée `tools/gate6/approvals-e2e.mjs` sur base jetable : **166/166 contrôles** — 2 ADMIN, 1 OPERATOR, 1 AUDITOR ; repli `SINGLE_OPERATOR` en mono-opérateur ; double contrôle automatique dès la 2e ADMIN ; `202` → approbation → exécution idempotente ; divergence de charge ; refus d'auto-approbation et d'approbateur = cible ; `CC.APPROVAL_UNAVAILABLE` ; rejet ; annulation ; expiration `CC.APPROVAL_EXPIRED` ; audit ; matrice `audit.read` ; changement de rôles (`400`/`409`, promotion ADMIN en double contrôle) ; plafond de 5 sessions avec éviction (`OPERATOR_SESSION_EVICTED`) ; révocation ciblée (`OPERATOR_SESSION_REVOKED`) ; chaîne d'audit `--verify-audit`.
+- Non-régression : `e2e.mjs` (42/42), `identity-e2e.mjs` (88/88), `marketplace-e2e.mjs` (66/66), `support-e2e.mjs` (98/98), `npm run build`, `node tools/check-docs.mjs` verts ; CI distante à observer après le commit de livraison (preuves locales uniquement à ce stade, aucune preuve en production).
+- Documentation : ce ADR passe `Accepted` ; `CONTRACTS-CONTROL-V1.md` + OpenAPI `v0.11.0-draft`, `DATA-MODEL-CC.md` (V12), `THREAT-MODEL.md`, `RISK-REGISTER.md` (R-05, R-16, R-22), `runbooks/INCIDENT-RESPONSE.md` (§4 bis R-22), `README.md`, `PLAN-LOTS.md`, `GATE-6-VALIDATION.md`.
 
 ### D-L11-10 — Conditions d'ouverture (hors lot)
 
@@ -107,9 +106,9 @@ Cycle de vie et acteurs :
 
 - OIDC / SSO, auto-inscription, invitations et notifications par e-mail, MFA WebAuthn, politique de mot de passe au-delà de 12..200 caractères, ABAC par client ou édition, audit WORM, coffre à secrets (R-12), double contrôle des opérations métier `L2` existantes (facturation, licences, entitlements, marketplace, support) : la liste fermée D-L11-04 est la seule couverte.
 
-## Séquencement proposé (étapes courtes)
+## Séquencement livré (étapes courtes)
 
-1. **Ce cadrage** : CC-ADR-021 proposé, revue et validation du propriétaire ;
+1. **Cadrage** : CC-ADR-021 validé par le propriétaire le 2026-12-23 ;
 2. V12 + backend (matrice et `requireAuditRead`, rôles, approbations, sessions) + tests unitaires ;
 3. contrats `/control/v1` + OpenAPI + console Angular ;
 4. suite E2E `approvals-e2e.mjs` + non-régression + documentation ;
@@ -117,7 +116,7 @@ Cycle de vie et acteurs :
 
 ## Risques et compromis
 
-- **R-22 (nouveau, proposé)** — verrouillage par perte du second administrateur : si deux ADMIN existent et que la cible est l'un d'eux, aucune approbation n'est possible (`CC.APPROVAL_UNAVAILABLE`). Mitigation : invariant du dernier ADMIN actif conservé, CLI de provisionnement `--provision` (accès hôte) comme break-glass, procédure à documenter dans [`../runbooks/INCIDENT-RESPONSE.md`](../runbooks/INCIDENT-RESPONSE.md) à la livraison.
+- **R-22 (nouveau, mitigé)** — verrouillage par perte du second administrateur : si deux ADMIN existent et que la cible est l'un d'eux, aucune approbation n'est possible (`CC.APPROVAL_UNAVAILABLE`). Mitigation : invariant du dernier ADMIN actif conservé, refus explicite sans repli silencieux, approbation possible par un 3e ADMIN, CLI de provisionnement `--provision` (accès hôte) comme break-glass, procédure documentée dans [`../runbooks/INCIDENT-RESPONSE.md`](../runbooks/INCIDENT-RESPONSE.md) §4 bis ; couvert par `approvals-e2e.mjs`.
 - **UX** : deux acteurs et un délai borné (15 min) pour les actions d'administration des ADMIN et la rotation de clé ; assumé au nom de la séparation des tâches et limité à la liste fermée.
 - **Charge** : une écriture `cc_operation` supplémentaire par action sensible ; négligeable.
 - **Compatibilité** : nouvelle exigence `audit.read` ; un `OPERATOR` perd l'accès brut à `/operator/audit` et `/operator/operations/{id}` (le pilote mono-opérateur est `ADMIN`, donc sans régression).

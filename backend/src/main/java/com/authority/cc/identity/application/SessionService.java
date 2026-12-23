@@ -3,8 +3,10 @@ package com.authority.cc.identity.application;
 import com.authority.cc.identity.domain.Operator;
 import com.authority.cc.identity.domain.OperatorPrincipal;
 import com.authority.cc.identity.domain.OperatorRole;
+import com.authority.cc.identity.domain.SessionPolicy;
 import com.authority.cc.identity.infrastructure.persistence.OperatorStore;
 import com.authority.cc.identity.infrastructure.persistence.OperatorStore.SessionRecord;
+import com.authority.cc.shared.audit.AuditService;
 import com.authority.cc.shared.crypto.Hashing;
 import com.authority.cc.shared.error.ApiException;
 import jakarta.servlet.http.Cookie;
@@ -12,6 +14,8 @@ import jakarta.servlet.http.HttpServletRequest;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.EnumSet;
+import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
@@ -28,16 +32,22 @@ public class SessionService {
     private static final String CSRF_HEADER = "X-CSRF-Token";
 
     private final OperatorStore store;
+    private final AuditService audit;
     private final boolean cookieSecure;
     private final Duration sessionTtl;
+    private final int maxSessions;
 
     public SessionService(
             OperatorStore store,
+            AuditService audit,
             @Value("${cc.security.cookie-secure:false}") boolean cookieSecure,
-            @Value("${cc.security.session-ttl:PT15M}") Duration sessionTtl) {
+            @Value("${cc.security.session-ttl:PT15M}") Duration sessionTtl,
+            @Value("${cc.security.max-sessions:5}") int maxSessions) {
         this.store = store;
+        this.audit = audit;
         this.cookieSecure = cookieSecure;
         this.sessionTtl = sessionTtl;
+        this.maxSessions = maxSessions;
     }
 
     public IssuedSession create(Operator operator, String ipAddress, String userAgent) {
@@ -55,7 +65,36 @@ public class SessionService {
                 expiresAt,
                 ipAddress,
                 userAgent);
+        enforceSessionCap(operator.id(), sessionId, now);
         return new IssuedSession(token, csrfToken, expiresAt, principalOf(operator, sessionId));
+    }
+
+    private void enforceSessionCap(UUID operatorId, UUID createdSessionId, Instant now) {
+        List<OperatorStore.ActiveSessionRow> active = store.listActiveSessions(operatorId, now);
+        int evictions = SessionPolicy.evictionsNeeded(active.size(), maxSessions);
+        if (evictions <= 0) {
+            return;
+        }
+        int evicted = 0;
+        for (OperatorStore.ActiveSessionRow row : active) {
+            if (evicted >= evictions) {
+                break;
+            }
+            if (row.sessionId().equals(createdSessionId)) {
+                continue;
+            }
+            store.revokeSession(row.sessionId(), now);
+            evicted++;
+            audit.append(
+                    "OPERATOR",
+                    operatorId.toString(),
+                    "OPERATOR_SESSION_EVICTED",
+                    "OPERATOR",
+                    operatorId.toString(),
+                    Map.of(
+                            "evictedSessionId", row.sessionId().toString(),
+                            "maxSessions", Integer.toString(maxSessions)));
+        }
     }
 
     public Optional<AuthenticatedSession> authenticate(String token) {
