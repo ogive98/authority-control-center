@@ -9,12 +9,14 @@ import com.authority.cc.marketplace.application.MarketplaceService;
 import com.authority.cc.marketplace.application.MarketplaceService.CatalogPage;
 import com.authority.cc.portal.application.PortalAccountService;
 import com.authority.cc.portal.application.PortalAccountService.PortalAuthResult;
+import com.authority.cc.portal.application.PortalAccountService.PortalLoginOutcome;
 import com.authority.cc.portal.application.PortalWebhookService;
 import com.authority.cc.portal.application.PortalWebhookService.WebhookResult;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotBlank;
+import jakarta.validation.constraints.Pattern;
 import jakarta.validation.constraints.Size;
 import java.time.Instant;
 import java.util.List;
@@ -89,12 +91,29 @@ public class PortalPublicController {
     }
 
     @PostMapping("/auth/login")
-    public ResponseEntity<PortalSessionResponse> login(
+    public ResponseEntity<PortalLoginResponse> login(
             @Valid @RequestBody LoginRequest request,
             HttpServletRequest http,
             HttpServletResponse response) {
-        PortalAuthResult result = accounts.login(
+        PortalLoginOutcome outcome = accounts.login(
                 request.email(), request.password(), clientIp(http), http.getHeader(HttpHeaders.USER_AGENT));
+        if (outcome.mfaRequired()) {
+            return ResponseEntity.ok(new PortalLoginResponse(
+                    true, outcome.mfaToken(), outcome.expiresInSeconds(),
+                    null, null, null, null, null, null, null));
+        }
+        PortalAuthResult result = outcome.session();
+        response.addHeader(HttpHeaders.SET_COOKIE, accounts.cookie(result.token(), result.expiresAt()).toString());
+        return ResponseEntity.ok(PortalLoginResponse.session(result));
+    }
+
+    @PostMapping("/auth/mfa/verify")
+    public ResponseEntity<PortalSessionResponse> verifyMfa(
+            @Valid @RequestBody MfaVerifyRequest request,
+            HttpServletRequest http,
+            HttpServletResponse response) {
+        PortalAuthResult result = accounts.verifyMfa(
+                request.mfaToken(), request.code(), clientIp(http), http.getHeader(HttpHeaders.USER_AGENT));
         response.addHeader(HttpHeaders.SET_COOKIE, accounts.cookie(result.token(), result.expiresAt()).toString());
         return ResponseEntity.ok(PortalSessionResponse.from(result));
     }
@@ -158,6 +177,35 @@ public class PortalPublicController {
             @NotBlank @Size(min = 12, max = 200) String password) {}
 
     public record LoginRequest(@NotBlank @Size(max = 254) String email, @NotBlank @Size(max = 200) String password) {}
+
+    public record MfaVerifyRequest(
+            @NotBlank @Size(max = 512) String mfaToken, @NotBlank @Pattern(regexp = "\\d{6}") String code) {}
+
+    public record PortalLoginResponse(
+            boolean mfaRequired,
+            String mfaToken,
+            long expiresInSeconds,
+            UUID accountId,
+            UUID customerId,
+            String companyName,
+            String displayName,
+            String email,
+            String csrfToken,
+            Instant expiresAt) {
+        static PortalLoginResponse session(PortalAuthResult result) {
+            return new PortalLoginResponse(
+                    false,
+                    null,
+                    0,
+                    result.account().id(),
+                    result.customerId(),
+                    result.customerName(),
+                    result.account().displayName(),
+                    result.account().email(),
+                    result.csrfToken(),
+                    result.expiresAt());
+        }
+    }
 
     public record PortalSessionResponse(
             UUID accountId,

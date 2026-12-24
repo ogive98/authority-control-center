@@ -9,8 +9,42 @@ export interface PortalProfile {
   displayName?: string;
   companyName?: string;
   customerStatus?: string;
+  mfaEnabled?: boolean;
   csrfToken: string;
   expiresAt: string;
+}
+
+export interface PortalLoginResult {
+  mfaRequired: boolean;
+  mfaToken?: string;
+  expiresInSeconds?: number;
+}
+
+interface PortalLoginResponse {
+  mfaRequired: boolean;
+  mfaToken?: string;
+  expiresInSeconds?: number;
+  accountId?: string;
+  customerId?: string;
+  companyName?: string;
+  displayName?: string;
+  email?: string;
+  csrfToken?: string;
+  expiresAt?: string;
+}
+
+export interface PortalMfaSetup {
+  secret: string;
+  otpauthUri: string;
+}
+
+export interface PortalSession {
+  id: string;
+  current: boolean;
+  createdAt: string;
+  expiresAt: string;
+  ipAddress?: string;
+  userAgent?: string;
 }
 
 export interface PortalPlan {
@@ -174,8 +208,34 @@ export class PortalService {
     return this.http.post<PortalProfile>(`${this.publicBase}/auth/register`, payload).pipe(tap((profile) => this.applyProfile(profile)));
   }
 
-  login(email: string, password: string): Observable<PortalProfile> {
-    return this.http.post<PortalProfile>(`${this.publicBase}/auth/login`, { email, password }).pipe(tap((profile) => this.applyProfile(profile)));
+  login(email: string, password: string): Observable<PortalLoginResult> {
+    return this.http.post<PortalLoginResponse>(`${this.publicBase}/auth/login`, { email, password }).pipe(
+      tap((response) => {
+        if (!response.mfaRequired && response.csrfToken && response.accountId && response.customerId && response.expiresAt) {
+          this.applyProfile({
+            accountId: response.accountId,
+            customerId: response.customerId,
+            email: response.email,
+            displayName: response.displayName,
+            companyName: response.companyName,
+            mfaEnabled: false,
+            csrfToken: response.csrfToken,
+            expiresAt: response.expiresAt,
+          });
+        }
+      }),
+      map((response) => ({
+        mfaRequired: response.mfaRequired,
+        mfaToken: response.mfaToken,
+        expiresInSeconds: response.expiresInSeconds,
+      })),
+    );
+  }
+
+  verifyMfa(mfaToken: string, code: string): Observable<PortalProfile> {
+    return this.http
+      .post<PortalProfile>(`${this.publicBase}/auth/mfa/verify`, { mfaToken, code })
+      .pipe(tap((profile) => this.applyProfile(profile)));
   }
 
   logout(): Observable<void> {
@@ -242,6 +302,30 @@ export class PortalService {
     });
   }
 
+  mfaSetup(): Observable<PortalMfaSetup> {
+    return this.http.post<PortalMfaSetup>(`${this.accountBase}/mfa/setup`, {}, { headers: this.csrfHeaders() });
+  }
+
+  enableMfa(code: string): Observable<void> {
+    return this.http.post<void>(`${this.accountBase}/mfa/enable`, { code }, { headers: this.csrfHeaders() });
+  }
+
+  disableMfa(password: string, code: string): Observable<void> {
+    return this.http.post<void>(`${this.accountBase}/mfa/disable`, { password, code }, { headers: this.csrfHeaders() });
+  }
+
+  sessions(): Observable<PortalSession[]> {
+    return this.http.get<PortalSession[]>(`${this.accountBase}/sessions`);
+  }
+
+  revokeSession(id: string): Observable<void> {
+    return this.http.post<void>(`${this.accountBase}/sessions/${id}/revoke`, {}, { headers: this.csrfHeaders() });
+  }
+
+  revokeOtherSessions(): Observable<{ revoked: number }> {
+    return this.http.post<{ revoked: number }>(`${this.accountBase}/sessions/revoke-others`, {}, { headers: this.csrfHeaders() });
+  }
+
   clear(): void {
     this.csrf = '';
     this.profile.set(null);
@@ -270,6 +354,9 @@ export function portalErrorMessage(error: unknown, fallback = 'Une erreur est su
     const code = problem?.code;
     const messages: Record<string, string> = {
       'CC.INVALID_CREDENTIALS': 'E-mail ou mot de passe incorrect.',
+      'CC.MFA_CODE_INVALID': 'Code d’authentification à deux facteurs invalide.',
+      'CC.MFA_CHALLENGE_INVALID': 'Vérification expirée. Reconnectez-vous.',
+      'CC.MFA_DISABLE_REFUSED': 'Mot de passe ou code invalide : désactivation refusée.',
       'CC.ACCOUNT_DISABLED': 'Ce compte est désactivé. Contactez le support AUTHORITY.',
       'CC.CSRF_INVALID': 'Jeton de session invalide. Reconnectez-vous.',
       'CC.SESSION_REQUIRED': 'Session expirée. Reconnectez-vous.',

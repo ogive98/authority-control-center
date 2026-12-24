@@ -12,16 +12,22 @@ import com.authority.cc.licensing.application.LicenseService;
 import com.authority.cc.licensing.domain.LicenseState;
 import com.authority.cc.portal.application.PortalAccountService;
 import com.authority.cc.portal.application.PortalAccountService.AuthenticatedPortalSession;
+import com.authority.cc.portal.application.PortalAccountService.MfaSetupView;
+import com.authority.cc.portal.application.PortalAccountService.PortalSessionView;
 import com.authority.cc.portal.application.PortalCheckoutService;
 import com.authority.cc.portal.domain.PortalCheckout;
 import com.authority.cc.shared.error.ApiException;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.validation.Valid;
+import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
+import jakarta.validation.constraints.Pattern;
 import jakarta.validation.constraints.Size;
 import java.time.Instant;
 import java.util.List;
 import java.util.UUID;
+import jakarta.servlet.http.HttpServletResponse;
+import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -67,6 +73,7 @@ public class PortalAccountController {
                 session.account().displayName(),
                 session.customer().name(),
                 session.customer().status(),
+                session.account().mfaEnabled(),
                 csrfToken,
                 session.expiresAt());
     }
@@ -152,6 +159,52 @@ public class PortalAccountController {
                         issued.rawToken()));
     }
 
+    @GetMapping("/sessions")
+    public List<PortalSessionView> sessions(HttpServletRequest http) {
+        return accounts.listSessions(accounts.authenticate(http));
+    }
+
+    @PostMapping("/sessions/{id}/revoke")
+    public ResponseEntity<Void> revokeSession(
+            @PathVariable UUID id, HttpServletRequest http, HttpServletResponse response) {
+        AuthenticatedPortalSession session = accounts.authenticate(http);
+        accounts.requireCsrf(http, session);
+        if (accounts.revokeSession(session, id)) {
+            response.addHeader(HttpHeaders.SET_COOKIE, accounts.clearCookie().toString());
+        }
+        return ResponseEntity.noContent().build();
+    }
+
+    @PostMapping("/sessions/revoke-others")
+    public RevokedCount revokeOtherSessions(HttpServletRequest http) {
+        AuthenticatedPortalSession session = accounts.authenticate(http);
+        accounts.requireCsrf(http, session);
+        return new RevokedCount(accounts.revokeOtherSessions(session));
+    }
+
+    @PostMapping("/mfa/setup")
+    public MfaSetupView beginMfaSetup(HttpServletRequest http) {
+        AuthenticatedPortalSession session = accounts.authenticate(http);
+        accounts.requireCsrf(http, session);
+        return accounts.beginMfaSetup(session);
+    }
+
+    @PostMapping("/mfa/enable")
+    public ResponseEntity<Void> enableMfa(@Valid @RequestBody MfaCodeRequest request, HttpServletRequest http) {
+        AuthenticatedPortalSession session = accounts.authenticate(http);
+        accounts.requireCsrf(http, session);
+        accounts.enableMfa(session, request.code());
+        return ResponseEntity.noContent().build();
+    }
+
+    @PostMapping("/mfa/disable")
+    public ResponseEntity<Void> disableMfa(@Valid @RequestBody DisableMfaRequest request, HttpServletRequest http) {
+        AuthenticatedPortalSession session = accounts.authenticate(http);
+        accounts.requireCsrf(http, session);
+        accounts.disableMfa(session, request.password(), request.code());
+        return ResponseEntity.noContent().build();
+    }
+
     private PortalInstanceView toInstanceView(ManagedInstance instance) {
         LicenseState licenseState = licenses.currentForInstance(instance.id()).state();
         return new PortalInstanceView(
@@ -169,6 +222,14 @@ public class PortalAccountController {
 
     public record IssueTokenRequest(@Size(max = 500) String reason) {}
 
+    public record MfaCodeRequest(@NotBlank @Pattern(regexp = "\\d{6}") String code) {}
+
+    public record DisableMfaRequest(
+            @NotBlank @Size(max = 200) String password,
+            @NotBlank @Pattern(regexp = "\\d{6}") String code) {}
+
+    public record RevokedCount(int revoked) {}
+
     public record MeResponse(
             UUID accountId,
             UUID customerId,
@@ -176,6 +237,7 @@ public class PortalAccountController {
             String displayName,
             String companyName,
             String customerStatus,
+            boolean mfaEnabled,
             String csrfToken,
             Instant expiresAt) {}
 

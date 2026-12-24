@@ -19,38 +19,66 @@ import { PortalService, portalErrorMessage, safePortalRedirect } from '../core/p
       </section>
       <section class="cc-auth-panel">
         <form class="cc-auth-form" (ngSubmit)="submit()">
-          <h2>Connexion client</h2>
-          <p class="hint">Accédez à votre espace de souscription et de facturation.</p>
-          <label for="email">Adresse e-mail</label>
-          <input
-            id="email"
-            name="email"
-            type="email"
-            autocomplete="username"
-            required
-            [ngModel]="email()"
-            (ngModelChange)="email.set($event)"
-          />
-          <label for="password">Mot de passe</label>
-          <input
-            id="password"
-            name="password"
-            type="password"
-            autocomplete="current-password"
-            required
-            [ngModel]="password()"
-            (ngModelChange)="password.set($event)"
-          />
+          @if (mfaToken()) {
+            <h2>Vérification en deux étapes</h2>
+            <p class="hint">Saisissez le code à 6 chiffres généré par votre application d’authentification pour {{ email() }}.</p>
+            <label for="mfa-code">Code d’authentification</label>
+            <input
+              id="mfa-code"
+              name="mfaCode"
+              type="text"
+              inputmode="numeric"
+              autocomplete="one-time-code"
+              maxlength="6"
+              pattern="[0-9]{6}"
+              required
+              [ngModel]="code()"
+              (ngModelChange)="code.set($event)"
+            />
+          } @else {
+            <h2>Connexion client</h2>
+            <p class="hint">Accédez à votre espace de souscription et de facturation.</p>
+            <label for="email">Adresse e-mail</label>
+            <input
+              id="email"
+              name="email"
+              type="email"
+              autocomplete="username"
+              required
+              [ngModel]="email()"
+              (ngModelChange)="email.set($event)"
+            />
+            <label for="password">Mot de passe</label>
+            <input
+              id="password"
+              name="password"
+              type="password"
+              autocomplete="current-password"
+              required
+              [ngModel]="password()"
+              (ngModelChange)="password.set($event)"
+            />
+          }
           @if (error()) {
             <p class="cc-error" role="alert">{{ error() }}</p>
           }
           <button type="submit" class="primary" [disabled]="loading()">
-            {{ loading() ? 'Connexion…' : 'Se connecter' }}
+            @if (mfaToken()) {
+              {{ loading() ? 'Vérification…' : 'Vérifier et se connecter' }}
+            } @else {
+              {{ loading() ? 'Connexion…' : 'Se connecter' }}
+            }
           </button>
-          <div class="links">
-            <a routerLink="/inscription">Pas encore de compte ? Créer un compte</a>
-            <a routerLink="/tarifs">Découvrir les offres et tarifs</a>
-          </div>
+          @if (mfaToken()) {
+            <div class="links">
+              <button type="button" class="link-button" (click)="cancelMfa()">Revenir à la connexion</button>
+            </div>
+          } @else {
+            <div class="links">
+              <a routerLink="/inscription">Pas encore de compte ? Créer un compte</a>
+              <a routerLink="/tarifs">Découvrir les offres et tarifs</a>
+            </div>
+          }
         </form>
       </section>
     </main>
@@ -63,11 +91,17 @@ export class PortalLoginPage {
 
   readonly email = signal('');
   readonly password = signal('');
+  readonly mfaToken = signal('');
+  readonly code = signal('');
   readonly error = signal('');
   readonly loading = signal(false);
 
   submit(): void {
     if (this.loading()) {
+      return;
+    }
+    if (this.mfaToken()) {
+      this.verifyMfa();
       return;
     }
     const email = this.email().trim();
@@ -78,14 +112,52 @@ export class PortalLoginPage {
     this.loading.set(true);
     this.error.set('');
     this.portal.login(email, this.password()).subscribe({
-      next: () => {
-        const redirect = safePortalRedirect(this.route.snapshot.queryParamMap.get('redirect'), '/portail');
-        void this.router.navigateByUrl(redirect);
+      next: (result) => {
+        if (result.mfaRequired && result.mfaToken) {
+          this.password.set('');
+          this.code.set('');
+          this.mfaToken.set(result.mfaToken);
+          this.loading.set(false);
+          return;
+        }
+        this.navigateAfterLogin();
       },
       error: (err) => {
         this.error.set(portalErrorMessage(err, 'Connexion impossible.'));
         this.loading.set(false);
       },
     });
+  }
+
+  cancelMfa(): void {
+    this.mfaToken.set('');
+    this.code.set('');
+    this.error.set('');
+  }
+
+  private verifyMfa(): void {
+    const code = this.code().trim();
+    if (!/^\d{6}$/.test(code)) {
+      this.error.set('Saisissez le code à 6 chiffres.');
+      return;
+    }
+    this.loading.set(true);
+    this.error.set('');
+    this.portal.verifyMfa(this.mfaToken(), code).subscribe({
+      next: () => this.navigateAfterLogin(),
+      error: (err) => {
+        const status = (err as { status?: number } | null)?.status;
+        this.error.set(portalErrorMessage(err, 'Vérification impossible.'));
+        this.loading.set(false);
+        if (status === 401) {
+          this.code.set('');
+        }
+      },
+    });
+  }
+
+  private navigateAfterLogin(): void {
+    const redirect = safePortalRedirect(this.route.snapshot.queryParamMap.get('redirect'), '/portail');
+    void this.router.navigateByUrl(redirect);
   }
 }

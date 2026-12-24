@@ -6,7 +6,9 @@ import {
   PortalInstance,
   PortalInvoice,
   PortalIssuedToken,
+  PortalMfaSetup,
   PortalService,
+  PortalSession,
   PortalSubscription,
   PortalCatalog,
   portalErrorMessage,
@@ -397,6 +399,154 @@ import {
             </div>
           }
         </section>
+
+        <section class="portal-section">
+          <h2>Sécurité du compte</h2>
+          <div class="card">
+            <div class="card-head">
+              <h3 class="card-title">Authentification à deux facteurs (TOTP)</h3>
+              @if (profile()?.mfaEnabled) {
+                <span class="badge ok">Activée</span>
+              } @else {
+                <span class="badge warn">Désactivée</span>
+              }
+            </div>
+            @if (profile()?.mfaEnabled) {
+              <p class="hint">
+                La connexion à votre espace client exige un code à 6 chiffres de votre application d’authentification.
+                Pour désactiver la MFA, confirmez votre mot de passe et un code courant.
+              </p>
+              <form class="ops-form" (ngSubmit)="disableMfa()">
+                <div class="field">
+                  <label for="mfa-disable-password">Mot de passe</label>
+                  <input
+                    id="mfa-disable-password"
+                    name="disablePassword"
+                    type="password"
+                    autocomplete="current-password"
+                    [ngModel]="mfaPassword()"
+                    (ngModelChange)="mfaPassword.set($event)"
+                  />
+                </div>
+                <div class="field">
+                  <label for="mfa-disable-code">Code à 6 chiffres</label>
+                  <input
+                    id="mfa-disable-code"
+                    name="disableCode"
+                    type="text"
+                    inputmode="numeric"
+                    autocomplete="one-time-code"
+                    maxlength="6"
+                    [ngModel]="mfaCode()"
+                    (ngModelChange)="mfaCode.set($event)"
+                  />
+                </div>
+                <div class="form-actions">
+                  <button type="submit" class="btn danger small" [disabled]="securityBusy()">
+                    {{ securityBusy() ? 'Traitement…' : 'Désactiver la MFA' }}
+                  </button>
+                </div>
+              </form>
+            } @else if (mfaSetupData(); as setup) {
+              <p class="hint">
+                Ajoutez ce secret dans votre application d’authentification (Google Authenticator, Microsoft
+                Authenticator, 1Password…), puis saisissez un code à 6 chiffres pour activer la MFA.
+              </p>
+              <div class="token-box">
+                <span class="token-value">Secret : {{ setup.secret }}</span>
+              </div>
+              <p class="hint mono small">URI : {{ setup.otpauthUri }}</p>
+              <form class="ops-form" (ngSubmit)="enableMfa()">
+                <div class="field">
+                  <label for="mfa-enable-code">Code à 6 chiffres</label>
+                  <input
+                    id="mfa-enable-code"
+                    name="enableCode"
+                    type="text"
+                    inputmode="numeric"
+                    autocomplete="one-time-code"
+                    maxlength="6"
+                    [ngModel]="mfaCode()"
+                    (ngModelChange)="mfaCode.set($event)"
+                  />
+                </div>
+                <div class="form-actions">
+                  <button type="submit" class="btn small" [disabled]="securityBusy()">
+                    {{ securityBusy() ? 'Vérification…' : 'Activer la MFA' }}
+                  </button>
+                  <button type="button" class="btn ghost small" [disabled]="securityBusy()" (click)="cancelMfaSetup()">
+                    Annuler
+                  </button>
+                </div>
+              </form>
+            } @else {
+              <p class="hint">
+                Renforcez la sécurité de votre compte en exigeant un code à usage unique lors de chaque connexion.
+              </p>
+              <button type="button" class="btn small" [disabled]="securityBusy()" (click)="startMfaSetup()">
+                {{ securityBusy() ? 'Préparation…' : 'Configurer la MFA' }}
+              </button>
+            }
+          </div>
+
+          <div class="card">
+            <div class="card-head">
+              <h3 class="card-title">Sessions actives</h3>
+              <button
+                type="button"
+                class="btn ghost small"
+                [disabled]="securityBusy() || sessions().length <= 1"
+                (click)="revokeOtherSessions()"
+              >
+                Révoquer les autres sessions
+              </button>
+            </div>
+            @if (sessions().length === 0) {
+              <p class="hint">Aucune session active enregistrée.</p>
+            } @else {
+              <div class="table-wrap">
+                <table class="ops-table">
+                  <thead>
+                    <tr>
+                      <th>Session</th>
+                      <th>Créée le</th>
+                      <th>Expire le</th>
+                      <th>Adresse IP</th>
+                      <th>Navigateur</th>
+                      <th></th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    @for (session of sessions(); track session.id) {
+                      <tr>
+                        <td>
+                          <span class="mono small">{{ shortId(session.id) }}</span>
+                          @if (session.current) {
+                            <span class="badge ok">Session actuelle</span>
+                          }
+                        </td>
+                        <td>{{ fmtDateTime(session.createdAt) }}</td>
+                        <td>{{ fmtDateTime(session.expiresAt) }}</td>
+                        <td>{{ session.ipAddress || '—' }}</td>
+                        <td class="small">{{ session.userAgent || '—' }}</td>
+                        <td>
+                          <button
+                            type="button"
+                            class="btn ghost small"
+                            [disabled]="securityBusy()"
+                            (click)="revokeSession(session)"
+                          >
+                            Révoquer
+                          </button>
+                        </td>
+                      </tr>
+                    }
+                  </tbody>
+                </table>
+              </div>
+            }
+          </div>
+        </section>
       </main>
     </div>
   `,
@@ -415,6 +565,11 @@ export class PortalPage implements OnInit {
   readonly selectedInvoice = signal<PortalInvoice | null>(null);
   readonly issuedToken = signal<PortalIssuedToken | null>(null);
   readonly tokenInstance = signal('');
+  readonly sessions = signal<PortalSession[]>([]);
+  readonly mfaSetupData = signal<PortalMfaSetup | null>(null);
+  readonly mfaCode = signal('');
+  readonly mfaPassword = signal('');
+  readonly securityBusy = signal(false);
   readonly loading = signal(false);
   readonly busy = signal(false);
   readonly error = signal('');
@@ -496,6 +651,141 @@ export class PortalPage implements OnInit {
     });
     this.portal.instances().subscribe({
       next: (rows) => this.instances.set(rows),
+      error: (err) => this.handleAccountError(err),
+    });
+    this.portal.sessions().subscribe({
+      next: (rows) => this.sessions.set(rows),
+      error: (err) => this.handleAccountError(err),
+    });
+  }
+
+  startMfaSetup(): void {
+    if (this.securityBusy()) {
+      return;
+    }
+    this.securityBusy.set(true);
+    this.error.set('');
+    this.portal.mfaSetup().subscribe({
+      next: (setup) => {
+        this.securityBusy.set(false);
+        this.mfaCode.set('');
+        this.mfaSetupData.set(setup);
+      },
+      error: (err) => {
+        this.securityBusy.set(false);
+        this.handleAccountError(err, 'Impossible de préparer la MFA.');
+      },
+    });
+  }
+
+  cancelMfaSetup(): void {
+    this.mfaSetupData.set(null);
+    this.mfaCode.set('');
+  }
+
+  enableMfa(): void {
+    if (this.securityBusy()) {
+      return;
+    }
+    const code = this.mfaCode().trim();
+    if (!/^\d{6}$/.test(code)) {
+      this.error.set('Saisissez le code à 6 chiffres.');
+      return;
+    }
+    this.securityBusy.set(true);
+    this.error.set('');
+    this.portal.enableMfa(code).subscribe({
+      next: () => {
+        this.securityBusy.set(false);
+        this.mfaSetupData.set(null);
+        this.mfaCode.set('');
+        this.message.set('Authentification à deux facteurs activée.');
+        this.portal.refreshSession().subscribe({
+          error: (err) => this.handleAccountError(err),
+        });
+      },
+      error: (err) => {
+        this.securityBusy.set(false);
+        this.handleAccountError(err, 'Code invalide : MFA non activée.');
+      },
+    });
+  }
+
+  disableMfa(): void {
+    if (this.securityBusy()) {
+      return;
+    }
+    const password = this.mfaPassword();
+    const code = this.mfaCode().trim();
+    if (!password || !/^\d{6}$/.test(code)) {
+      this.error.set('Renseignez votre mot de passe et un code à 6 chiffres.');
+      return;
+    }
+    this.securityBusy.set(true);
+    this.error.set('');
+    this.portal.disableMfa(password, code).subscribe({
+      next: () => {
+        this.securityBusy.set(false);
+        this.mfaPassword.set('');
+        this.mfaCode.set('');
+        this.message.set('Authentification à deux facteurs désactivée.');
+        this.portal.refreshSession().subscribe({
+          error: (err) => this.handleAccountError(err),
+        });
+      },
+      error: (err) => {
+        this.securityBusy.set(false);
+        this.handleAccountError(err, 'Impossible de désactiver la MFA.');
+      },
+    });
+  }
+
+  revokeSession(session: PortalSession): void {
+    if (this.securityBusy()) {
+      return;
+    }
+    this.securityBusy.set(true);
+    this.error.set('');
+    this.portal.revokeSession(session.id).subscribe({
+      next: () => {
+        this.securityBusy.set(false);
+        if (session.current) {
+          this.portal.clear();
+          void this.router.navigateByUrl('/connexion');
+          return;
+        }
+        this.message.set('Session révoquée.');
+        this.loadSessions();
+      },
+      error: (err) => {
+        this.securityBusy.set(false);
+        this.handleAccountError(err, 'Impossible de révoquer la session.');
+      },
+    });
+  }
+
+  revokeOtherSessions(): void {
+    if (this.securityBusy()) {
+      return;
+    }
+    this.securityBusy.set(true);
+    this.error.set('');
+    this.portal.revokeOtherSessions().subscribe({
+      next: (result) => {
+        this.securityBusy.set(false);
+        this.message.set(result.revoked > 0 ? `${result.revoked} session(s) révoquée(s).` : 'Aucune autre session active.');
+        this.loadSessions();
+      },
+      error: (err) => {
+        this.securityBusy.set(false);
+        this.handleAccountError(err, 'Impossible de révoquer les sessions.');
+      },
+    });
+  }
+
+  private loadSessions(): void {
+    this.portal.sessions().subscribe({
+      next: (rows) => this.sessions.set(rows),
       error: (err) => this.handleAccountError(err),
     });
   }

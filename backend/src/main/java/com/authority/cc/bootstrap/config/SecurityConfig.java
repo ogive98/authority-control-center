@@ -54,7 +54,7 @@ public class SecurityConfig {
                                 "/control/v1/installations/registry",
                                 "/control/v1/installations/current/commands/*/result")
                         .permitAll()
-                        .requestMatchers("/control/v1/public/**", "/control/v1/account/**")
+                        .requestMatchers("/control/v1/public/**", "/control/v1/account/**", "/control/v1/oidc/**")
                         .permitAll()
                         .requestMatchers(
                                 HttpMethod.GET,

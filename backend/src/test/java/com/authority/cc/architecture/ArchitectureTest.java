@@ -35,6 +35,8 @@ class ArchitectureTest {
                         "com.authority.cc.support.domain..",
                         "com.authority.cc.slo.domain..",
                         "com.authority.cc.portal.domain..",
+                        "com.authority.cc.oidc.domain..",
+                        "com.authority.cc.authenticity.domain..",
                         "com.authority.cc.shared.crypto..",
                         "com.authority.cc.shared.audit.AuditHasher",
                         "com.authority.cc.shared.audit.AuditChainVerifier")

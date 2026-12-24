@@ -85,6 +85,17 @@ cc:
     stripe-webhook-secret: ${CC_STRIPE_WEBHOOK_SECRET:}
     stripe-api-base: ${CC_STRIPE_API_BASE:https://api.stripe.com}
     webhook-tolerance: ${CC_STRIPE_WEBHOOK_TOLERANCE:PT5M}
+  oidc:
+    # fournisseur d'identité client (L14) : émetteur = origine publique du site + proxy /control/v1/oidc
+    issuer: ${CC_OIDC_ISSUER:${CC_PORTAL_PUBLIC_URL:http://localhost:4200}}
+    audience: ${CC_OIDC_AUDIENCE:authority-control-center}
+    auth-code-ttl: ${CC_OIDC_AUTH_CODE_TTL:PT5M}
+    access-token-ttl: ${CC_OIDC_ACCESS_TOKEN_TTL:PT15M}
+    id-token-ttl: ${CC_OIDC_ID_TOKEN_TTL:PT1H}
+    refresh-token-ttl: ${CC_OIDC_REFRESH_TOKEN_TTL:P30D}
+  authenticity:
+    # durée de validité d'une attestation de vérification mise en cache hors ligne par les éditions
+    offline-cache-ttl: ${CC_AUTHENTICITY_OFFLINE_CACHE_TTL:PT24H}
   slo:
     # vidage des agrégats minute vers cc_slo_minute (CC-ADR-022)
     flush-interval-ms: ${CC_SLO_FLUSH_INTERVAL_MS:30000}

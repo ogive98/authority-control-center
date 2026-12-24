@@ -18,7 +18,8 @@ import org.springframework.stereotype.Repository;
 public class PortalStore {
 
     private static final String ACCOUNT_COLUMNS =
-            "id, customer_id, email, password_hash, display_name, status, created_at, last_login_at";
+            "id, customer_id, email, password_hash, display_name, status, created_at, last_login_at, "
+                    + "mfa_totp_secret_enc, mfa_enabled, mfa_enabled_at";
 
     private static final String CHECKOUT_COLUMNS = """
             id, account_id, customer_id, plan_id, plan_code, plan_name, edition_code, instance_name,
@@ -39,8 +40,9 @@ public class PortalStore {
     public void insertAccount(PortalAccount account) {
         jdbc.sql("""
                 insert into cc_portal_account
-                  (id, customer_id, email, password_hash, display_name, status, created_at, last_login_at)
-                values (?, ?, ?, ?, ?, ?, ?, ?)
+                  (id, customer_id, email, password_hash, display_name, status, created_at, last_login_at,
+                   mfa_totp_secret_enc, mfa_enabled, mfa_enabled_at)
+                values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """)
                 .params(
                         account.id(),
@@ -50,7 +52,10 @@ public class PortalStore {
                         account.displayName(),
                         account.status(),
                         ts(account.createdAt()),
-                        ts(account.lastLoginAt()))
+                        ts(account.lastLoginAt()),
+                        account.mfaTotpSecretEnc(),
+                        account.mfaEnabled(),
+                        ts(account.mfaEnabledAt()))
                 .update();
     }
 
@@ -74,6 +79,34 @@ public class PortalStore {
                 .update();
     }
 
+    public int updateMfaSecret(UUID accountId, String encryptedSecret) {
+        return jdbc.sql("""
+                update cc_portal_account set mfa_totp_secret_enc = ?
+                where id = ? and mfa_enabled = false
+                """)
+                .params(encryptedSecret, accountId)
+                .update();
+    }
+
+    public int enableMfa(UUID accountId, Instant at) {
+        return jdbc.sql("""
+                update cc_portal_account set mfa_enabled = true, mfa_enabled_at = ?
+                where id = ? and mfa_enabled = false and mfa_totp_secret_enc is not null
+                """)
+                .params(ts(at), accountId)
+                .update();
+    }
+
+    public int disableMfa(UUID accountId) {
+        return jdbc.sql("""
+                update cc_portal_account
+                set mfa_enabled = false, mfa_enabled_at = null, mfa_totp_secret_enc = null
+                where id = ? and mfa_enabled = true
+                """)
+                .param(accountId)
+                .update();
+    }
+
     private static PortalAccount mapAccount(ResultSet rs) throws SQLException {
         return new PortalAccount(
                 rs.getObject("id", UUID.class),
@@ -83,7 +116,10 @@ public class PortalStore {
                 rs.getString("display_name"),
                 rs.getString("status"),
                 instant(rs.getTimestamp("created_at")),
-                instant(rs.getTimestamp("last_login_at")));
+                instant(rs.getTimestamp("last_login_at")),
+                rs.getString("mfa_totp_secret_enc"),
+                rs.getBoolean("mfa_enabled"),
+                instant(rs.getTimestamp("mfa_enabled_at")));
     }
 
     // ---- Sessions ----
@@ -140,6 +176,44 @@ public class PortalStore {
                 .params(ts(at), sessionId)
                 .update();
     }
+
+    public List<PortalAccountSession> listActiveSessions(UUID accountId, Instant now, int limit) {
+        return jdbc.sql("""
+                select id, created_at, expires_at, ip_address, user_agent
+                from cc_portal_session
+                where account_id = ? and revoked_at is null and expires_at > ?
+                order by created_at desc, id desc limit ?
+                """)
+                .params(accountId, ts(now), limit)
+                .query((rs, rowNum) -> new PortalAccountSession(
+                        rs.getObject("id", UUID.class),
+                        instant(rs.getTimestamp("created_at")),
+                        instant(rs.getTimestamp("expires_at")),
+                        rs.getString("ip_address"),
+                        rs.getString("user_agent")))
+                .list();
+    }
+
+    public int revokeSessionForAccount(UUID accountId, UUID sessionId, Instant at) {
+        return jdbc.sql("""
+                update cc_portal_session set revoked_at = ?
+                where id = ? and account_id = ? and revoked_at is null
+                """)
+                .params(ts(at), sessionId, accountId)
+                .update();
+    }
+
+    public int revokeOtherSessions(UUID accountId, UUID keepSessionId, Instant at) {
+        return jdbc.sql("""
+                update cc_portal_session set revoked_at = ?
+                where account_id = ? and id <> ? and revoked_at is null and expires_at > ?
+                """)
+                .params(ts(at), accountId, keepSessionId, ts(at))
+                .update();
+    }
+
+    public record PortalAccountSession(
+            UUID id, Instant createdAt, Instant expiresAt, String ipAddress, String userAgent) {}
 
     // ---- Checkouts ----
 

@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: AUTHORITY PRO Control Center — Control API (draft Gate 1)
-  version: 0.13.0-draft
+  version: 0.14.0-draft
   description: >
     Contrat brouillon de la verticale pilote (gate 1). Endpoints agent et opérateur
     autour de la licence, des entitlements séparés, de l'enrôlement et du heartbeat.
@@ -67,6 +67,14 @@ info:
     abonnement/facture/instance/licence, espace client (abonnements, factures,
     instances, jetons d'enrôlement). V14 : compte, session, commande et
     événement de paiement portail.
+    L14 (CC-ADR-024) : fournisseur d'identité OIDC/OAuth2 pour toutes les
+    éditions (Authorization Code + PKCE S256, JWT EdDSA vérifiables via JWKS,
+    refresh opaques rotatifs avec révocation de famille sur rejeu, userinfo,
+    révocation), registre opérateur des clients OIDC par édition, MFA TOTP et
+    révocation des sessions de l'espace client, vérification publique
+    d'authenticité des documents signés avec assertion et cache hors ligne
+    signé. V15 : colonnes MFA portail, cc_oidc_client, cc_oidc_auth_code,
+    cc_oidc_refresh_token.
 servers:
   - url: /control/v1
 paths:
@@ -3412,7 +3420,7 @@ paths:
         '429': { $ref: '#/components/responses/Problem' }
   /public/auth/login:
     post:
-      summary: Connexion client (e-mail + mot de passe)
+      summary: Connexion client (e-mail + mot de passe ; défi MFA si activée)
       operationId: loginPortalAccount
       security: []
       requestBody:
@@ -3422,10 +3430,10 @@ paths:
             schema: { $ref: '#/components/schemas/PortalLoginRequest' }
       responses:
         '200':
-          description: Session portail ouverte
+          description: Session portail ouverte, ou défi MFA à confirmer sans cookie (mfaRequired=true)
           content:
             application/json:
-              schema: { $ref: '#/components/schemas/PortalSessionResponse' }
+              schema: { $ref: '#/components/schemas/PortalLoginResponse' }
         '401': { $ref: '#/components/responses/Problem' }
         '403': { $ref: '#/components/responses/Problem' }
         '429': { $ref: '#/components/responses/Problem' }
@@ -3770,6 +3778,350 @@ paths:
           content:
             application/json:
               schema: { $ref: '#/components/schemas/PortalCheckout' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
+  /public/auth/mfa/verify:
+    post:
+      summary: Vérification du code TOTP et ouverture de la session portail
+      operationId: verifyPortalMfa
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/PortalMfaVerifyRequest' }
+      responses:
+        '200':
+          description: Session portail ouverte (cookie + CSRF)
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PortalSessionResponse' }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem', description: CC.MFA_CODE_INVALID ou CC.MFA_CHALLENGE_INVALID }
+        '429': { $ref: '#/components/responses/Problem' }
+  /public/authenticity/verify:
+    post:
+      summary: Vérifier un document signé AUTHORITY et émettre une assertion de cache hors ligne signée
+      operationId: verifyAuthenticity
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/AuthenticityVerifyRequest' }
+      responses:
+        '200':
+          description: Résultat de vérification (valid, état, hash, assertion signée)
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AuthenticityVerification' }
+        '400': { $ref: '#/components/responses/Problem', description: Enveloppe mal formée (CC.VALIDATION_FAILED) }
+  /oidc/.well-known/openid-configuration:
+    get:
+      summary: Découverte OpenID Connect
+      operationId: oidcDiscovery
+      security: []
+      responses:
+        '200':
+          description: Métadonnées OIDC (issuer, endpoints, EdDSA, S256, scopes, claims)
+          content:
+            application/json:
+              schema: { type: object, additionalProperties: true }
+  /oidc/jwks:
+    get:
+      summary: Clés publiques Ed25519 (OKP, crv=Ed25519)
+      operationId: oidcJwks
+      security: []
+      responses:
+        '200':
+          description: JWKS
+          content:
+            application/json:
+              schema: { type: object, required: [keys], properties: { keys: { type: array, items: { type: object, additionalProperties: true } } } }
+  /oidc/authorize:
+    get:
+      summary: Autorisation OIDC (Authorization Code + PKCE S256)
+      operationId: oidcAuthorize
+      security: []
+      parameters:
+        - { name: response_type, in: query, required: true, schema: { type: string, enum: [code] } }
+        - { name: client_id, in: query, required: true, schema: { type: string } }
+        - { name: redirect_uri, in: query, required: true, schema: { type: string, format: uri } }
+        - { name: scope, in: query, required: true, schema: { type: string } }
+        - { name: state, in: query, required: true, schema: { type: string } }
+        - { name: nonce, in: query, required: false, schema: { type: string } }
+        - { name: code_challenge, in: query, required: true, schema: { type: string } }
+        - { name: code_challenge_method, in: query, required: true, schema: { type: string, enum: [S256] } }
+      responses:
+        '302':
+          description: Redirection vers redirect_uri (code + state) ou vers /connexion?redirect=… ; erreurs renvoyées sur redirect_uri
+          headers:
+            Location: { schema: { type: string } }
+        '400': { $ref: '#/components/responses/Problem', description: CC.OIDC_INVALID_REQUEST ou CC.OIDC_CLIENT_DISABLED }
+  /oidc/token:
+    post:
+      summary: Échange de code d'autorisation ou rotation de refresh token
+      operationId: oidcToken
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/x-www-form-urlencoded:
+            schema:
+              type: object
+              required: [grant_type]
+              properties:
+                grant_type: { type: string, enum: [authorization_code, refresh_token] }
+                code: { type: string }
+                redirect_uri: { type: string, format: uri }
+                code_verifier: { type: string }
+                refresh_token: { type: string }
+                client_id: { type: string }
+                client_secret: { type: string }
+      responses:
+        '200':
+          description: Jetons émis (Cache-Control no-store)
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/OidcTokenResponse' }
+        '400':
+          description: Erreur OAuth (invalid_request, invalid_grant)
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/OidcErrorResponse' }
+        '401':
+          description: Erreur OAuth (invalid_client, invalid_token)
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/OidcErrorResponse' }
+        '429': { $ref: '#/components/responses/Problem' }
+  /oidc/userinfo:
+    get:
+      summary: Profil du compte (Bearer access token)
+      operationId: oidcUserinfo
+      security: []
+      parameters:
+        - { name: Authorization, in: header, required: true, schema: { type: string }, description: 'Bearer <access_token>' }
+      responses:
+        '200':
+          description: Claims de profil filtrés par les scopes accordés
+          content:
+            application/json:
+              schema: { type: object, additionalProperties: true }
+        '401': { $ref: '#/components/responses/Problem' }
+  /oidc/revoke:
+    post:
+      summary: Révoquer un refresh token et sa famille
+      operationId: oidcRevoke
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/x-www-form-urlencoded:
+            schema:
+              type: object
+              required: [token]
+              properties:
+                token: { type: string }
+                token_type_hint: { type: string }
+                client_id: { type: string }
+                client_secret: { type: string }
+      responses:
+        '200': { description: Révocation idempotente }
+        '401':
+          description: Erreur OAuth (invalid_client)
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/OidcErrorResponse' }
+  /account/sessions:
+    get:
+      summary: Lister les sessions actives du compte portail
+      operationId: listPortalSessions
+      security:
+        - portalSession: []
+      responses:
+        '200':
+          description: Sessions actives (session courante marquée current)
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/PortalSessionView' }
+        '401': { $ref: '#/components/responses/Problem' }
+  /account/sessions/revoke-others:
+    post:
+      summary: Révoquer toutes les sessions du compte sauf la session courante
+      operationId: revokeOtherPortalSessions
+      security:
+        - portalSession: []
+      parameters:
+        - $ref: '#/components/parameters/CsrfToken'
+      responses:
+        '200':
+          description: Nombre de sessions révoquées
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PortalRevokedCount' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+  /account/sessions/{id}/revoke:
+    post:
+      summary: Révoquer une session du compte (efface le cookie si session courante)
+      operationId: revokePortalSession
+      security:
+        - portalSession: []
+      parameters:
+        - $ref: '#/components/parameters/OperatorId'
+        - $ref: '#/components/parameters/CsrfToken'
+      responses:
+        '204': { description: Session révoquée }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+  /account/mfa/setup:
+    post:
+      summary: Démarrer l'activation MFA TOTP (secret et URI otpauth)
+      operationId: setupPortalMfa
+      security:
+        - portalSession: []
+      parameters:
+        - $ref: '#/components/parameters/CsrfToken'
+      responses:
+        '200':
+          description: Secret base32 et URI otpauth:// (secret stocké chiffré)
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PortalMfaSetup' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+  /account/mfa/enable:
+    post:
+      summary: Activer la MFA après validation d'un code TOTP
+      operationId: enablePortalMfa
+      security:
+        - portalSession: []
+      parameters:
+        - $ref: '#/components/parameters/CsrfToken'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/PortalMfaCodeRequest' }
+      responses:
+        '204': { description: MFA activée }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+  /account/mfa/disable:
+    post:
+      summary: Désactiver la MFA (mot de passe + code TOTP)
+      operationId: disablePortalMfa
+      security:
+        - portalSession: []
+      parameters:
+        - $ref: '#/components/parameters/CsrfToken'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/PortalMfaDisableRequest' }
+      responses:
+        '204': { description: MFA désactivée }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem', description: CC.MFA_DISABLE_REFUSED }
+  /operator/oidc/clients:
+    get:
+      summary: Lister les clients OIDC enregistrés
+      operationId: listOidcClients
+      security:
+        - operatorSession: []
+      responses:
+        '200':
+          description: Clients OIDC (sans secret)
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/OidcClientView' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+    post:
+      summary: Enregistrer un client OIDC par édition/produit (secret affiché une seule fois)
+      operationId: createOidcClient
+      security:
+        - operatorSession: []
+      parameters:
+        - $ref: '#/components/parameters/CsrfToken'
+        - $ref: '#/components/parameters/StepUpCode'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/OidcClientCreateRequest' }
+      responses:
+        '201':
+          description: Client créé (clientSecret présent uniquement à la création d'un client confidentiel)
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/OidcClientCreatedView' }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
+  /operator/oidc/clients/{id}/disable:
+    post:
+      summary: Désactiver un client OIDC
+      operationId: disableOidcClient
+      security:
+        - operatorSession: []
+      parameters:
+        - $ref: '#/components/parameters/OperatorId'
+        - $ref: '#/components/parameters/CsrfToken'
+        - $ref: '#/components/parameters/StepUpCode'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/OidcReasonRequest' }
+      responses:
+        '200':
+          description: Client désactivé
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/OidcClientView' }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
+  /operator/oidc/clients/{id}/enable:
+    post:
+      summary: Réactiver un client OIDC
+      operationId: enableOidcClient
+      security:
+        - operatorSession: []
+      parameters:
+        - $ref: '#/components/parameters/OperatorId'
+        - $ref: '#/components/parameters/CsrfToken'
+        - $ref: '#/components/parameters/StepUpCode'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/OidcReasonRequest' }
+      responses:
+        '200':
+          description: Client réactivé
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/OidcClientView' }
+        '400': { $ref: '#/components/responses/Problem' }
         '401': { $ref: '#/components/responses/Problem' }
         '403': { $ref: '#/components/responses/Problem' }
         '404': { $ref: '#/components/responses/Problem' }
@@ -5962,6 +6314,7 @@ components:
         displayName: { type: string }
         companyName: { type: string }
         customerStatus: { type: string }
+        mfaEnabled: { type: boolean }
         csrfToken: { type: string }
         expiresAt: { type: string, format: date-time }
     WebhookResponse:
@@ -6058,3 +6411,152 @@ components:
         status: { type: string }
         expiresAt: { type: string, format: date-time }
         token: { type: string }
+    PortalLoginResponse:
+      type: object
+      required: [mfaRequired]
+      properties:
+        mfaRequired: { type: boolean }
+        mfaToken: { type: string, nullable: true }
+        expiresInSeconds: { type: integer, nullable: true }
+        accountId: { type: string, format: uuid, nullable: true }
+        customerId: { type: string, format: uuid, nullable: true }
+        companyName: { type: string, nullable: true }
+        displayName: { type: string, nullable: true }
+        email: { type: string, nullable: true }
+        csrfToken: { type: string, nullable: true }
+        expiresAt: { type: string, format: date-time, nullable: true }
+    PortalMfaVerifyRequest:
+      type: object
+      required: [mfaToken, code]
+      properties:
+        mfaToken: { type: string, maxLength: 512 }
+        code: { type: string, pattern: '^\d{6}$' }
+    PortalSessionView:
+      type: object
+      required: [id, current, createdAt, expiresAt]
+      properties:
+        id: { type: string, format: uuid }
+        current: { type: boolean }
+        createdAt: { type: string, format: date-time }
+        expiresAt: { type: string, format: date-time }
+        ipAddress: { type: string, nullable: true }
+        userAgent: { type: string, nullable: true }
+    PortalRevokedCount:
+      type: object
+      required: [revoked]
+      properties:
+        revoked: { type: integer }
+    PortalMfaSetup:
+      type: object
+      required: [secret, otpauthUri]
+      properties:
+        secret: { type: string }
+        otpauthUri: { type: string }
+    PortalMfaCodeRequest:
+      type: object
+      required: [code]
+      properties:
+        code: { type: string, pattern: '^\d{6}$' }
+    PortalMfaDisableRequest:
+      type: object
+      required: [password, code]
+      properties:
+        password: { type: string, maxLength: 200 }
+        code: { type: string, pattern: '^\d{6}$' }
+    AuthenticityVerifyRequest:
+      type: object
+      required: [envelope]
+      properties:
+        envelope:
+          type: object
+          required: [v, alg, keyId, payload, signature]
+          properties:
+            v: { type: integer, enum: [1] }
+            alg: { type: string, enum: [ed25519] }
+            keyId: { type: string }
+            payload: { type: object, additionalProperties: true }
+            signature: { type: string, description: Ed25519 sur le JSON canonique du payload (base64url sans padding) }
+    AuthenticityVerification:
+      type: object
+      required: [valid, signatureValid, state, verifiedAt, offlineCacheUntil]
+      properties:
+        valid: { type: boolean }
+        signatureValid: { type: boolean }
+        state: { type: string, enum: [VALID, GRACE, EXPIRED, REVOKED, INVALID_SIGNATURE, UNKNOWN_KEY, INVALID_DOCUMENT] }
+        keyId: { type: string, nullable: true }
+        keyStatus: { type: string, nullable: true }
+        payloadHash: { type: string, nullable: true }
+        graceDays: { type: integer }
+        verifiedAt: { type: string, format: date-time }
+        offlineCacheUntil: { type: string, format: date-time }
+        error: { type: string, nullable: true }
+        assertion:
+          type: object
+          nullable: true
+          additionalProperties: true
+          description: Enveloppe signée v1 (assertionVersion, issuer, subjectHash, state, keyId, verifiedAt, offlineCacheUntil)
+    OidcTokenResponse:
+      type: object
+      required: [access_token, token_type, expires_in, id_token, scope]
+      properties:
+        access_token: { type: string }
+        token_type: { type: string, enum: [Bearer] }
+        expires_in: { type: integer }
+        id_token: { type: string }
+        refresh_token: { type: string, nullable: true }
+        scope: { type: string }
+    OidcErrorResponse:
+      type: object
+      required: [error]
+      properties:
+        error: { type: string, enum: [invalid_request, invalid_client, invalid_grant, invalid_scope, invalid_token, unsupported_response_type] }
+        error_description: { type: string, nullable: true }
+    OidcClientCreateRequest:
+      type: object
+      required: [name, clientType, redirectUris, reason]
+      properties:
+        name: { type: string, minLength: 2, maxLength: 120 }
+        clientType: { type: string, enum: [PUBLIC, CONFIDENTIAL] }
+        editionCode: { type: string, maxLength: 30, nullable: true }
+        redirectUris:
+          type: array
+          minItems: 1
+          maxItems: 10
+          items: { type: string, format: uri, maxLength: 500 }
+        postLogoutRedirectUris:
+          type: array
+          maxItems: 10
+          items: { type: string, format: uri, maxLength: 500 }
+        scopes:
+          type: array
+          maxItems: 4
+          items: { type: string, enum: [openid, profile, email, offline_access] }
+        reason: { type: string, minLength: 8, maxLength: 500 }
+    OidcReasonRequest:
+      type: object
+      required: [reason]
+      properties:
+        reason: { type: string, minLength: 8, maxLength: 500 }
+    OidcClientView:
+      type: object
+      required: [id, clientId, name, clientType, redirectUris, scopes, status, createdAt]
+      properties:
+        id: { type: string, format: uuid }
+        clientId: { type: string }
+        name: { type: string }
+        clientType: { type: string, enum: [PUBLIC, CONFIDENTIAL] }
+        editionCode: { type: string, nullable: true }
+        redirectUris: { type: array, items: { type: string } }
+        postLogoutRedirectUris: { type: array, items: { type: string } }
+        scopes: { type: array, items: { type: string } }
+        status: { type: string, enum: [ACTIVE, DISABLED] }
+        createdAt: { type: string, format: date-time }
+        updatedAt: { type: string, format: date-time }
+        disabledAt: { type: string, format: date-time, nullable: true }
+        disabledReason: { type: string, nullable: true }
+    OidcClientCreatedView:
+      type: object
+      required: [client]
+      properties:
+        client: { $ref: '#/components/schemas/OidcClientView' }
+        clientSecret: { type: string, nullable: true, description: Présent uniquement à la création d'un client CONFIDENTIEL }

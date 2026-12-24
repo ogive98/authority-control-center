@@ -65,7 +65,7 @@ recreateDatabase(database);
 applyRoles(database);
 const env = backendEnv({ database, secrets, port: 8101 });
 
-await t.run('provisionnement (migrations V1–V14 par cc_migrator)', async () => {
+await t.run('provisionnement (migrations V1–V15 par cc_migrator)', async () => {
   applyRoles(database);
   const provisioned = provisionOperator({ env, email, password });
   applyRoles(database);
@@ -73,8 +73,8 @@ await t.run('provisionnement (migrations V1–V14 par cc_migrator)', async () =>
   state.totpSecret = provisioned.totpSecret;
   t.check('secret TOTP transmis sans affichage', provisioned.totpSecret.length >= 16);
   t.check('codes de secours générés', provisioned.recoveryCodes.length >= 3, `${provisioned.recoveryCodes.length} codes`);
-  t.check('migrations V1 à V14 appliquées',
-    psql(database, "select string_agg(version, ',' order by installed_rank) from flyway_schema_history where success") === '1,2,3,4,5,6,7,8,9,10,11,12,13,14',
+  t.check('migrations V1 à V15 appliquées',
+    psql(database, "select string_agg(version, ',' order by installed_rank) from flyway_schema_history where success") === '1,2,3,4,5,6,7,8,9,10,11,12,13,14,15',
     psql(database, "select string_agg(version, ',' order by installed_rank) from flyway_schema_history where success"));
   t.check('tables possédées par cc_migrator',
     psql(database, "select count(*) from pg_tables where schemaname = 'public' and tableowner <> 'cc_migrator'") === '0');

@@ -7,12 +7,16 @@ import com.authority.cc.portal.domain.PortalRules;
 import com.authority.cc.portal.infrastructure.persistence.PortalStore;
 import com.authority.cc.portal.infrastructure.persistence.PortalStore.PortalSessionRow;
 import com.authority.cc.shared.audit.AuditService;
+import com.authority.cc.shared.crypto.ChallengeTokenService;
 import com.authority.cc.shared.crypto.Hashing;
+import com.authority.cc.shared.crypto.MfaCrypto;
+import com.authority.cc.shared.crypto.Totp;
 import com.authority.cc.shared.error.ApiException;
 import jakarta.servlet.http.Cookie;
 import jakarta.servlet.http.HttpServletRequest;
 import java.time.Duration;
 import java.time.Instant;
+import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
@@ -29,10 +33,14 @@ public class PortalAccountService {
     public static final String COOKIE_NAME = "cc_portal_session";
     private static final String CSRF_HEADER = "X-CSRF-Token";
 
+    private static final int TOTP_WINDOW = 1;
+
     private final PortalStore store;
     private final CustomerService customers;
     private final PasswordEncoder passwordEncoder;
     private final AuditService audit;
+    private final MfaCrypto mfaCrypto;
+    private final ChallengeTokenService challengeTokens;
     private final boolean cookieSecure;
     private final Duration sessionTtl;
     private final String dummyHash;
@@ -42,12 +50,16 @@ public class PortalAccountService {
             CustomerService customers,
             PasswordEncoder passwordEncoder,
             AuditService audit,
+            MfaCrypto mfaCrypto,
+            ChallengeTokenService challengeTokens,
             @Value("${cc.security.cookie-secure:false}") boolean cookieSecure,
             @Value("${cc.portal.session-ttl:PT24H}") Duration sessionTtl) {
         this.store = store;
         this.customers = customers;
         this.passwordEncoder = passwordEncoder;
         this.audit = audit;
+        this.mfaCrypto = mfaCrypto;
+        this.challengeTokens = challengeTokens;
         this.cookieSecure = cookieSecure;
         this.sessionTtl = sessionTtl;
         this.dummyHash = passwordEncoder.encode("cc-portal-dummy-password-placeholder");
@@ -85,7 +97,10 @@ public class PortalAccountService {
                 displayName,
                 PortalAccount.STATUS_ACTIVE,
                 now,
-                now);
+                now,
+                null,
+                false,
+                null);
         store.insertAccount(account);
         store.updateLastLogin(accountId, now);
         audit.append(
@@ -101,7 +116,7 @@ public class PortalAccountService {
     }
 
     @Transactional(noRollbackFor = ApiException.class)
-    public PortalAuthResult login(String rawEmail, String password, String ipAddress, String userAgent) {
+    public PortalLoginOutcome login(String rawEmail, String password, String ipAddress, String userAgent) {
         String email = PortalRules.normalizeEmail(rawEmail);
         Optional<PortalAccount> found = store.findAccountByEmail(email);
         boolean passwordOk = found.isPresent()
@@ -129,6 +144,17 @@ public class PortalAccountService {
         if (!"ACTIVE".equals(customer.status())) {
             throw new ApiException(HttpStatus.FORBIDDEN, "CC.ACCOUNT_DISABLED", "Customer account is disabled");
         }
+        if (account.mfaEnabled()) {
+            String mfaToken = challengeTokens.issue(account.id());
+            audit.append(
+                    "CUSTOMER",
+                    account.id().toString(),
+                    "PORTAL_MFA_CHALLENGED",
+                    "PORTAL_ACCOUNT",
+                    account.id().toString(),
+                    Map.of());
+            return new PortalLoginOutcome(true, mfaToken, challengeTokens.ttlSeconds(), null);
+        }
         Instant now = Instant.now();
         store.updateLastLogin(account.id(), now);
         audit.append(
@@ -137,10 +163,179 @@ public class PortalAccountService {
                 "PORTAL_LOGGED_IN",
                 "PORTAL_ACCOUNT",
                 account.id().toString(),
-                Map.of());
+                Map.of("mfa", "false"));
         PortalAuthResult session = openSession(account, customer.name(), ipAddress, userAgent);
-        return new PortalAuthResult(
-                account, customer.id(), customer.name(), session.token(), session.csrfToken(), session.expiresAt());
+        return PortalLoginOutcome.authenticated(session);
+    }
+
+    @Transactional(noRollbackFor = ApiException.class)
+    public PortalAuthResult verifyMfa(String mfaToken, String rawCode, String ipAddress, String userAgent) {
+        UUID accountId;
+        try {
+            accountId = challengeTokens.verify(mfaToken);
+        } catch (ChallengeTokenService.InvalidChallengeException e) {
+            throw new ApiException(
+                    HttpStatus.UNAUTHORIZED, "CC.MFA_CHALLENGE_INVALID", "Invalid or expired MFA challenge");
+        }
+        PortalAccount account = store.findAccountById(accountId)
+                .filter(PortalAccount::isActive)
+                .filter(PortalAccount::mfaEnabled)
+                .filter(a -> a.mfaTotpSecretEnc() != null)
+                .orElseThrow(() -> new ApiException(
+                        HttpStatus.UNAUTHORIZED, "CC.MFA_CHALLENGE_INVALID", "Invalid or expired MFA challenge"));
+        PlatformCustomer customer = customers.require(account.customerId());
+        if (!"ACTIVE".equals(customer.status())) {
+            throw new ApiException(HttpStatus.FORBIDDEN, "CC.ACCOUNT_DISABLED", "Customer account is disabled");
+        }
+        String code = rawCode == null ? "" : rawCode.trim();
+        if (!code.matches("\\d{6}") || !Totp.verify(
+                mfaCrypto.decrypt(account.mfaTotpSecretEnc()), code, Instant.now(), TOTP_WINDOW)) {
+            audit.appendAlways(
+                    "CUSTOMER",
+                    account.id().toString(),
+                    "PORTAL_MFA_FAILED",
+                    "PORTAL_ACCOUNT",
+                    account.id().toString(),
+                    Map.of());
+            throw new ApiException(HttpStatus.UNAUTHORIZED, "CC.MFA_CODE_INVALID", "Invalid authentication code");
+        }
+        Instant now = Instant.now();
+        store.updateLastLogin(account.id(), now);
+        audit.append(
+                "CUSTOMER",
+                account.id().toString(),
+                "PORTAL_LOGGED_IN",
+                "PORTAL_ACCOUNT",
+                account.id().toString(),
+                Map.of("mfa", "true"));
+        return openSession(account, customer.name(), ipAddress, userAgent);
+    }
+
+    @Transactional
+    public MfaSetupView beginMfaSetup(AuthenticatedPortalSession session) {
+        if (session.account().mfaEnabled()) {
+            throw new ApiException(HttpStatus.CONFLICT, "CC.CONFLICT", "MFA is already enabled");
+        }
+        String secret = Totp.generateSecret();
+        if (store.updateMfaSecret(session.account().id(), mfaCrypto.encrypt(secret)) != 1) {
+            throw new ApiException(HttpStatus.CONFLICT, "CC.CONFLICT", "MFA is already enabled");
+        }
+        audit.append(
+                "CUSTOMER",
+                session.account().id().toString(),
+                "PORTAL_MFA_SETUP_STARTED",
+                "PORTAL_ACCOUNT",
+                session.account().id().toString(),
+                Map.of());
+        String uri = Totp.otpauthUri("AUTHORITY", session.account().email(), secret);
+        return new MfaSetupView(secret, uri);
+    }
+
+    @Transactional
+    public void enableMfa(AuthenticatedPortalSession session, String rawCode) {
+        PortalAccount account = store.findAccountById(session.account().id())
+                .orElseThrow(() -> new ApiException(
+                        HttpStatus.UNAUTHORIZED, "CC.SESSION_REQUIRED", "Authentication required"));
+        if (account.mfaEnabled()) {
+            throw new ApiException(HttpStatus.CONFLICT, "CC.CONFLICT", "MFA is already enabled");
+        }
+        if (account.mfaTotpSecretEnc() == null) {
+            throw new ApiException(HttpStatus.CONFLICT, "CC.CONFLICT", "MFA setup has not been started");
+        }
+        String code = rawCode == null ? "" : rawCode.trim();
+        if (!code.matches("\\d{6}")
+                || !Totp.verify(mfaCrypto.decrypt(account.mfaTotpSecretEnc()), code, Instant.now(), TOTP_WINDOW)) {
+            throw new ApiException(HttpStatus.BAD_REQUEST, "CC.MFA_CODE_INVALID", "Invalid authentication code");
+        }
+        if (store.enableMfa(account.id(), Instant.now()) != 1) {
+            throw new ApiException(HttpStatus.CONFLICT, "CC.CONFLICT", "MFA is already enabled");
+        }
+        audit.append(
+                "CUSTOMER",
+                account.id().toString(),
+                "PORTAL_MFA_ENABLED",
+                "PORTAL_ACCOUNT",
+                account.id().toString(),
+                Map.of());
+    }
+
+    @Transactional
+    public void disableMfa(AuthenticatedPortalSession session, String password, String rawCode) {
+        PortalAccount account = store.findAccountById(session.account().id())
+                .orElseThrow(() -> new ApiException(
+                        HttpStatus.UNAUTHORIZED, "CC.SESSION_REQUIRED", "Authentication required"));
+        if (!account.mfaEnabled() || account.mfaTotpSecretEnc() == null) {
+            throw new ApiException(HttpStatus.CONFLICT, "CC.CONFLICT", "MFA is not enabled");
+        }
+        boolean passwordOk = password != null
+                && password.length() <= 200
+                && passwordEncoder.matches(password, account.passwordHash());
+        String code = rawCode == null ? "" : rawCode.trim();
+        boolean codeOk = code.matches("\\d{6}")
+                && Totp.verify(mfaCrypto.decrypt(account.mfaTotpSecretEnc()), code, Instant.now(), TOTP_WINDOW);
+        if (!passwordOk || !codeOk) {
+            audit.appendAlways(
+                    "CUSTOMER",
+                    account.id().toString(),
+                    "PORTAL_MFA_DISABLE_FAILED",
+                    "PORTAL_ACCOUNT",
+                    account.id().toString(),
+                    Map.of());
+            throw new ApiException(
+                    HttpStatus.FORBIDDEN, "CC.MFA_DISABLE_REFUSED", "Invalid password or authentication code");
+        }
+        if (store.disableMfa(account.id()) != 1) {
+            throw new ApiException(HttpStatus.CONFLICT, "CC.CONFLICT", "MFA is not enabled");
+        }
+        audit.append(
+                "CUSTOMER",
+                account.id().toString(),
+                "PORTAL_MFA_DISABLED",
+                "PORTAL_ACCOUNT",
+                account.id().toString(),
+                Map.of());
+    }
+
+    @Transactional
+    public List<PortalSessionView> listSessions(AuthenticatedPortalSession session) {
+        return store.listActiveSessions(session.account().id(), Instant.now(), 25).stream()
+                .map(row -> new PortalSessionView(
+                        row.id(),
+                        row.id().equals(session.row().id()),
+                        row.createdAt(),
+                        row.expiresAt(),
+                        row.ipAddress(),
+                        row.userAgent()))
+                .toList();
+    }
+
+    @Transactional
+    public boolean revokeSession(AuthenticatedPortalSession session, UUID targetSessionId) {
+        Instant now = Instant.now();
+        if (store.revokeSessionForAccount(session.account().id(), targetSessionId, now) != 1) {
+            throw new ApiException(HttpStatus.NOT_FOUND, "CC.NOT_FOUND", "Session not found");
+        }
+        audit.append(
+                "CUSTOMER",
+                session.account().id().toString(),
+                "PORTAL_SESSION_REVOKED",
+                "PORTAL_SESSION",
+                targetSessionId.toString(),
+                Map.of());
+        return session.row().id().equals(targetSessionId);
+    }
+
+    @Transactional
+    public int revokeOtherSessions(AuthenticatedPortalSession session) {
+        int revoked = store.revokeOtherSessions(session.account().id(), session.row().id(), Instant.now());
+        audit.append(
+                "CUSTOMER",
+                session.account().id().toString(),
+                "PORTAL_OTHER_SESSIONS_REVOKED",
+                "PORTAL_ACCOUNT",
+                session.account().id().toString(),
+                Map.of("revoked", Integer.toString(revoked)));
+        return revoked;
     }
 
     @Transactional
@@ -288,4 +483,21 @@ public class PortalAccountService {
             return row.expiresAt();
         }
     }
+
+    public record PortalLoginOutcome(
+            boolean mfaRequired, String mfaToken, long expiresInSeconds, PortalAuthResult session) {
+        static PortalLoginOutcome authenticated(PortalAuthResult session) {
+            return new PortalLoginOutcome(false, null, 0, session);
+        }
+    }
+
+    public record MfaSetupView(String secret, String otpauthUri) {}
+
+    public record PortalSessionView(
+            UUID id,
+            boolean current,
+            Instant createdAt,
+            Instant expiresAt,
+            String ipAddress,
+            String userAgent) {}
 }

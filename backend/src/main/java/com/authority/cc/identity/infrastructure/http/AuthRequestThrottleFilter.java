@@ -28,7 +28,9 @@ public class AuthRequestThrottleFilter extends OncePerRequestFilter {
     private static final String AUTH_PATH_PREFIX = "/control/v1/operator/auth/";
     private static final java.util.List<String> PUBLIC_AUTH_PATHS = java.util.List.of(
             "/control/v1/public/auth/login",
-            "/control/v1/public/auth/register");
+            "/control/v1/public/auth/register",
+            "/control/v1/public/auth/mfa/verify",
+            "/control/v1/oidc/token");
 
     private final IpRequestThrottle throttle;
     private final Duration window;

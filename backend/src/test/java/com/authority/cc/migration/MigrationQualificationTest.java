@@ -73,7 +73,10 @@ class MigrationQualificationTest {
                 "cc_portal_account",
                 "cc_portal_session",
                 "cc_portal_checkout",
-                "cc_portal_payment_event"
+                "cc_portal_payment_event",
+                "cc_oidc_client",
+                "cc_oidc_auth_code",
+                "cc_oidc_refresh_token"
             }) {
                 try (ResultSet rs = statement.executeQuery(
                         "SELECT count(*) FROM information_schema.tables WHERE table_name = '" + table + "'")) {
@@ -196,6 +199,25 @@ class MigrationQualificationTest {
                 assertEquals(16, rs.getInt(1), "V13 cc_slo_minute columns expected");
                 assertEquals(1, rs.getInt(2), "cc_slo_minute_bucket_idx expected (V13)");
                 assertEquals(1, rs.getInt(3), "cc_slo_minute_endpoint_check expected (V13)");
+            }
+            try (ResultSet rs = statement.executeQuery("""
+                    select
+                      (select count(*) from information_schema.columns
+                        where table_name = 'cc_portal_account'
+                          and column_name in ('mfa_totp_secret_enc', 'mfa_enabled', 'mfa_enabled_at')),
+                      (select is_nullable from information_schema.columns
+                        where table_name = 'cc_portal_account' and column_name = 'mfa_enabled'),
+                      (select count(*) from pg_constraint
+                        where conrelid = 'cc_oidc_client'::regclass
+                          and conname = 'cc_oidc_client_client_type_check'),
+                      (select count(*) from pg_indexes
+                        where tablename = 'cc_oidc_refresh_token' and indexname = 'cc_oidc_refresh_family_idx')
+                    """)) {
+                rs.next();
+                assertEquals(3, rs.getInt(1), "V15 cc_portal_account MFA columns expected");
+                assertEquals("NO", rs.getString(2), "mfa_enabled must be not null (V15)");
+                assertEquals(1, rs.getInt(3), "cc_oidc_client_client_type_check expected (V15)");
+                assertEquals(1, rs.getInt(4), "cc_oidc_refresh_family_idx expected (V15)");
             }
         }
         verifyLeastPrivilegeRoles();

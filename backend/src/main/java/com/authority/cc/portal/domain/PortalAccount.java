@@ -11,7 +11,10 @@ public record PortalAccount(
         String displayName,
         String status,
         Instant createdAt,
-        Instant lastLoginAt) {
+        Instant lastLoginAt,
+        String mfaTotpSecretEnc,
+        boolean mfaEnabled,
+        Instant mfaEnabledAt) {
 
     public static final String STATUS_ACTIVE = "ACTIVE";
     public static final String STATUS_DISABLED = "DISABLED";
