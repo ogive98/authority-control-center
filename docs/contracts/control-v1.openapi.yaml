@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: AUTHORITY PRO Control Center — Control API (draft Gate 1)
-  version: 0.15.0-draft
+  version: 0.16.0-draft
   description: >
     Contrat brouillon de la verticale pilote (gate 1). Endpoints agent et opérateur
     autour de la licence, des entitlements séparés, de l'enrôlement et du heartbeat.
@@ -34,6 +34,12 @@ info:
     console de support distant bornée par un abonnement actif et un consentement ALL
     temporaire (vues lecture seule auditées, commandes allowlistées signées, fin et
     révocation, refus journalisés) (migration V16).
+    L16 (CC-ADR-026) : démarrage automatique runtime — GET
+    /installations/current/bootstrap authentifié par la signature de requête de
+    l'installation, bundle signé Ed25519 liant installation, instance, client,
+    licence courante, entitlement courant, clé publique de signature et fenêtres
+    refreshAfter/offlineCacheUntil ; aucun schéma nouveau (calcul à la lecture,
+    audit RUNTIME_BOOTSTRAP_PULLED et refus RUNTIME_BOOTSTRAP_REFUSED).
     L9.2 (CC-ADR-018) : Marketplace — éditeurs (OFFICIAL/PARTNER), fiches
     (MODULE/EXTENSION/CONNECTOR/TEMPLATE/COMPONENT), versions semver avec revue de
     sécurité et certification, manifeste de version signé Ed25519 (clés optionnelles
@@ -195,6 +201,32 @@ paths:
           content:
             application/json:
               schema: { $ref: '#/components/schemas/CurrentEntitlementResponse' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+  /installations/current/bootstrap:
+    get:
+      summary: Bundle signé de démarrage automatique de l'installation
+      description: >
+        Authentifié par la signature de requête de l'installation. Retourne l'identité
+        de l'installation, de l'instance et du client, la licence et l'entitlement
+        courants, la clé publique de signature et un bundle signé Ed25519 liant ces
+        éléments par les hashs SHA-256 des payloads canoniques des documents servis.
+        Refus 403 : installation révoquée/inconnue, signature invalide ou horodatage
+        hors fenêtre, instance ou client inactif (CC.INSTANCE_INACTIVE,
+        CC.CUSTOMER_INACTIVE). Réponse Cache-Control no-store (CC-ADR-026).
+      operationId: getRuntimeBootstrap
+      security:
+        - installationSignature: []
+      responses:
+        '200':
+          description: Bundle de démarrage signé et documents courants
+          headers:
+            Cache-Control:
+              description: Toujours no-store
+              schema: { type: string }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/RuntimeBootstrapResponse' }
         '401': { $ref: '#/components/responses/Problem' }
         '403': { $ref: '#/components/responses/Problem' }
   /installations/telemetry:
@@ -4713,6 +4745,99 @@ components:
           oneOf:
             - { $ref: '#/components/schemas/SignedDocument' }
             - { type: 'null' }
+    RuntimeBootstrapResponse:
+      type: object
+      required: [serverTime, installation, instance, customer, license, entitlement, signing, bundle]
+      properties:
+        serverTime: { type: string, format: date-time }
+        installation: { $ref: '#/components/schemas/BootstrapInstallation' }
+        instance: { $ref: '#/components/schemas/BootstrapInstance' }
+        customer: { $ref: '#/components/schemas/BootstrapCustomer' }
+        license: { $ref: '#/components/schemas/BootstrapLicense' }
+        entitlement: { $ref: '#/components/schemas/BootstrapEntitlement' }
+        signing: { $ref: '#/components/schemas/KeyInfo' }
+        bundle:
+          type: object
+          required: [v, alg, keyId, payload, signature]
+          properties:
+            v: { type: integer, enum: [1] }
+            alg: { type: string, enum: [ed25519] }
+            keyId: { type: string }
+            payload: { $ref: '#/components/schemas/RuntimeBootstrapPayload' }
+            signature: { type: string }
+    BootstrapInstallation:
+      type: object
+      required: [id, instanceId, status, appVersion, platform, hostname, enrolledAt, lastSeenAt, lastHealth]
+      properties:
+        id: { type: string, format: uuid }
+        instanceId: { type: string, format: uuid }
+        status: { type: string, enum: [ACTIVE] }
+        appVersion: { type: string }
+        platform: { type: string }
+        hostname: { type: string, nullable: true }
+        enrolledAt: { type: string, format: date-time }
+        lastSeenAt: { type: string, format: date-time, nullable: true }
+        lastHealth: { type: string, nullable: true }
+    BootstrapInstance:
+      type: object
+      required: [id, customerId, tenantId, name, edition, environment, status]
+      properties:
+        id: { type: string, format: uuid }
+        customerId: { type: string, format: uuid }
+        tenantId: { type: string, format: uuid, nullable: true }
+        name: { type: string }
+        edition: { type: string }
+        environment: { type: string }
+        status: { type: string, enum: [ACTIVE] }
+    BootstrapCustomer:
+      type: object
+      required: [id, name]
+      properties:
+        id: { type: string, format: uuid }
+        name: { type: string }
+    BootstrapLicense:
+      type: object
+      required: [state, document]
+      properties:
+        state: { type: string, enum: [ACTIVE, GRACE, EXPIRED, REVOKED, NONE] }
+        document:
+          oneOf:
+            - { $ref: '#/components/schemas/SignedDocument' }
+            - { type: 'null' }
+    BootstrapEntitlement:
+      type: object
+      required: [state, assignmentId, document]
+      properties:
+        state: { type: string, enum: [ACTIVE, SCHEDULED, EXPIRED, REVOKED, NONE] }
+        assignmentId: { type: string, format: uuid, nullable: true }
+        document:
+          oneOf:
+            - { $ref: '#/components/schemas/SignedDocument' }
+            - { type: 'null' }
+    RuntimeBootstrapPayload:
+      type: object
+      required: [bundleVersion, issuer, installationId, instanceId, customerId, edition, environment, licenseState, entitlementState, issuedAt, refreshAfter, offlineCacheUntil]
+      properties:
+        bundleVersion: { type: integer, enum: [1] }
+        issuer: { type: string, enum: [authority-control-center] }
+        installationId: { type: string, format: uuid }
+        instanceId: { type: string, format: uuid }
+        customerId: { type: string, format: uuid }
+        edition: { type: string }
+        environment: { type: string }
+        licenseState: { type: string, enum: [ACTIVE, GRACE, EXPIRED, REVOKED, NONE] }
+        entitlementState: { type: string, enum: [ACTIVE, SCHEDULED, EXPIRED, REVOKED, NONE] }
+        licenseDocumentHash:
+          type: string
+          pattern: '^[0-9a-f]{64}$'
+          description: Présent uniquement si license.document est non nul (SHA-256 hex du payload canonique)
+        entitlementDocumentHash:
+          type: string
+          pattern: '^[0-9a-f]{64}$'
+          description: Présent uniquement si entitlement.document est non nul (SHA-256 hex du payload canonique)
+        issuedAt: { type: string, format: date-time }
+        refreshAfter: { type: string, format: date-time }
+        offlineCacheUntil: { type: string, format: date-time }
     Operation:
       type: object
       required: [id, operationType, targetType, targetId, requestedBy, requestedAt, riskLevel, approvalState, executionState, correlationId]

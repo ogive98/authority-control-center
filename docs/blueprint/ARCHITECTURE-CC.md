@@ -45,7 +45,7 @@ Un seul déployable Spring Boot, packages fermés par module (ArchUnit), layout 
 | `licensing` | Droit contractuel signé (émission, révocation, états, clés de signature) | `license`, `license_event`, `signing_key` | oui |
 | `entitlements` | Affectation séparée des capacités (modules, quotas, limites) | `entitlement_assignment`, `entitlement_limit` | oui (contrat) |
 | `operations` | Modèle d'opération administrative (états, approbation, idempotence, corrélation) | `operation`, `approval` | squelette |
-| `agent-gateway` | Surface `/control/v1` consommée par les agents (enrôlement, heartbeat, pulls) | — (contrats) | oui (passif) |
+| `agent-gateway` | Surface `/control/v1` consommée par les agents (enrôlement, heartbeat, pulls, bootstrap signé de démarrage L16) | — (contrats) | oui (passif) |
 | `registry`, `releases` | Gouvernance par contrat (déclaration agent fermée, qualification de cycle de vie, manifestes de release signés, pull agent) — sans exécution de déploiement distant | livré en L7 (CC-ADR-013) | livré |
 | `supervision` | Observabilité en lecture seule : états de connexion dérivés, activité commandes (débit, latence, taux d'échec, 7 jours), historique d'opérations, alertes calculées — aucune écriture, aucune table propre | vue dérivée (aucune entité) | livré en L8 (CC-ADR-014) |
 | `billing` | Facturation commerciale du Control Center : offres et tarifs, abonnements, factures (brouillon → émise → payée/annulée), encaissements manuels, tableau de bord MRR/ARR/encours — domaine autonome séparé du métier ERP (DEC-014), sans connecteur de paiement ni donnée comptable client | `billing_plan`, `billing_subscription`, `billing_invoice`, `billing_payment` | livré en L9.1 (CC-ADR-015, hors pilote) |
@@ -63,7 +63,7 @@ Un seul déployable Spring Boot, packages fermés par module (ArchUnit), layout 
 1. **Opérateur** : login mot de passe → défi MFA → session cookie (HttpOnly, SameSite=Lax, Secure en prod) + CSRF ; actions sensibles = step-up TOTP + raison ; toute mutation sensible crée une `operation` corrélée (`correlation_id`, `idempotency_key`) et un `audit_record`.
 2. **Émission** : opérateur → `license` (droit seul, document signé) ; affectation d'entitlements séparée.
 3. **Enrôlement** : opérateur génère un jeton à usage unique à durée limitée → l'agent de l'instance (connexion sortante) le présente avec sa clé/certificat → `installation` créée et liée à `managed_instance`.
-4. **Cœur** : l'agent envoie un heartbeat signé (version, santé, horloge) et pull la licence courante et ses entitlements ; l'instance vérifie la signature avec la clé publique.
+4. **Cœur** : l'agent envoie un heartbeat signé (version, santé, horloge) et pull la licence courante et ses entitlements ; au démarrage automatique (L16, CC-ADR-026), un seul appel signé `GET /control/v1/installations/current/bootstrap` retourne l'identité installation/instance/client, les droits courants et un bundle Ed25519 v1 à hashs canoniques, vérifié avec la clé publique de l'historique puis conservé en cache jusqu'à `offlineCacheUntil`.
 5. **Révocation** : opérateur révoque licence ou installation → l'agent reçoit un refus explicite (`403`, code stable) au prochain appel.
 6. **Audit** : chaque étape produit des `audit_record` reliés par `correlation_id`.
 
@@ -90,7 +90,7 @@ Un seul déployable Spring Boot, packages fermés par module (ArchUnit), layout 
 ## 5. Sécurité (résumé — détail `THREAT-MODEL.md`)
 
 - Opérateur : MFA TOTP obligatoire, clés de secours hachées argon2id à usage unique, sessions révocables à TTL court, step-up pour actions sensibles, CLI d'amorçage gardée, pas de compte par défaut (CC-ADR-005).
-- Agent : TLS + mTLS avec certificat par installation émis à l'enrôlement (CA du CC), requêtes signées, jeton d'enrôlement à usage unique, aucun shell, phase active seulement Gate 5 (CC-ADR-006).
+- Agent : TLS + mTLS avec certificat par installation émis à l'enrôlement (CA du CC), requêtes signées, jeton d'enrôlement à usage unique, aucun shell, phase active seulement Gate 5 (CC-ADR-006) ; le bootstrap de démarrage (L16, CC-ADR-026) est un `GET` signé sans secret distribué, signé par la clé active, avec refus explicites audités (instance/client inactif, installation révoquée) et vérification cliente obligatoire via `/keys/history`, anti-rejeu et échec fermé hors ligne.
 - API : validation stricte, RFC 9457, codes stables, contrôle d'accès serveur systématique, tests d'IDOR/BOLA, rate limiting, CSRF, en-têtes de sécurité, secrets jamais exposés.
 - Audit : append-only, corrélation, champs obligatoires (qui/quoi/quand/cible/pourquoi/résultat/approbateur/correlation_id/source/contexte de politique), preuve d'intégrité par chaînage + ancrage (à figer en L3.3).
 

@@ -73,6 +73,10 @@ cc:
   agent:
     command-default-ttl: ${CC_COMMAND_DEFAULT_TTL:PT10M}
     command-max-ttl: ${CC_COMMAND_MAX_TTL:PT1H}
+  runtime:
+    # fenêtre de rafraîchissement et durée de cache hors ligne du bundle de démarrage (L16, CC-ADR-026)
+    bootstrap-refresh-after: ${CC_RUNTIME_BOOTSTRAP_REFRESH_AFTER:PT15M}
+    bootstrap-offline-ttl: ${CC_RUNTIME_BOOTSTRAP_OFFLINE_TTL:PT24H}
   telemetry:
     stale-after: ${CC_TELEMETRY_STALE_AFTER:PT2M}
     offline-after: ${CC_TELEMETRY_OFFLINE_AFTER:PT5M}

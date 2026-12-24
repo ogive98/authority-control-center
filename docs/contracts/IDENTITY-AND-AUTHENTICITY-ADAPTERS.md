@@ -2,7 +2,8 @@
 
 Ce document décrit l'intégration commune à **toutes les éditions AUTHORITY** (PRO, legacy, desktop) pour :
 1. l'authentification des utilisateurs abonnés via le Control Center, fournisseur **OpenID Connect / OAuth 2.0** (Authorization Code + PKCE S256) ;
-2. la vérification de l'authenticité d'un document signé AUTHORITY (licence, assertion) avec **cache hors ligne signé** et période de grâce.
+2. la vérification de l'authenticité d'un document signé AUTHORITY (licence, assertion) avec **cache hors ligne signé** et période de grâce ;
+3. la connexion automatique de l'application à son ouverture (**démarrage runtime**, bootstrap signé de l'installation, CC-ADR-026).
 
 Aucun secret de signature n'est distribué aux clients : seule la clé publique (JWKS) est consommée.
 
@@ -121,3 +122,65 @@ Réponse :
 - Les clés de signature sont celles du Control Center (rotation CC-ADR-017) ; le JWKS et `/keys/history` conservent les clés retirées pour vérifier les anciens documents.
 - Journalisation : les échecs d'authentification OIDC ne renvoient jamais de secret ; les audits `OIDC_*`, `PORTAL_MFA_*`, `PORTAL_SESSION_*` sont corrélés.
 - Prérequis production (propriétaire) : domaine/TLS, `CC_OIDC_ISSUER`/`CC_PORTAL_PUBLIC_URL` publics, création des clients réels par édition, décision R-12 sur le coffre de secrets avant multi-opérateurs.
+
+## 7. Démarrage automatique runtime — bootstrap signé de l'installation (L16, CC-ADR-026)
+
+L'identité **machine** (installation) est distincte de l'identité **utilisateur** (§3). Au démarrage, l'application s'authentifie par sa clé Ed25519 d'installation et récupère un bundle signé unique liant identité, licence et modules.
+
+### Enrôlement (une seule fois par installation)
+
+1. L'application génère localement une paire Ed25519 ; la clé privée est stockée dans le coffre de l'OS (DPAPI/CNG ou TPM, Keychain, Secret Service, Credential Manager) et n'est **jamais** transmise ni journalisée.
+2. L'opérateur ou l'espace client émet un jeton à usage unique `CCENR-…` ; l'application appelle `POST ${issuer}/control/v1/installations/enroll` avec le jeton et sa clé publique SPKI base64 (`token`, `machineFingerprint`, `publicKey`, `appVersion`, `platform`, `hostname?`). La réponse contient `installationId`, `instanceId` et le client.
+
+### Requête de bootstrap
+
+`GET ${issuer}/control/v1/installations/current/bootstrap` avec les en-têtes signés :
+- `X-Installation-Id: <installationId>`
+- `X-Request-Timestamp: <epoch ms>`
+- `X-Request-Signature: base64(Ed25519(METHOD + "\n" + pathWithQuery + "\n" + timestampMs + "\n" + sha256hex(rawBody)))`
+
+Pour un `GET`, le corps est vide (`sha256hex("")`). La réponse est `Cache-Control: no-store`.
+
+```json
+{
+  "serverTime": "2026-12-24T10:00:00Z",
+  "installation": { "id": "…", "instanceId": "…", "status": "ACTIVE", "appVersion": "1.0.15", "platform": "WINDOWS", "hostname": "poste-01", "enrolledAt": "…", "lastSeenAt": "…", "lastHealth": "OK" },
+  "instance": { "id": "…", "customerId": "…", "tenantId": null, "name": "Production", "edition": "pro", "environment": "production", "status": "ACTIVE" },
+  "customer": { "id": "…", "name": "Client" },
+  "license": { "state": "ACTIVE", "document": { "v": 1, "alg": "ed25519", "keyId": "lic-…", "payload": { }, "signature": "…" } },
+  "entitlement": { "state": "ACTIVE", "assignmentId": "…", "document": { "v": 1, "alg": "ed25519", "keyId": "lic-…", "payload": { }, "signature": "…" } },
+  "signing": { "algorithm": "ed25519", "keyId": "lic-…", "publicKey": "<SPKI base64>" },
+  "bundle": {
+    "v": 1, "alg": "ed25519", "keyId": "lic-…",
+    "payload": {
+      "bundleVersion": 1, "issuer": "authority-control-center",
+      "installationId": "…", "instanceId": "…", "customerId": "…",
+      "edition": "pro", "environment": "production",
+      "licenseState": "ACTIVE", "entitlementState": "ACTIVE",
+      "licenseDocumentHash": "<sha256 hex>", "entitlementDocumentHash": "<sha256 hex>",
+      "issuedAt": "2026-12-24T10:00:00Z", "refreshAfter": "2026-12-24T10:15:00Z", "offlineCacheUntil": "2026-12-25T10:00:00Z"
+    },
+    "signature": "<base64url sans padding>"
+  }
+}
+```
+
+`licenseDocumentHash` / `entitlementDocumentHash` sont **absents** du payload lorsque le document correspondant est `null` (états `REVOKED`/`NONE`, entitlement non `ACTIVE`). Une affectation révoquée donne `entitlement: {state:"NONE", assignmentId:null, document:null}`.
+
+### Politique cliente obligatoire
+
+1. **Clé de confiance** : récupérer `/control/v1/keys/history` et retrouver la clé `bundle.keyId` (statut `ACTIVE` ou `RETIRED`). Ne jamais faire confiance à `signing.publicKey` sans l'avoir corrélé à cet historique (ou à une copie de confiance) ; `signing.keyId` doit être égal à `bundle.keyId`.
+2. **Signature** : vérifier Ed25519 sur le JSON canonique du `payload` (clés triées, UTF-8, sans espaces) ; contrôler `v=1`, `alg=ed25519`, `issuer=authority-control-center`, `bundleVersion=1`.
+3. **Liaison** : `installationId`, `instanceId`, `customerId`, `edition` et `environment` doivent correspondre aux identifiants locaux de l'installation ; sinon refuser.
+4. **Fraîcheur et anti-rejeu** : refuser si `now > offlineCacheUntil` ou si `issuedAt` est antérieur ou égal au `issuedAt` du dernier bundle accepté. Rafraîchir en ligne à partir de `refreshAfter` (défaut 15 min) et au plus tard avant `offlineCacheUntil` (défaut 24 h).
+5. **Documents** : vérifier la signature de `license.document` et `entitlement.document` (clé du `keyId` du document via `/keys/history`), recalculer le SHA-256 hex du JSON canonique de leur `payload` et exiger l'égalité avec `licenseDocumentHash` / `entitlementDocumentHash` lorsqu'ils sont présents. Refuser tout document non signé ou incohérent.
+6. **Cache atomique** : n'écrire le bundle et les documents vérifiés qu'après tous les contrôles (fichier temporaire + remplacement atomique). Ne jamais persister la clé privée ni un secret.
+7. **Droits applicables** : utiliser `license.state` (`ACTIVE|GRACE|EXPIRED|REVOKED|NONE`) et `entitlement.state` + modules ; un état non servi ou un document absent ne donne aucun droit. En hors ligne, l'usage reste borné par `offlineCacheUntil`, l'échéance de licence et `graceDays`, et l'échéance de l'entitlement.
+8. **Échec fermé** : au-delà de `offlineCacheUntil` ou sans bundle vérifié, bloquer ou restreindre l'accès métier et tenter un bootstrap en ligne. Installation révoquée (`403 CC.INSTALLATION_REVOKED`), instance inactive (`CC.INSTANCE_INACTIVE`) ou client inactif (`CC.CUSTOMER_INACTIVE`) : purge du cache et sortie propre ; toute levée exige une action opérateur (ou un nouvel enrôlement si l'installation est révoquée).
+
+### Configuration et exploitation
+
+- Variables CC : `CC_RUNTIME_BOOTSTRAP_REFRESH_AFTER` (défaut `PT15M`), `CC_RUNTIME_BOOTSTRAP_OFFLINE_TTL` (défaut `PT24H`) ; `refreshAfter` est toujours plafonné par `offlineCacheUntil`.
+- Audits : `RUNTIME_BOOTSTRAP_PULLED` (succès, métadonnées `licenseState`, `entitlementState`, `edition`, `keyId`, `offlineCacheUntil`) et `RUNTIME_BOOTSTRAP_REFUSED` (raison `INSTANCE_INACTIVE|CUSTOMER_INACTIVE`) ; les refus d'authentification de l'installation restent tracés par les contrôles agent existants (`INSTALLATION_AUTH_REJECTED`).
+- Rotation de clé : un bundle émis avant rotation reste vérifiable avec l'ancienne clé `RETIRED` de `/keys/history` ; les nouveaux bundles utilisent la clé `ACTIVE`.
+- Prérequis production (propriétaire) : domaine/TLS, sauvegarde des clés de signature, politique de conservation des audits ; la protection de la clé privée et l'implémentation du client restent à la charge de chaque édition.

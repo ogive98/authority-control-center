@@ -65,6 +65,7 @@ public class SecurityConfig {
                                 "/control/v1/keys/history",
                                 "/control/v1/installations/current/license",
                                 "/control/v1/installations/current/entitlements",
+                                "/control/v1/installations/current/bootstrap",
                                 "/control/v1/installations/current/commands",
                                 "/control/v1/installations/current/release",
                                 "/control/v1/installations/current/marketplace")
