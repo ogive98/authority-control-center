@@ -5,6 +5,10 @@ import { Router, RouterLink } from '@angular/router';
 import { catchError, forkJoin, of } from 'rxjs';
 import {
   ControlApi,
+  RemoteCommandView,
+  RemoteSessionDetail,
+  RemoteSessionView,
+  RemoteView,
   SupportArticle,
   SupportCustomerHistory,
   SupportDiagnostics,
@@ -87,6 +91,20 @@ interface ActionForm extends CommonForm {
   endedAt: string;
 }
 
+interface RemoteOpenForm extends CommonForm {
+  consentId: string;
+}
+
+interface RemoteCommandForm extends CommonForm {
+  installationId: string;
+  commandType: string;
+}
+
+interface RemoteActionForm extends CommonForm {
+  sessionId: string;
+  kind: 'end' | 'revoke';
+}
+
 type ActionKind = 'consent-revoke' | 'intervention-complete' | 'intervention-cancel' | 'article-publish' | 'article-withdraw';
 
 interface ActionTarget {
@@ -102,6 +120,8 @@ const STATUSES = ['OPEN', 'IN_PROGRESS', 'WAITING_CUSTOMER', 'RESOLVED', 'CLOSED
 const SCOPES = ['TELEMETRY', 'REGISTRY', 'ALL'];
 const KINDS = ['REMOTE_SESSION', 'ON_SITE', 'GUIDANCE', 'CONFIGURATION'];
 const AUDIENCES = ['INTERNAL', 'CUSTOMER'];
+const REMOTE_VIEW_KINDS = ['TELEMETRY', 'REGISTRY', 'COMMANDS', 'LICENSE'];
+const REMOTE_COMMANDS = ['HEALTH_CHECK', 'SYNC_NOW', 'COLLECT_TELEMETRY'];
 const EMPTY_TICKET: TicketForm = {
   customerId: '',
   instanceId: '',
@@ -113,6 +133,13 @@ const EMPTY_TICKET: TicketForm = {
   stepUp: '',
 };
 const EMPTY_ACTION: ActionForm = { reason: '', stepUp: '', report: '', endedAt: '' };
+const EMPTY_REMOTE_OPEN: RemoteOpenForm = { consentId: '', reason: '', stepUp: '' };
+const EMPTY_REMOTE_COMMAND: RemoteCommandForm = {
+  installationId: '',
+  commandType: 'HEALTH_CHECK',
+  reason: '',
+  stepUp: '',
+};
 
 function toLocalInput(date: Date): string {
   const pad = (n: number) => String(n).padStart(2, '0');
@@ -544,6 +571,150 @@ function defaultConsentUntil(): string {
           </div>
         }
 
+        <h3>Console de support distant (L15)</h3>
+        <p class="hint">
+          Session distante liée à un abonnement actif et à un consentement de diagnostic actif de périmètre <span class="mono">ALL</span>,
+          limitée dans le temps et révocable à tout moment (la révocation du consentement clôt immédiatement les sessions).
+          Lectures auditées ; commandes limitées à la liste blanche signée (HEALTH_CHECK, SYNC_NOW, COLLECT_TELEMETRY).
+        </p>
+        <form class="ops-form" (ngSubmit)="openRemoteSession()">
+          <div class="field span2">
+            <label for="rs-consent">Consentement actif (périmètre ALL) *</label>
+            <select id="rs-consent" name="rsConsent" [ngModel]="remoteOpenForm().consentId" (ngModelChange)="patchRemoteOpen('consentId', $event)">
+              <option value="">— Choisir un consentement —</option>
+              @for (c of d.consents; track c.id) {
+                <option [value]="c.id">{{ c.scope }} · {{ c.instanceName || c.instanceId }} · {{ c.status }}{{ c.active ? ' (actif)' : '' }}</option>
+              }
+            </select>
+          </div>
+          <div class="field span2">
+            <label for="rs-reason">Motif * (8 caractères min.)</label>
+            <input id="rs-reason" name="rsReason" maxlength="500" [ngModel]="remoteOpenForm().reason" (ngModelChange)="patchRemoteOpen('reason', $event)" />
+          </div>
+          <div class="field">
+            <label for="rs-stepup">Code TOTP *</label>
+            <input id="rs-stepup" name="rsStepUp" inputmode="numeric" maxlength="6" autocomplete="one-time-code" [ngModel]="remoteOpenForm().stepUp" (ngModelChange)="patchRemoteOpen('stepUp', $event)" />
+          </div>
+          <div class="form-actions">
+            <button class="btn small" type="submit" [disabled]="busy()">Ouvrir la session distante (L2)</button>
+          </div>
+        </form>
+
+        <div class="table-wrap">
+          <table class="ops-table">
+            <thead><tr><th>Session</th><th>Instance</th><th>Abonnement</th><th>Statut</th><th>Ouverte / Expiration</th><th>Motif</th><th>Actions</th></tr></thead>
+            <tbody>
+              @for (s of remoteSessions(); track s.id) {
+                <tr [class.selected]="remoteDetail()?.session?.id === s.id">
+                  <td class="small mono">{{ shortId(s.id) }}</td>
+                  <td class="small">{{ s.instanceName }}</td>
+                  <td class="small">{{ s.planName }} ({{ s.planCode }})</td>
+                  <td>
+                    <span [class]="s.active ? 'badge ok' : s.status === 'REVOKED' ? 'badge danger' : 'badge'">{{ s.status }}{{ s.active ? ' (active)' : '' }}</span>
+                    @if (s.endedReason) { <div class="small">{{ s.endedReason }}</div> }
+                  </td>
+                  <td class="small">{{ fmtDateTime(s.openedAt) }} → {{ fmtDateTime(s.expiresAt) }}</td>
+                  <td class="small">{{ s.reason }}</td>
+                  <td class="actions">
+                    <button class="btn ghost small" type="button" (click)="loadRemoteSession(s.id)">Détail</button>
+                    @if (s.active) {
+                      <button class="btn small" type="button" (click)="pickRemoteAction('end', s.id)">Terminer</button>
+                      <button class="btn danger small" type="button" (click)="pickRemoteAction('revoke', s.id)">Révoquer</button>
+                    }
+                  </td>
+                </tr>
+              } @empty {
+                <tr><td colspan="7" class="small">Aucune session distante pour ce ticket.</td></tr>
+              }
+            </tbody>
+          </table>
+        </div>
+
+        @if (remoteAction(); as ra) {
+          <form class="ops-form" (ngSubmit)="submitRemoteAction()">
+            <div class="field span2">
+              <label for="ra-reason">{{ ra.kind === 'end' ? 'Motif de fin' : 'Motif de révocation' }} * (8 caractères min.)</label>
+              <input id="ra-reason" name="raReason" maxlength="500" [ngModel]="remoteActionForm().reason" (ngModelChange)="patchRemoteAction('reason', $event)" />
+            </div>
+            <div class="field">
+              <label for="ra-stepup">Code TOTP *</label>
+              <input id="ra-stepup" name="raStepUp" inputmode="numeric" maxlength="6" autocomplete="one-time-code" [ngModel]="remoteActionForm().stepUp" (ngModelChange)="patchRemoteAction('stepUp', $event)" />
+            </div>
+            <div class="form-actions">
+              <button [class]="ra.kind === 'end' ? 'btn small' : 'btn danger small'" type="submit" [disabled]="busy()">
+                {{ ra.kind === 'end' ? 'Terminer la session' : 'Révoquer la session' }}
+              </button>
+              <button class="btn ghost small" type="button" (click)="remoteAction.set(null)">Annuler</button>
+            </div>
+          </form>
+        }
+
+        @if (remoteDetail(); as rd) {
+          <div class="alert">
+            <strong>Session {{ shortId(rd.session.id) }} — {{ rd.session.status }} — expire le {{ fmtDateTime(rd.session.expiresAt) }}</strong>
+            @if (rd.session.active) {
+              <div class="chips">
+                @for (k of remoteViewKinds; track k) {
+                  <button class="btn ghost small" type="button" (click)="loadRemoteView(k)" [disabled]="busy()">Vue {{ k }}</button>
+                }
+              </div>
+              <form class="ops-form" (ngSubmit)="requestRemoteCommand()">
+                <div class="field">
+                  <label for="rc-install">Installation (UUID) *</label>
+                  <input id="rc-install" name="rcInstall" class="mono" maxlength="36" [ngModel]="remoteCommandForm().installationId" (ngModelChange)="patchRemoteCommand('installationId', $event)" />
+                </div>
+                <div class="field">
+                  <label for="rc-type">Commande *</label>
+                  <select id="rc-type" name="rcType" [ngModel]="remoteCommandForm().commandType" (ngModelChange)="patchRemoteCommand('commandType', $event)">
+                    @for (cmd of remoteCommands; track cmd) { <option [value]="cmd">{{ cmd }}</option> }
+                  </select>
+                </div>
+                <div class="field span2">
+                  <label for="rc-reason">Motif * (8 caractères min.)</label>
+                  <input id="rc-reason" name="rcReason" maxlength="500" [ngModel]="remoteCommandForm().reason" (ngModelChange)="patchRemoteCommand('reason', $event)" />
+                </div>
+                <div class="field">
+                  <label for="rc-stepup">Code TOTP *</label>
+                  <input id="rc-stepup" name="rcStepUp" inputmode="numeric" maxlength="6" autocomplete="one-time-code" [ngModel]="remoteCommandForm().stepUp" (ngModelChange)="patchRemoteCommand('stepUp', $event)" />
+                </div>
+                <div class="form-actions">
+                  <button class="btn small" type="submit" [disabled]="busy()">Demander la commande (L2)</button>
+                </div>
+              </form>
+            }
+            @if (remoteCommandResult(); as rc) {
+              <p class="small">
+                Commande <span class="mono">{{ rc.commandId }}</span> ({{ rc.commandType }}) émise — statut {{ rc.status }}.
+              </p>
+            }
+            @if (remoteView(); as rv) {
+              <details open>
+                <summary>Vue {{ rv.kind }} générée le {{ fmtDateTime(rv.generatedAt) }}</summary>
+                <pre class="mono doc">{{ rv.data | json }}</pre>
+              </details>
+            }
+            <h3>Actions de la session ({{ rd.actions.length }})</h3>
+            <div class="table-wrap">
+              <table class="ops-table">
+                <thead><tr><th>Date</th><th>Action</th><th>Résultat</th><th>Commande / Refus</th><th>Acteur</th></tr></thead>
+                <tbody>
+                  @for (a of rd.actions; track a.id) {
+                    <tr>
+                      <td class="small">{{ fmtDateTime(a.occurredAt) }}</td>
+                      <td><span class="badge">{{ a.actionType }}</span></td>
+                      <td><span [class]="a.outcome === 'ALLOWED' ? 'badge ok' : 'badge danger'">{{ a.outcome }}</span></td>
+                      <td class="small mono">{{ a.commandId || a.denialCode || '—' }}</td>
+                      <td class="small mono">{{ shortId(a.actorId) }}</td>
+                    </tr>
+                  } @empty {
+                    <tr><td colspan="5" class="small">Aucune action enregistrée.</td></tr>
+                  }
+                </tbody>
+              </table>
+            </div>
+          </div>
+        }
+
         <h3>Interventions ({{ d.interventions.length }})</h3>
         <form class="ops-form" (ngSubmit)="createIntervention()">
           <div class="field">
@@ -791,6 +962,16 @@ export class SupportPage {
   readonly history = signal<SupportCustomerHistory | null>(null);
   readonly historyCustomerId = signal('');
   readonly actionTarget = signal<ActionTarget | null>(null);
+  readonly remoteSessions = signal<RemoteSessionView[]>([]);
+  readonly remoteDetail = signal<RemoteSessionDetail | null>(null);
+  readonly remoteView = signal<RemoteView | null>(null);
+  readonly remoteCommandResult = signal<RemoteCommandView | null>(null);
+  readonly remoteAction = signal<{ kind: 'end' | 'revoke'; sessionId: string } | null>(null);
+  readonly remoteViewKinds = REMOTE_VIEW_KINDS;
+  readonly remoteCommands = REMOTE_COMMANDS;
+  readonly remoteOpenForm = signal<RemoteOpenForm>({ ...EMPTY_REMOTE_OPEN });
+  readonly remoteCommandForm = signal<RemoteCommandForm>({ ...EMPTY_REMOTE_COMMAND });
+  readonly remoteActionForm = signal<RemoteActionForm>({ sessionId: '', kind: 'end', reason: '', stepUp: '' });
 
   readonly ticketForm = signal<TicketForm>({ ...EMPTY_TICKET });
   readonly filterForm = signal<FilterForm>({ status: '', priority: '', incidentsOnly: false });
@@ -960,6 +1141,18 @@ export class SupportPage {
 
   patchAction<K extends keyof ActionForm>(key: K, value: ActionForm[K]): void {
     this.actionForm.update((f) => ({ ...f, [key]: value }));
+  }
+
+  patchRemoteOpen<K extends keyof RemoteOpenForm>(key: K, value: RemoteOpenForm[K]): void {
+    this.remoteOpenForm.update((f) => ({ ...f, [key]: value }));
+  }
+
+  patchRemoteCommand<K extends keyof RemoteCommandForm>(key: K, value: RemoteCommandForm[K]): void {
+    this.remoteCommandForm.update((f) => ({ ...f, [key]: value }));
+  }
+
+  patchRemoteAction<K extends keyof RemoteActionForm>(key: K, value: RemoteActionForm[K]): void {
+    this.remoteActionForm.update((f) => ({ ...f, [key]: value }));
   }
 
   // ---- Tickets ----
@@ -1167,6 +1360,14 @@ export class SupportPage {
     this.actionTarget.set(null);
     this.consentForm.update((f) => ({ ...f, instanceId: d.ticket.instanceId || f.instanceId }));
     this.interventionForm.update((f) => ({ ...f, instanceId: d.ticket.instanceId || f.instanceId }));
+    const activeAll = d.consents.find((c) => c.active && c.scope === 'ALL');
+    this.remoteOpenForm.set({ ...EMPTY_REMOTE_OPEN, consentId: activeAll ? activeAll.id : '' });
+    this.remoteCommandForm.set({ ...EMPTY_REMOTE_COMMAND });
+    this.remoteAction.set(null);
+    this.remoteDetail.set(null);
+    this.remoteView.set(null);
+    this.remoteCommandResult.set(null);
+    this.loadRemoteSessions(d.ticket.id);
   }
 
   // ---- Diagnostic et interventions ----
@@ -1275,6 +1476,190 @@ export class SupportPage {
           this.fail(err);
         },
       });
+  }
+
+  // ---- Console de support distant ----
+
+  loadRemoteSessions(ticketId: string): void {
+    this.api.listRemoteSessions(ticketId).subscribe({
+      next: (page) => this.remoteSessions.set(page.items),
+      error: (err) => this.fail(err),
+    });
+  }
+
+  openRemoteSession(): void {
+    const d = this.selected();
+    const f = this.remoteOpenForm();
+    if (!d || this.busy()) {
+      return;
+    }
+    if (!/^[0-9a-fA-F-]{36}$/.test(f.consentId.trim())) {
+      this.error.set('Sélectionnez un consentement de diagnostic actif.');
+      return;
+    }
+    if (!this.validCommon(f.reason, f.stepUp)) {
+      return;
+    }
+    this.busy.set(true);
+    this.error.set('');
+    this.info.set('');
+    this.api.openRemoteSession(
+      d.ticket.id,
+      { consentId: f.consentId.trim(), reason: f.reason.trim() },
+      f.stepUp.trim(),
+      newIdempotencyKey(),
+    ).subscribe({
+      next: (detail) => {
+        this.busy.set(false);
+        this.remoteDetail.set(detail);
+        this.remoteView.set(null);
+        this.remoteCommandResult.set(null);
+        this.remoteOpenForm.update((v) => ({ ...v, reason: '', stepUp: '' }));
+        this.done('Session distante ouverte jusqu’à ' + fmtDateTime(detail.session.expiresAt) + '.');
+        this.refreshSelected(d.ticket.id);
+        this.loadRemoteSessions(d.ticket.id);
+      },
+      error: (err) => {
+        this.busy.set(false);
+        this.fail(err);
+      },
+    });
+  }
+
+  loadRemoteSession(id: string): void {
+    this.error.set('');
+    this.api.getRemoteSession(id).subscribe({
+      next: (detail) => {
+        this.remoteDetail.set(detail);
+        this.remoteView.set(null);
+        this.remoteCommandResult.set(null);
+      },
+      error: (err) => this.fail(err),
+    });
+  }
+
+  loadRemoteView(kind: string): void {
+    const detail = this.remoteDetail();
+    if (!detail || this.busy()) {
+      return;
+    }
+    this.busy.set(true);
+    this.error.set('');
+    this.api.getRemoteView(detail.session.id, kind).subscribe({
+      next: (view) => {
+        this.busy.set(false);
+        this.remoteView.set(view);
+        this.api.getRemoteSession(detail.session.id).subscribe({
+          next: (fresh) => this.remoteDetail.set(fresh),
+          error: (err) => this.fail(err),
+        });
+      },
+      error: (err) => {
+        this.busy.set(false);
+        this.fail(err);
+      },
+    });
+  }
+
+  requestRemoteCommand(): void {
+    const detail = this.remoteDetail();
+    const f = this.remoteCommandForm();
+    if (!detail || !detail.session.active || this.busy()) {
+      return;
+    }
+    if (!/^[0-9a-fA-F-]{36}$/.test(f.installationId.trim())) {
+      this.error.set('Renseignez l’identifiant UUID de l’installation cible.');
+      return;
+    }
+    if (!this.validCommon(f.reason, f.stepUp)) {
+      return;
+    }
+    const parameters: Record<string, unknown> =
+      f.commandType === 'SYNC_NOW'
+        ? { scope: 'ALL' }
+        : f.commandType === 'COLLECT_TELEMETRY'
+          ? { includeMetrics: true }
+          : {};
+    this.busy.set(true);
+    this.error.set('');
+    this.info.set('');
+    this.api.requestRemoteCommand(
+      detail.session.id,
+      {
+        installationId: f.installationId.trim(),
+        commandType: f.commandType,
+        parameters,
+        reason: f.reason.trim(),
+      },
+      f.stepUp.trim(),
+      newIdempotencyKey(),
+    ).subscribe({
+      next: (result) => {
+        this.busy.set(false);
+        this.remoteCommandResult.set(result);
+        this.remoteCommandForm.update((v) => ({ ...v, reason: '', stepUp: '' }));
+        this.done('Commande ' + result.commandType + ' émise (' + result.commandId + ').');
+        this.api.getRemoteSession(detail.session.id).subscribe({
+          next: (fresh) => this.remoteDetail.set(fresh),
+          error: (err) => this.fail(err),
+        });
+      },
+      error: (err) => {
+        this.busy.set(false);
+        this.fail(err);
+      },
+    });
+  }
+
+  pickRemoteAction(kind: 'end' | 'revoke', sessionId: string): void {
+    this.remoteAction.set({ kind, sessionId });
+    this.remoteActionForm.set({ sessionId, kind, reason: '', stepUp: '' });
+    this.error.set('');
+  }
+
+  submitRemoteAction(): void {
+    const ra = this.remoteAction();
+    const f = this.remoteActionForm();
+    if (!ra || this.busy()) {
+      return;
+    }
+    if (!this.validCommon(f.reason, f.stepUp)) {
+      return;
+    }
+    this.busy.set(true);
+    this.error.set('');
+    this.info.set('');
+    const request = ra.kind === 'end'
+      ? this.api.endRemoteSession(ra.sessionId, f.reason.trim(), f.stepUp.trim(), newIdempotencyKey())
+      : this.api.revokeRemoteSession(ra.sessionId, f.reason.trim(), f.stepUp.trim(), newIdempotencyKey());
+    request.subscribe({
+      next: (detail) => {
+        this.busy.set(false);
+        this.remoteAction.set(null);
+        this.remoteDetail.set(detail);
+        this.remoteView.set(null);
+        this.done(ra.kind === 'end' ? 'Session distante terminée.' : 'Session distante révoquée.');
+        this.refreshSelected(detail.session.ticketId);
+        this.loadRemoteSessions(detail.session.ticketId);
+      },
+      error: (err) => {
+        this.busy.set(false);
+        this.fail(err);
+      },
+    });
+  }
+
+  private refreshSelected(ticketId: string): void {
+    this.api.getSupportTicket(ticketId).subscribe({
+      next: (d) => {
+        this.selected.set(d);
+        const activeAll = d.consents.find((c) => c.active && c.scope === 'ALL');
+        if (!this.remoteOpenForm().consentId && activeAll) {
+          this.remoteOpenForm.update((f) => ({ ...f, consentId: activeAll.id }));
+        }
+      },
+      error: (err) => this.fail(err),
+    });
   }
 
   // ---- Documentation ----

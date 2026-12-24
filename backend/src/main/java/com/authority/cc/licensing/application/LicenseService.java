@@ -284,6 +284,10 @@ public class LicenseService {
                 .toList();
     }
 
+    public Optional<License> latestForInstance(UUID instanceId) {
+        return store.findLatestByInstance(instanceId);
+    }
+
     public CurrentLicense currentForInstance(UUID instanceId) {
         Optional<License> latest = store.findLatestByInstance(instanceId);
         Instant now = Instant.now();

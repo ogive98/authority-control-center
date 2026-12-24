@@ -76,7 +76,10 @@ class MigrationQualificationTest {
                 "cc_portal_payment_event",
                 "cc_oidc_client",
                 "cc_oidc_auth_code",
-                "cc_oidc_refresh_token"
+                "cc_oidc_refresh_token",
+                "cc_alert_delivery",
+                "cc_support_remote_session",
+                "cc_support_remote_action"
             }) {
                 try (ResultSet rs = statement.executeQuery(
                         "SELECT count(*) FROM information_schema.tables WHERE table_name = '" + table + "'")) {
@@ -218,6 +221,28 @@ class MigrationQualificationTest {
                 assertEquals("NO", rs.getString(2), "mfa_enabled must be not null (V15)");
                 assertEquals(1, rs.getInt(3), "cc_oidc_client_client_type_check expected (V15)");
                 assertEquals(1, rs.getInt(4), "cc_oidc_refresh_family_idx expected (V15)");
+            }
+            try (ResultSet rs = statement.executeQuery("""
+                    select
+                      (select count(*) from information_schema.columns
+                        where table_name = 'cc_support_remote_session'
+                          and column_name in ('subscription_id', 'consent_id', 'status', 'reason', 'opened_at',
+                            'opened_by', 'expires_at', 'ended_at', 'ended_by', 'ended_reason')),
+                      (select count(*) from pg_indexes
+                        where tablename = 'cc_support_remote_action'
+                          and indexname = 'cc_support_remote_action_idem_idx'),
+                      (select pg_get_constraintdef(oid) from pg_constraint
+                        where conrelid = 'cc_support_ticket_event'::regclass
+                          and conname = 'cc_support_ticket_event_event_type_check')
+                    """)) {
+                rs.next();
+                assertEquals(10, rs.getInt(1), "V16 cc_support_remote_session columns expected");
+                assertEquals(1, rs.getInt(2), "cc_support_remote_action_idem_idx expected (V16)");
+                String definition = rs.getString(3);
+                assertTrue(
+                        definition != null && definition.contains("'REMOTE_SESSION_OPENED'")
+                                && definition.contains("'REMOTE_COMMAND_REQUESTED'"),
+                        "ticket event check must include remote support event types (V16): " + definition);
             }
         }
         verifyLeastPrivilegeRoles();

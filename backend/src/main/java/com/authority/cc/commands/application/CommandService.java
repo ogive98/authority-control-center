@@ -86,7 +86,7 @@ public class CommandService {
         this.maxTtl = maxTtl;
     }
 
-    @Transactional
+    @Transactional(noRollbackFor = ApiException.class)
     public Command issue(
             OperatorPrincipal principal,
             UUID installationId,

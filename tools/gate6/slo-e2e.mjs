@@ -64,9 +64,9 @@ try {
   server = await startBackend({ env, label: 'backend SLO' });
   const base = server.baseUrl;
 
-  await t.run('migrations V1–V15 (V14 cc_slo_minute)', async () => {
+  await t.run('migrations V1–V16 (V14 cc_slo_minute)', async () => {
     const versions = psql(database, 'select string_agg(version, \',\' order by installed_rank) from flyway_schema_history where success');
-    t.check('migrations V1 à V15 appliquées', versions === '1,2,3,4,5,6,7,8,9,10,11,12,13,14,15', versions);
+    t.check('migrations V1 à V16 appliquées', versions === '1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16', versions);
   });
 
   await t.run('accès et validation de l’API SLO', async () => {

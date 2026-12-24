@@ -41,6 +41,8 @@ public class SecurityConfig {
                         .permitAll()
                         .requestMatchers(HttpMethod.GET, "/control/v1/health")
                         .permitAll()
+                        .requestMatchers(HttpMethod.GET, "/control/v1/metrics/prometheus")
+                        .permitAll()
                         .requestMatchers("/actuator/health", "/actuator/health/**", "/actuator/info")
                         .permitAll()
                         .requestMatchers(

@@ -1739,6 +1739,73 @@ export class ControlApi {
   withdrawSupportArticle(id: string, reason: string, stepUp: string, idempotencyKey: string): Observable<SupportArticle> {
     return this.post<SupportArticle>(`/support/articles/${id}/withdraw`, { reason }, { stepUp, idempotencyKey });
   }
+
+  getAlertChannels(): Observable<AlertChannelsView> {
+    return this.get<AlertChannelsView>('/alerts/channels');
+  }
+
+  listAlertDeliveries(limit = 50): Observable<AlertDeliveriesView> {
+    return this.get<AlertDeliveriesView>('/alerts/deliveries', { limit });
+  }
+
+  sendAlertTest(reason: string, stepUp: string, idempotencyKey: string): Observable<AlertDeliveryView> {
+    return this.post<AlertDeliveryView>('/alerts/test', { reason }, { stepUp, idempotencyKey });
+  }
+
+  openRemoteSession(
+    ticketId: string,
+    body: { consentId: string; reason: string },
+    stepUp: string,
+    idempotencyKey: string,
+  ): Observable<RemoteSessionDetail> {
+    return this.post<RemoteSessionDetail>(`/support/tickets/${ticketId}/remote-sessions`, body, {
+      stepUp,
+      idempotencyKey,
+    });
+  }
+
+  listRemoteSessions(ticketId: string): Observable<RemoteSessionList> {
+    return this.get<RemoteSessionList>(`/support/tickets/${ticketId}/remote-sessions`);
+  }
+
+  getRemoteSession(id: string): Observable<RemoteSessionDetail> {
+    return this.get<RemoteSessionDetail>(`/support/remote-sessions/${id}`);
+  }
+
+  getRemoteView(id: string, kind: string): Observable<RemoteView> {
+    return this.get<RemoteView>(`/support/remote-sessions/${id}/views/${encodeURIComponent(kind)}`);
+  }
+
+  requestRemoteCommand(
+    id: string,
+    body: {
+      installationId: string;
+      commandType: string;
+      parameters?: Record<string, unknown>;
+      expiresAt?: string | null;
+      reason: string;
+    },
+    stepUp: string,
+    idempotencyKey: string,
+  ): Observable<RemoteCommandView> {
+    return this.post<RemoteCommandView>(`/support/remote-sessions/${id}/commands`, body, { stepUp, idempotencyKey });
+  }
+
+  endRemoteSession(id: string, reason: string, stepUp: string, idempotencyKey: string): Observable<RemoteSessionDetail> {
+    return this.post<RemoteSessionDetail>(`/support/remote-sessions/${id}/end`, { reason }, { stepUp, idempotencyKey });
+  }
+
+  revokeRemoteSession(
+    id: string,
+    reason: string,
+    stepUp: string,
+    idempotencyKey: string,
+  ): Observable<RemoteSessionDetail> {
+    return this.post<RemoteSessionDetail>(`/support/remote-sessions/${id}/revoke`, { reason }, {
+      stepUp,
+      idempotencyKey,
+    });
+  }
 }
 
 export function newIdempotencyKey(): string {
@@ -2027,4 +2094,100 @@ export interface SupportCustomerHistory {
   recentTickets: SupportTicket[];
   recentInterventions: SupportIntervention[];
   publishedArticles: SupportArticle[];
+}
+
+export interface AlertChannelView {
+  key: string;
+  configured: boolean;
+  detail: string;
+}
+
+export interface AlertChannelsView {
+  channels: AlertChannelView[];
+  repeatIntervalSeconds: number;
+  retryDelaySeconds: number;
+  maxAttempts: number;
+  generatedAt: string;
+}
+
+export interface AlertDeliveryView {
+  id: string;
+  channel: string;
+  alertCode: string;
+  severity: string;
+  dedupeKey: string;
+  attempt: number;
+  status: string;
+  httpStatus?: number | null;
+  error?: string | null;
+  durationMs: number;
+  createdAt: string;
+}
+
+export interface AlertDeliveriesView {
+  items: AlertDeliveryView[];
+}
+
+export interface RemoteSessionView {
+  id: string;
+  ticketId: string;
+  ticketNumber: string;
+  customerId: string;
+  instanceId: string;
+  instanceName: string;
+  subscriptionId: string;
+  planCode: string;
+  planName: string;
+  consentId: string;
+  status: string;
+  reason: string;
+  openedAt: string;
+  openedBy: string;
+  expiresAt: string;
+  endedAt?: string | null;
+  endedBy?: string | null;
+  endedReason?: string | null;
+  active: boolean;
+}
+
+export interface RemoteActionView {
+  id: string;
+  sessionId: string;
+  actionType: string;
+  parameters: Record<string, unknown>;
+  commandId?: string | null;
+  outcome: string;
+  denialCode?: string | null;
+  actorId: string;
+  occurredAt: string;
+}
+
+export interface RemoteSessionList {
+  items: RemoteSessionView[];
+}
+
+export interface RemoteSessionDetail {
+  session: RemoteSessionView;
+  actions: RemoteActionView[];
+}
+
+export interface RemoteView {
+  kind: string;
+  sessionId: string;
+  instanceId: string;
+  generatedAt: string;
+  data: unknown;
+}
+
+export interface RemoteCommandView {
+  actionId: string;
+  sessionId: string;
+  commandId: string;
+  installationId: string;
+  commandType: string;
+  status: string;
+  issuedAt: string;
+  expiresAt: string;
+  completedAt?: string | null;
+  result?: Record<string, unknown> | null;
 }

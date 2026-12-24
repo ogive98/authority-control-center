@@ -1,7 +1,15 @@
 import { ChangeDetectionStrategy, Component, inject, signal } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { Router } from '@angular/router';
-import { ControlApi, SloLatencyView, SloOverview, SloSeriesPoint } from '../core/api.service';
+import {
+  AlertChannelsView,
+  AlertDeliveryView,
+  ControlApi,
+  SloLatencyView,
+  SloOverview,
+  SloSeriesPoint,
+  newIdempotencyKey,
+} from '../core/api.service';
 import { AuthService, problemMessage } from '../core/auth.service';
 import { fmtDateTime, fmtDurationMs, isUnauthorized, severityTone } from '../core/ui';
 
@@ -179,6 +187,72 @@ import { fmtDateTime, fmtDurationMs, isUnauthorized, severityTone } from '../cor
         </p>
       </section>
 
+      <section class="card">
+        <div class="card-head">
+          <h2>Canaux d’alerte</h2>
+          <button class="btn ghost small" type="button" (click)="loadAlerts()" [disabled]="alertsLoading()">Actualiser</button>
+        </div>
+        @if (channels(); as ch) {
+          <div class="chips">
+            @for (c of ch.channels; track c.key) {
+              <span [class]="c.configured ? 'badge ok' : 'badge edition'">{{ c.key }} · {{ c.configured ? 'actif' : 'non configuré' }} — {{ c.detail }}</span>
+            }
+            <span class="badge">Répétition : {{ fmtSeconds(ch.repeatIntervalSeconds) }} · relance : {{ fmtSeconds(ch.retryDelaySeconds) }} · tentatives max : {{ ch.maxAttempts }}</span>
+          </div>
+        }
+        @if (info()) {
+          <p class="alert success">{{ info() }}</p>
+        }
+        @if (alertsError()) {
+          <p class="alert error" role="alert">{{ alertsError() }}</p>
+        }
+        @if (canWrite()) {
+          <form class="ops-form" (ngSubmit)="sendTest()">
+            <div class="field span2">
+              <label for="al-reason">Motif du test * (8 caractères min.)</label>
+              <input id="al-reason" name="alReason" maxlength="500" [ngModel]="alertReason()" (ngModelChange)="alertReason.set($event)" />
+            </div>
+            <div class="field">
+              <label for="al-stepup">Code TOTP *</label>
+              <input id="al-stepup" name="alStepUp" inputmode="numeric" maxlength="6" autocomplete="one-time-code" [ngModel]="alertStepUp()" (ngModelChange)="alertStepUp.set($event)" />
+            </div>
+            <div class="form-actions">
+              <button class="btn small" type="submit" [disabled]="alertsLoading()">Envoyer une alerte de test</button>
+            </div>
+          </form>
+        }
+        <div class="table-wrap">
+          <table class="ops-table">
+            <thead>
+              <tr><th>Date</th><th>Canal</th><th>Code</th><th>Sévérité</th><th>Tentative</th><th>Statut</th><th>HTTP</th><th>Durée</th><th>Erreur</th></tr>
+            </thead>
+            <tbody>
+              @for (d of deliveries(); track d.id) {
+                <tr>
+                  <td class="small">{{ fmtDateTime(d.createdAt) }}</td>
+                  <td><span class="badge">{{ d.channel }}</span></td>
+                  <td class="mono small">{{ d.alertCode }}</td>
+                  <td><span [class]="badgeClass(severityTone(d.severity))">{{ d.severity }}</span></td>
+                  <td>{{ d.attempt }}</td>
+                  <td><span [class]="d.status === 'SENT' ? 'badge ok' : 'badge danger'">{{ d.status }}</span></td>
+                  <td class="small">{{ d.httpStatus ?? '—' }}</td>
+                  <td class="small">{{ fmtMs(d.durationMs) }}</td>
+                  <td class="small">{{ d.error || '—' }}</td>
+                </tr>
+              } @empty {
+                <tr><td colspan="9" class="small">Aucune livraison d’alerte enregistrée.</td></tr>
+              }
+            </tbody>
+          </table>
+        </div>
+        <p class="hint">
+          Webhook sortant signé HMAC-SHA256 (<span class="mono">X-CC-Signature</span>, <span class="mono">X-CC-Timestamp</span>,
+          <span class="mono">X-CC-Alert-Id</span>). Les alertes non INFO sont dédupliquées par code/sujet/sévérité
+          (répétition après l’intervalle), avec relances en cas d’échec HTTP. Les métriques Prometheus sont exposées
+          sur <span class="mono">/control/v1/metrics/prometheus</span> si <span class="mono">CC_METRICS_SCRAPE_TOKEN</span> est défini.
+        </p>
+      </section>
+
       @defer (on viewport) {
         <section class="card">
           <div class="card-head">
@@ -310,6 +384,13 @@ export class SloPage {
   readonly windowKey = signal('24h');
   readonly loading = signal(false);
   readonly error = signal('');
+  readonly channels = signal<AlertChannelsView | null>(null);
+  readonly deliveries = signal<AlertDeliveryView[]>([]);
+  readonly alertsLoading = signal(false);
+  readonly alertsError = signal('');
+  readonly info = signal('');
+  readonly alertReason = signal('');
+  readonly alertStepUp = signal('');
 
   protected readonly fmtDateTime = fmtDateTime;
   protected readonly severityTone = severityTone;
@@ -318,6 +399,62 @@ export class SloPage {
 
   constructor() {
     this.reload();
+    this.loadAlerts();
+  }
+
+  canWrite(): boolean {
+    return this.auth.permissions().includes('write');
+  }
+
+  loadAlerts(): void {
+    this.alertsLoading.set(true);
+    this.alertsError.set('');
+    this.api.getAlertChannels().subscribe({
+      next: (channels) => {
+        this.channels.set(channels);
+        this.alertsLoading.set(false);
+      },
+      error: (err) => {
+        this.alertsLoading.set(false);
+        this.alertsError.set(problemMessage(err));
+      },
+    });
+    this.api.listAlertDeliveries(50).subscribe({
+      next: (page) => this.deliveries.set(page.items),
+      error: (err) => this.alertsError.set(problemMessage(err)),
+    });
+  }
+
+  sendTest(): void {
+    if (this.alertsLoading()) {
+      return;
+    }
+    const reason = this.alertReason().trim();
+    const stepUp = this.alertStepUp().trim();
+    if (reason.length < 8) {
+      this.alertsError.set('Le motif doit contenir au moins 8 caractères.');
+      return;
+    }
+    if (!/^[0-9]{6}$/.test(stepUp)) {
+      this.alertsError.set('Le code TOTP (6 chiffres) est obligatoire.');
+      return;
+    }
+    this.alertsLoading.set(true);
+    this.alertsError.set('');
+    this.info.set('');
+    this.api.sendAlertTest(reason, stepUp, newIdempotencyKey()).subscribe({
+      next: (delivery) => {
+        this.alertsLoading.set(false);
+        this.alertReason.set('');
+        this.alertStepUp.set('');
+        this.info.set('Alerte de test ' + delivery.status + (delivery.httpStatus ? ' (HTTP ' + delivery.httpStatus + ')' : '') + '.');
+        this.loadAlerts();
+      },
+      error: (err) => {
+        this.alertsLoading.set(false);
+        this.alertsError.set(problemMessage(err));
+      },
+    });
   }
 
   onWindowChange(value: string): void {

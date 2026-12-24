@@ -165,7 +165,7 @@ const stripeEnv = backendEnv({
   },
 });
 
-await t.run('provisionnement (migrations V1–V15 par cc_migrator)', async () => {
+await t.run('provisionnement (migrations V1–V16 par cc_migrator)', async () => {
   const provisioned = provisionOperator({ env: stripeEnv, email, password });
   applyRoles(database);
   state.totpSecret = provisioned.totpSecret;
@@ -173,7 +173,7 @@ await t.run('provisionnement (migrations V1–V15 par cc_migrator)', async () =>
     database,
     "select string_agg(version, ',' order by installed_rank) from flyway_schema_history where success",
   );
-  t.check('migrations V1 à V15 appliquées', versions === '1,2,3,4,5,6,7,8,9,10,11,12,13,14,15', versions);
+  t.check('migrations V1 à V16 appliquées', versions === '1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16', versions);
   const v14 = psql(
     database,
     "select count(*) from information_schema.tables where table_name in ('cc_portal_account','cc_portal_session','cc_portal_checkout','cc_portal_payment_event')",

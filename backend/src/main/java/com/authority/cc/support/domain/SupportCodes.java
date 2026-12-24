@@ -20,6 +20,8 @@ public final class SupportCodes {
     public static final List<String> INTERVENTION_STATUSES = List.of("PLANNED", "COMPLETED", "CANCELLED");
     public static final List<String> ARTICLE_AUDIENCES = List.of("INTERNAL", "CUSTOMER");
     public static final List<String> ARTICLE_STATUSES = List.of("DRAFT", "PUBLISHED", "WITHDRAWN");
+    public static final List<String> REMOTE_VIEW_KINDS = List.of("TELEMETRY", "REGISTRY", "COMMANDS", "LICENSE");
+    public static final List<String> REMOTE_SESSION_STATUSES = List.of("ACTIVE", "ENDED", "REVOKED", "EXPIRED");
 
     public static final Pattern SLUG = Pattern.compile("^[a-z][a-z0-9-]{1,59}$");
     public static final Pattern TICKET_NUMBER = Pattern.compile("^SUP-[0-9]{4}-[0-9]{6}$");

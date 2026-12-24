@@ -71,6 +71,7 @@ public class SupportService {
     private static final int HISTORY_LIMIT = 20;
 
     private final SupportStore store;
+    private final RemoteSupportService remoteSupport;
     private final CustomerService customers;
     private final InstanceService instances;
     private final StepUpService stepUp;
@@ -80,6 +81,7 @@ public class SupportService {
 
     public SupportService(
             SupportStore store,
+            RemoteSupportService remoteSupport,
             CustomerService customers,
             InstanceService instances,
             StepUpService stepUp,
@@ -87,6 +89,7 @@ public class SupportService {
             AuditService audit,
             ObjectMapper json) {
         this.store = store;
+        this.remoteSupport = remoteSupport;
         this.customers = customers;
         this.instances = instances;
         this.stepUp = stepUp;
@@ -529,6 +532,7 @@ public class SupportService {
         appendEvent(
                 consent.ticketId(), "DIAGNOSTIC_CONSENT_REVOKED", principal.operatorId(), null,
                 Map.of("consentId", consent.id().toString(), "instanceId", consent.instanceId().toString()), now);
+        remoteSupport.revokeForConsent(consent.id(), principal.operatorId(), now, "Consent revoked");
         store.touchTicket(consent.ticketId(), now);
         ConsentRow revoked = requireConsent(consent.id());
         var operation = operations.record(

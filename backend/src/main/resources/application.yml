@@ -38,6 +38,12 @@ management:
       probes:
         enabled: true
       show-details: never
+  metrics:
+    enable:
+      # les requêtes HTTP sont exposées par les compteurs SLO bornés (cc_slo_*), pas par l'observation générique
+      http.server.requests: false
+    tags:
+      application: authority-control-center
 
 cc:
   # development par défaut ; production active bootstrap/hardening/ProductionSafety
@@ -112,3 +118,18 @@ cc:
       license-p95-ms: ${CC_SLO_LICENSE_P95_MS:300}
       backup-max-age-hours: ${CC_SLO_BACKUP_MAX_AGE_HOURS:24}
       restore-max-age-days: ${CC_SLO_RESTORE_MAX_AGE_DAYS:90}
+  metrics:
+    # jeton Bearer du point de scrape Prometheus (vide = endpoint désactivé) — L15, CC-ADR-025
+    scrape-token: ${CC_METRICS_SCRAPE_TOKEN:}
+  alerts:
+    # canal webhook sortant optionnel pour les alertes SLO/exploitation (L15, CC-ADR-025)
+    webhook-url: ${CC_ALERT_WEBHOOK_URL:}
+    webhook-secret: ${CC_ALERT_WEBHOOK_SECRET:}
+    webhook-timeout: ${CC_ALERT_WEBHOOK_TIMEOUT:PT5S}
+    repeat-interval: ${CC_ALERT_REPEAT_INTERVAL:PT6H}
+    retry-delay: ${CC_ALERT_RETRY_DELAY:PT1M}
+    max-attempts: ${CC_ALERT_MAX_ATTEMPTS:3}
+  support:
+    # console de support distante par abonnement sous consentement (L15, CC-ADR-025)
+    remote-session-ttl: ${CC_SUPPORT_REMOTE_SESSION_TTL:PT4H}
+    remote-session-max-ttl: ${CC_SUPPORT_REMOTE_SESSION_MAX_TTL:PT8H}

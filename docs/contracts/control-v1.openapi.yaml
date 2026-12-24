@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: AUTHORITY PRO Control Center — Control API (draft Gate 1)
-  version: 0.14.0-draft
+  version: 0.15.0-draft
   description: >
     Contrat brouillon de la verticale pilote (gate 1). Endpoints agent et opérateur
     autour de la licence, des entitlements séparés, de l'enrôlement et du heartbeat.
@@ -28,6 +28,12 @@ info:
     (mustChangePassword, CC.PASSWORD_CHANGE_REQUIRED), rotation de la paire
     Ed25519 de signature avec historique public (/keys/history) et de
     CC_MFA_ENCRYPTION_KEY (clé précédente acceptée, rechiffrement au démarrage).
+    L15 (CC-ADR-025) : observabilité et support distant — scrape Prometheus
+    dédié à jeton Bearer (jauges métier, build et SLO), canaux d'alerte LOG/WEBHOOK
+    signés HMAC-SHA256 avec déduplication, relances et alerte de test idempotente,
+    console de support distant bornée par un abonnement actif et un consentement ALL
+    temporaire (vues lecture seule auditées, commandes allowlistées signées, fin et
+    révocation, refus journalisés) (migration V16).
     L9.2 (CC-ADR-018) : Marketplace — éditeurs (OFFICIAL/PARTNER), fiches
     (MODULE/EXTENSION/CONNECTOR/TEMPLATE/COMPONENT), versions semver avec revue de
     sécurité et certification, manifeste de version signé Ed25519 (clés optionnelles
@@ -4126,6 +4132,274 @@ paths:
         '403': { $ref: '#/components/responses/Problem' }
         '404': { $ref: '#/components/responses/Problem' }
         '409': { $ref: '#/components/responses/Problem' }
+  /metrics/prometheus:
+    get:
+      summary: Point de scrape Prometheus (hors Actuator) protégé par jeton Bearer
+      description: >
+        Désactivé (404 CC.NOT_FOUND) si CC_METRICS_SCRAPE_TOKEN est vide ;
+        jeton absent ou incorrect → 401 CC.UNAUTHORIZED (comparaison en temps constant).
+        Réponse text/plain;version=0.0.4, Cache-Control no-store, jauges cc_business_*,
+        cc_build_info, cc_slo_* ; aucun secret.
+      operationId: scrapePrometheus
+      security:
+        - metricsBearer: []
+      responses:
+        '200':
+          description: Métriques Prometheus au format texte
+          content:
+            text/plain:
+              schema: { type: string }
+        '401': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+  /operator/alerts/channels:
+    get:
+      summary: Canaux d'alerte configurés et paramètres de livraison
+      operationId: getAlertChannels
+      security:
+        - operatorSession: []
+      responses:
+        '200':
+          description: Canaux d'alerte (LOG, WEBHOOK)
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AlertChannelsView' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+  /operator/alerts/deliveries:
+    get:
+      summary: Historique des tentatives de livraison d'alertes
+      operationId: listAlertDeliveries
+      security:
+        - operatorSession: []
+      parameters:
+        - name: limit
+          in: query
+          required: false
+          schema: { type: integer, minimum: 1, maximum: 200, default: 50 }
+      responses:
+        '200':
+          description: Tentatives de livraison (plus récentes d'abord)
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AlertDeliveriesPage' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+  /operator/alerts/test:
+    post:
+      summary: Envoie une alerte de test idempotente
+      description: >
+        Session, CSRF, X-Step-Up-Code et Idempotency-Key requis ; crée une opération
+        ALERT_TEST_SEND, audite ALERT_TEST_SENT et livre une alerte ALERT_TEST INFO
+        (webhook non configuré → 409 CC.CONFLICT, canal LOG seul).
+      operationId: sendTestAlert
+      security:
+        - operatorSession: []
+      parameters:
+        - $ref: '#/components/parameters/CsrfToken'
+        - $ref: '#/components/parameters/StepUpCode'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/AlertTestRequest' }
+      responses:
+        '200':
+          description: Livraison de l'alerte de test
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AlertDeliveryView' }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
+  /operator/support/tickets/{ticketId}/remote-sessions:
+    post:
+      summary: Ouvre une session de support distant sous consentement ALL et abonnement actif
+      operationId: openRemoteSupportSession
+      security:
+        - operatorSession: []
+      parameters:
+        - name: ticketId
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+        - $ref: '#/components/parameters/CsrfToken'
+        - $ref: '#/components/parameters/StepUpCode'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/OpenRemoteSessionRequest' }
+      responses:
+        '200':
+          description: Session ouverte (rejeu idempotent → même session)
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/RemoteSessionDetail' }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
+    get:
+      summary: Liste les sessions de support distant d'un ticket
+      operationId: listRemoteSupportSessions
+      security:
+        - operatorSession: []
+      parameters:
+        - name: ticketId
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        '200':
+          description: Sessions du ticket
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/RemoteSessionList' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+  /operator/support/remote-sessions/{id}:
+    get:
+      summary: Détail d'une session de support distant et de ses actions
+      operationId: getRemoteSupportSession
+      security:
+        - operatorSession: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        '200':
+          description: Session et actions (ALLOWED/DENIED)
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/RemoteSessionDetail' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+  /operator/support/remote-sessions/{id}/views/{kind}:
+    get:
+      summary: Vue lecture seule des données déjà reçues d'une instance (auditée)
+      operationId: viewRemoteSupportData
+      security:
+        - operatorSession: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+        - name: kind
+          in: path
+          required: true
+          schema: { type: string, enum: [TELEMETRY, REGISTRY, COMMANDS, LICENSE] }
+      responses:
+        '200':
+          description: Vue TELEMETRY, REGISTRY, COMMANDS ou LICENSE
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/RemoteView' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
+  /operator/support/remote-sessions/{id}/commands:
+    post:
+      summary: Demande une commande allowlistée signée dans une session distante
+      description: >
+        Types autorisés : HEALTH_CHECK, SYNC_NOW, COLLECT_TELEMETRY. La commande
+        passe par la liste blanche signée Ed25519 existante ; toute autre valeur → 400.
+      operationId: requestRemoteSupportCommand
+      security:
+        - operatorSession: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+        - $ref: '#/components/parameters/CsrfToken'
+        - $ref: '#/components/parameters/StepUpCode'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/RemoteCommandRequest' }
+      responses:
+        '200':
+          description: Commande émise
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/RemoteCommandView' }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
+  /operator/support/remote-sessions/{id}/end:
+    post:
+      summary: Clôture une session de support distant
+      operationId: endRemoteSupportSession
+      security:
+        - operatorSession: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+        - $ref: '#/components/parameters/CsrfToken'
+        - $ref: '#/components/parameters/StepUpCode'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ReasonMinimumRequest' }
+      responses:
+        '200':
+          description: Session ENDED
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/RemoteSessionDetail' }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
+  /operator/support/remote-sessions/{id}/revoke:
+    post:
+      summary: Révoque une session de support distant
+      operationId: revokeRemoteSupportSession
+      security:
+        - operatorSession: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+        - $ref: '#/components/parameters/CsrfToken'
+        - $ref: '#/components/parameters/StepUpCode'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ReasonMinimumRequest' }
+      responses:
+        '200':
+          description: Session REVOKED
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/RemoteSessionDetail' }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
 components:
   parameters:
     OperatorId:
@@ -4164,6 +4438,10 @@ components:
       in: cookie
       name: cc_portal_session
       description: Session client portail (cookie HttpOnly SameSite=Lax) ; jeton CSRF en en-tête sur les mutations
+    metricsBearer:
+      type: http
+      scheme: bearer
+      description: Jeton CC_METRICS_SCRAPE_TOKEN pour GET /metrics/prometheus (comparaison en temps constant)
     installationSignature:
       type: apiKey
       in: header
@@ -6560,3 +6838,145 @@ components:
       properties:
         client: { $ref: '#/components/schemas/OidcClientView' }
         clientSecret: { type: string, nullable: true, description: Présent uniquement à la création d'un client CONFIDENTIEL }
+    AlertChannelView:
+      type: object
+      required: [key, configured, detail]
+      properties:
+        key: { type: string, enum: [LOG, WEBHOOK] }
+        configured: { type: boolean }
+        detail: { type: string }
+    AlertChannelsView:
+      type: object
+      required: [channels, repeatIntervalSeconds, retryDelaySeconds, maxAttempts, generatedAt]
+      properties:
+        channels:
+          type: array
+          items: { $ref: '#/components/schemas/AlertChannelView' }
+        repeatIntervalSeconds: { type: integer, minimum: 0 }
+        retryDelaySeconds: { type: integer, minimum: 0 }
+        maxAttempts: { type: integer, minimum: 1 }
+        generatedAt: { type: string, format: date-time }
+    AlertDeliveryView:
+      type: object
+      required: [id, channel, alertCode, severity, dedupeKey, attempt, status, durationMs, createdAt]
+      properties:
+        id: { type: string, format: uuid }
+        channel: { type: string, enum: [WEBHOOK] }
+        alertCode: { type: string }
+        severity: { type: string, enum: [INFO, WARN, CRITICAL] }
+        dedupeKey: { type: string }
+        attempt: { type: integer, minimum: 1 }
+        status: { type: string, enum: [SENT, FAILED] }
+        httpStatus: { type: integer, nullable: true }
+        error: { type: string, nullable: true }
+        durationMs: { type: integer, minimum: 0 }
+        createdAt: { type: string, format: date-time }
+    AlertDeliveriesPage:
+      type: object
+      required: [items]
+      properties:
+        items:
+          type: array
+          items: { $ref: '#/components/schemas/AlertDeliveryView' }
+    AlertTestRequest:
+      type: object
+      required: [reason]
+      properties:
+        reason: { type: string, minLength: 8, maxLength: 500 }
+    OpenRemoteSessionRequest:
+      type: object
+      required: [consentId, reason]
+      properties:
+        consentId: { type: string, format: uuid }
+        reason: { type: string, minLength: 8, maxLength: 500 }
+    ReasonMinimumRequest:
+      type: object
+      required: [reason]
+      properties:
+        reason: { type: string, minLength: 8, maxLength: 500 }
+    RemoteCommandRequest:
+      type: object
+      required: [installationId, commandType, reason]
+      properties:
+        installationId: { type: string, format: uuid }
+        commandType: { type: string, enum: [HEALTH_CHECK, SYNC_NOW, COLLECT_TELEMETRY] }
+        parameters: { type: object, additionalProperties: true, nullable: true }
+        expiresAt: { type: string, format: date-time, nullable: true }
+        reason: { type: string, minLength: 8, maxLength: 500 }
+    RemoteSessionView:
+      type: object
+      required: [id, ticketId, customerId, instanceId, subscriptionId, consentId, status, reason, openedAt, openedBy, expiresAt, active]
+      properties:
+        id: { type: string, format: uuid }
+        ticketId: { type: string, format: uuid }
+        ticketNumber: { type: string }
+        customerId: { type: string, format: uuid }
+        instanceId: { type: string, format: uuid }
+        instanceName: { type: string }
+        subscriptionId: { type: string, format: uuid }
+        planCode: { type: string }
+        planName: { type: string }
+        consentId: { type: string, format: uuid }
+        status: { type: string, enum: [ACTIVE, ENDED, REVOKED, EXPIRED] }
+        reason: { type: string }
+        openedAt: { type: string, format: date-time }
+        openedBy: { type: string, format: uuid }
+        expiresAt: { type: string, format: date-time }
+        endedAt: { type: string, format: date-time, nullable: true }
+        endedBy: { type: string, format: uuid, nullable: true }
+        endedReason: { type: string, nullable: true }
+        active: { type: boolean }
+    RemoteActionView:
+      type: object
+      required: [id, sessionId, actionType, parameters, outcome, actorId, occurredAt]
+      properties:
+        id: { type: string, format: uuid }
+        sessionId: { type: string, format: uuid }
+        actionType: { type: string, enum: [VIEW_TELEMETRY, VIEW_REGISTRY, VIEW_COMMANDS, VIEW_LICENSE, REQUEST_COMMAND] }
+        parameters: { type: object, additionalProperties: true }
+        commandId: { type: string, format: uuid, nullable: true }
+        outcome: { type: string, enum: [ALLOWED, DENIED] }
+        denialCode: { type: string, nullable: true }
+        actorId: { type: string, format: uuid }
+        occurredAt: { type: string, format: date-time }
+    RemoteSessionList:
+      type: object
+      required: [items]
+      properties:
+        items:
+          type: array
+          items: { $ref: '#/components/schemas/RemoteSessionView' }
+    RemoteSessionDetail:
+      type: object
+      required: [session, actions]
+      properties:
+        session: { $ref: '#/components/schemas/RemoteSessionView' }
+        actions:
+          type: array
+          items: { $ref: '#/components/schemas/RemoteActionView' }
+    RemoteView:
+      type: object
+      required: [kind, sessionId, instanceId, generatedAt, data]
+      properties:
+        kind: { type: string, enum: [TELEMETRY, REGISTRY, COMMANDS, LICENSE] }
+        sessionId: { type: string, format: uuid }
+        instanceId: { type: string, format: uuid }
+        generatedAt: { type: string, format: date-time }
+        data:
+          type: array
+          description: Données déjà reçues de l'instance, en lecture seule
+          items: { type: object, additionalProperties: true }
+    RemoteCommandView:
+      type: object
+      required: [actionId, sessionId, commandId, installationId, commandType, status, issuedAt, expiresAt]
+      properties:
+        actionId: { type: string, format: uuid }
+        sessionId: { type: string, format: uuid }
+        commandId: { type: string, format: uuid }
+        installationId: { type: string, format: uuid }
+        commandType: { type: string }
+        status: { type: string }
+        issuedAt: { type: string, format: date-time }
+        expiresAt: { type: string, format: date-time }
+        completedAt: { type: string, format: date-time, nullable: true }
+        result: { type: object, additionalProperties: true, nullable: true }
