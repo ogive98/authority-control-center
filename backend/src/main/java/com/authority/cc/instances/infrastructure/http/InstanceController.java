@@ -1,5 +1,6 @@
 package com.authority.cc.instances.infrastructure.http;
 
+import com.authority.cc.shared.crypto.Ed25519Keys;
 import com.authority.cc.shared.web.Cursors;
 import com.authority.cc.identity.application.OperatorGuard;
 import com.authority.cc.identity.application.SessionContext;
@@ -135,6 +136,19 @@ public class InstanceController {
                 instances.revokeInstallation(principal, id, request.reason(), stepUpCode, idempotencyKey));
     }
 
+    @PostMapping("/installations/{id}/rotate-key")
+    public InstallationView rotateInstallationKey(
+            @PathVariable UUID id,
+            @Valid @RequestBody RotateInstallationKeyRequest request,
+            @RequestHeader(value = "X-Step-Up-Code", required = false) String stepUpCode,
+            @RequestHeader(value = "Idempotency-Key", required = false) String idempotencyKey,
+            @AuthenticationPrincipal OperatorPrincipal principal,
+            HttpServletRequest http) {
+        sessions.requireCsrf(http, SessionContext.require(http));
+        return InstallationView.from(instances.rotateInstallationKey(
+                principal, id, request.publicKey(), request.reason(), stepUpCode, idempotencyKey));
+    }
+
     private InstanceView view(ManagedInstance instance) {
         return InstanceView.from(
                 instance, instances.tokensOf(instance.id()), instances.installationsOf(instance.id()));
@@ -149,6 +163,9 @@ public class InstanceController {
             @NotBlank @Size(min = 8, max = 500) String reason) {}
 
     public record ActionReasonRequest(@NotBlank @Size(min = 8, max = 500) String reason) {}
+
+    public record RotateInstallationKeyRequest(
+            @NotBlank @Size(max = 512) String publicKey, @NotBlank @Size(min = 8, max = 500) String reason) {}
 
     public record StatusRequest(
             @NotBlank @Size(max = 20) String status,
@@ -170,6 +187,7 @@ public class InstanceController {
             UUID id,
             UUID instanceId,
             String machineFingerprint,
+            String keyFingerprint,
             String appVersion,
             String platform,
             String hostname,
@@ -185,6 +203,7 @@ public class InstanceController {
                     i.id(),
                     i.instanceId(),
                     i.machineFingerprint(),
+                    Ed25519Keys.fingerprint(i.publicKey()),
                     i.appVersion(),
                     i.platform(),
                     i.hostname(),

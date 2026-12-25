@@ -16,6 +16,7 @@ import com.authority.cc.instances.domain.ManagedInstance;
 import com.authority.cc.instances.infrastructure.persistence.InstanceStore;
 import com.authority.cc.operations.application.OperationService;
 import com.authority.cc.shared.audit.AuditService;
+import com.authority.cc.shared.crypto.Ed25519Keys;
 import com.authority.cc.shared.error.ApiException;
 import java.time.Duration;
 import java.time.Instant;
@@ -268,6 +269,65 @@ public class InstanceService {
                 "INSTALLATION",
                 installationId.toString(),
                 Map.of("operationId", operation.id().toString(), "instanceId", installation.instanceId().toString()));
+        return findInstallation(installationId).orElseThrow();
+    }
+
+    @Transactional
+    public Installation rotateInstallationKey(
+            OperatorPrincipal principal,
+            UUID installationId,
+            String publicKey,
+            String reason,
+            String stepUpCode,
+            String idempotencyKey) {
+        OperatorGuard.requireWrite(principal);
+        if (idempotencyKey == null || idempotencyKey.isBlank()) {
+            throw new ApiException(
+                    HttpStatus.BAD_REQUEST, "CC.IDEMPOTENCY_REQUIRED", "Idempotency-Key header is required");
+        }
+        var existing = operations.findByIdempotencyKey(idempotencyKey.trim());
+        if (existing.isPresent()) {
+            if (!"INSTALLATION_KEY_ROTATE".equals(existing.get().operationType())) {
+                throw new ApiException(
+                        HttpStatus.CONFLICT, "CC.CONFLICT", "Idempotency key already used for another operation");
+            }
+            return findInstallation(UUID.fromString(existing.get().targetId()))
+                    .orElseThrow(() -> new ApiException(HttpStatus.NOT_FOUND, "CC.NOT_FOUND", "Installation not found"));
+        }
+        stepUp.requireValid(principal.operatorId(), stepUpCode);
+        Installation installation = findInstallation(installationId)
+                .orElseThrow(() -> new ApiException(HttpStatus.NOT_FOUND, "CC.NOT_FOUND", "Installation not found"));
+        if (!"ACTIVE".equals(installation.status())) {
+            throw new ApiException(HttpStatus.CONFLICT, "CC.CONFLICT", "Installation is not active");
+        }
+        String normalizedKey = publicKey.trim();
+        try {
+            Ed25519Keys.decodePublicKey(normalizedKey);
+        } catch (IllegalArgumentException e) {
+            throw new ApiException(HttpStatus.BAD_REQUEST, "CC.VALIDATION_FAILED", "Invalid installation public key");
+        }
+        String previousFingerprint = Ed25519Keys.fingerprint(installation.publicKey());
+        String nextFingerprint = Ed25519Keys.fingerprint(normalizedKey);
+        if (previousFingerprint.equals(nextFingerprint)) {
+            throw new ApiException(HttpStatus.CONFLICT, "CC.CONFLICT", "Installation already uses this key");
+        }
+        if (store.rotateInstallationKey(installationId, normalizedKey) != 1) {
+            throw new ApiException(HttpStatus.CONFLICT, "CC.CONFLICT", "Installation status changed concurrently");
+        }
+        var operation = operations.record(
+                "INSTALLATION_KEY_ROTATE", "INSTALLATION", installationId.toString(), principal.operatorId(), reason,
+                "L2", idempotencyKey.trim(), "installation:" + installationId);
+        audit.append(
+                "OPERATOR",
+                principal.operatorId().toString(),
+                "INSTALLATION_KEY_ROTATED",
+                "INSTALLATION",
+                installationId.toString(),
+                Map.of(
+                        "operationId", operation.id().toString(),
+                        "instanceId", installation.instanceId().toString(),
+                        "keyFingerprint", nextFingerprint,
+                        "previousKeyFingerprint", previousFingerprint));
         return findInstallation(installationId).orElseThrow();
     }
 

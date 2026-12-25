@@ -256,6 +256,15 @@ public class InstanceStore {
                 .update();
     }
 
+    public int rotateInstallationKey(UUID id, String publicKey) {
+        return jdbc.sql("""
+                update cc_installation set public_key = ?
+                where id = ? and status = 'ACTIVE'
+                """)
+                .params(publicKey, id)
+                .update();
+    }
+
     public int revokeInstallation(UUID id, Instant now, String reason) {
         return jdbc.sql("""
                 update cc_installation set status = 'REVOKED', revoked_at = ?, revoked_reason = ?

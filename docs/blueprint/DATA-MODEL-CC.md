@@ -180,7 +180,7 @@ La migration `V16__observability_alerts_and_remote_support.sql` ajoute les livra
 
 ### 2.6 duodecies Démarrage automatique runtime (`agent-gateway`, L16 — aucune migration)
 
-Le lot L16 (CC-ADR-026) n'ajoute **aucune migration ni table** : la chaîne Flyway reste V1–V16. Le bundle de `GET /control/v1/installations/current/bootstrap` est calculé à la lecture depuis `cc_managed_instance`, `cc_platform_customer`, `cc_license`, `cc_entitlement_assignment` et `cc_signing_key` ; les hashs des documents sont dérivés du JSON canonique des payloads et l'audit (`RUNTIME_BOOTSTRAP_PULLED`, `RUNTIME_BOOTSTRAP_REFUSED`) utilise le journal d'audit existant (`cc_audit_event`).
+Le lot L16 (CC-ADR-026) n'ajoute **aucune migration ni table** : la chaîne Flyway reste V1–V16. Le bundle de `GET /control/v1/installations/current/bootstrap` est calculé à la lecture depuis `cc_managed_instance`, `cc_platform_customer`, `cc_license`, `cc_entitlement_assignment` et `cc_signing_key` ; les hashs des documents sont dérivés du JSON canonique des payloads et l'audit (`RUNTIME_BOOTSTRAP_PULLED`, `RUNTIME_BOOTSTRAP_REFUSED`) utilise le journal d'audit existant (`cc_audit_event`). Le lot L17 (CC-ADR-027) n'ajoute **aucune migration ni table** non plus : la rotation de la clé d'installation met à jour `cc_installation.public_key` et trace l'opération/audit dans `cc_operation` (type `INSTALLATION_KEY_ROTATE`, risque L2) et `cc_audit_event` (`INSTALLATION_KEY_ROTATED`) ; `keyFingerprint` est dérivé à la lecture du SPKI stocké.
 
 ### 2.7 Opérations, approbations, audit (`operations`, `audit`)
 

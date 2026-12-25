@@ -123,14 +123,21 @@ Réponse :
 - Journalisation : les échecs d'authentification OIDC ne renvoient jamais de secret ; les audits `OIDC_*`, `PORTAL_MFA_*`, `PORTAL_SESSION_*` sont corrélés.
 - Prérequis production (propriétaire) : domaine/TLS, `CC_OIDC_ISSUER`/`CC_PORTAL_PUBLIC_URL` publics, création des clients réels par édition, décision R-12 sur le coffre de secrets avant multi-opérateurs.
 
-## 7. Démarrage automatique runtime — bootstrap signé de l'installation (L16, CC-ADR-026)
+## 7. Démarrage automatique runtime — bootstrap signé de l'installation (L16, CC-ADR-026 ; intégration cliente L17, CC-ADR-027)
 
 L'identité **machine** (installation) est distincte de l'identité **utilisateur** (§3). Au démarrage, l'application s'authentifie par sa clé Ed25519 d'installation et récupère un bundle signé unique liant identité, licence et modules.
 
 ### Enrôlement (une seule fois par installation)
 
 1. L'application génère localement une paire Ed25519 ; la clé privée est stockée dans le coffre de l'OS (DPAPI/CNG ou TPM, Keychain, Secret Service, Credential Manager) et n'est **jamais** transmise ni journalisée.
-2. L'opérateur ou l'espace client émet un jeton à usage unique `CCENR-…` ; l'application appelle `POST ${issuer}/control/v1/installations/enroll` avec le jeton et sa clé publique SPKI base64 (`token`, `machineFingerprint`, `publicKey`, `appVersion`, `platform`, `hostname?`). La réponse contient `installationId`, `instanceId` et le client.
+2. L'opérateur ou l'espace client émet un jeton à usage unique `CCENR-…` ; l'application appelle `POST ${issuer}/control/v1/installations/enroll` avec le jeton et sa clé publique SPKI base64 (`token`, `machineFingerprint`, `publicKey`, `appVersion`, `platform`, `hostname?`). La réponse (L17) contient `installationId`, `instanceId`, `client { id, name }`, `edition` et `environment` — la liaison locale complète de l'étape 3 se construit dès l'enrôlement. La réponse ne contient jamais de clé privée ni de secret. L'empreinte `keyFingerprint` (SHA-256 hex de la clé publique SPKI) est visible côté opérateur.
+
+### Rotation de la clé d'installation (L17)
+
+- La clé d'installation (identité machine) est distincte de la clé de signature Ed25519 du Control Center. L'opérateur peut la remplacer via `POST ${issuer}/control/v1/operator/installations/{id}/rotate-key` (session `write`, CSRF, `X-Step-Up-Code`, `Idempotency-Key`, corps `{ publicKey, reason }`).
+- La rotation exige une installation `ACTIVE` et une clé Ed25519 SPKI valide différente de la clé courante ; opération `INSTALLATION_KEY_ROTATE` (L2), audit `INSTALLATION_KEY_ROTATED` (`keyFingerprint`, `previousKeyFingerprint`), rejeu idempotent sans doublon.
+- Effet immédiat : les requêtes signées avec l'ancienne clé sont refusées (`403 CC.SIGNATURE_INVALID`) ; le client passe à la nouvelle clé pour le bootstrap suivant et réécrit son cache après vérification complète. La liaison installation/instance/client/édition/environnement est inchangée.
+- La console opérateur **Instances** affiche `keyFingerprint` et expose l'action « Rotation clé ».
 
 ### Requête de bootstrap
 
@@ -178,9 +185,16 @@ Pour un `GET`, le corps est vide (`sha256hex("")`). La réponse est `Cache-Contr
 7. **Droits applicables** : utiliser `license.state` (`ACTIVE|GRACE|EXPIRED|REVOKED|NONE`) et `entitlement.state` + modules ; un état non servi ou un document absent ne donne aucun droit. En hors ligne, l'usage reste borné par `offlineCacheUntil`, l'échéance de licence et `graceDays`, et l'échéance de l'entitlement.
 8. **Échec fermé** : au-delà de `offlineCacheUntil` ou sans bundle vérifié, bloquer ou restreindre l'accès métier et tenter un bootstrap en ligne. Installation révoquée (`403 CC.INSTALLATION_REVOKED`), instance inactive (`CC.INSTANCE_INACTIVE`) ou client inactif (`CC.CUSTOMER_INACTIVE`) : purge du cache et sortie propre ; toute levée exige une action opérateur (ou un nouvel enrôlement si l'installation est révoquée).
 
+### Client de référence et codes d'erreur (L17)
+
+- `tools/gate6/runtime-client.mjs` est l'implémentation exécutable de cette politique (bibliothèque sans dépendance, modèle pour les éditions). Elle ne stocke aucune clé privée ni secret dans son cache (`cacheVersion=1`, écriture fichier temporaire + remplacement atomique, `trustedKeys` publiques, `lastIssuedAt` persistant pour l'anti-rejeu entre redémarrages).
+- Refus de vérification du bundle : `BUNDLE_MISSING`, `BUNDLE_FORMAT_INVALID`, `BUNDLE_KEY_UNKNOWN`, `BUNDLE_SIGNING_KEY_MISMATCH`, `BUNDLE_SIGNATURE_INVALID`, `BUNDLE_BINDING_MISMATCH`, `BUNDLE_TIMESTAMP_INVALID`, `BUNDLE_STALE`, `BUNDLE_REPLAYED`, `BUNDLE_DOCUMENT_INCONSISTENT`. Documents : `LICENSE_KEY_UNKNOWN`/`LICENSE_SIGNATURE_INVALID`/`LICENSE_HASH_MISMATCH`/`LICENSE_BINDING_MISMATCH` et équivalents `ENTITLEMENT_*`. Réseau/ancre : `NETWORK_ERROR` (cache conservé), `KEY_HISTORY_UNAVAILABLE` (échec fermé).
+- Évaluation hors ligne : `CACHE_EXPIRED` (au-delà de `offlineCacheUntil`), `LICENSE_REQUIRED`, `LICENSE_REVOKED`, `LICENSE_EXPIRED` (au-delà de `graceDays`), `ENTITLEMENT_INACTIVE`, `ENTITLEMENT_NOT_EFFECTIVE`, `ENTITLEMENT_EXPIRED` ; licence dans la grâce → `licenseState=GRACE` avec accès maintenu dans la fenêtre hors ligne. Un client n'accordant aucun droit hors ligne avant licence/entitlement `ACTIVE` est conforme à cette politique de référence.
+- Purge du cache : tout refus `403 CC.INSTALLATION_REVOKED`, `CC.INSTALLATION_UNKNOWN`, `CC.INSTANCE_INACTIVE` ou `CC.CUSTOMER_INACTIVE` purge le cache local ; l'évaluation hors ligne renvoie alors `NO_CACHE`.
+
 ### Configuration et exploitation
 
 - Variables CC : `CC_RUNTIME_BOOTSTRAP_REFRESH_AFTER` (défaut `PT15M`), `CC_RUNTIME_BOOTSTRAP_OFFLINE_TTL` (défaut `PT24H`) ; `refreshAfter` est toujours plafonné par `offlineCacheUntil`.
-- Audits : `RUNTIME_BOOTSTRAP_PULLED` (succès, métadonnées `licenseState`, `entitlementState`, `edition`, `keyId`, `offlineCacheUntil`) et `RUNTIME_BOOTSTRAP_REFUSED` (raison `INSTANCE_INACTIVE|CUSTOMER_INACTIVE`) ; les refus d'authentification de l'installation restent tracés par les contrôles agent existants (`INSTALLATION_AUTH_REJECTED`).
-- Rotation de clé : un bundle émis avant rotation reste vérifiable avec l'ancienne clé `RETIRED` de `/keys/history` ; les nouveaux bundles utilisent la clé `ACTIVE`.
-- Prérequis production (propriétaire) : domaine/TLS, sauvegarde des clés de signature, politique de conservation des audits ; la protection de la clé privée et l'implémentation du client restent à la charge de chaque édition.
+- Audits : `RUNTIME_BOOTSTRAP_PULLED` (succès, métadonnées `licenseState`, `entitlementState`, `edition`, `keyId`, `offlineCacheUntil`) et `RUNTIME_BOOTSTRAP_REFUSED` (raison `INSTANCE_INACTIVE|CUSTOMER_INACTIVE`) ; les refus d'authentification de l'installation restent tracés par les contrôles agent existants (`INSTALLATION_AUTH_REJECTED`) ; rotation de clé : `INSTALLATION_KEY_ROTATED` + opération `INSTALLATION_KEY_ROTATE`.
+- Rotation de clé de signature : un bundle émis avant rotation reste vérifiable avec l'ancienne clé `RETIRED` de `/keys/history` ; les nouveaux bundles utilisent la clé `ACTIVE`.
+- Prérequis production (propriétaire) : domaine/TLS, sauvegarde des clés de signature, politique de conservation des audits ; l'intégration embarquée dans chaque édition (coffre OS/TPM de la clé privée, UX d'enrôlement et de refus) reste à livrer par dépôt, à partir du client de référence L17.

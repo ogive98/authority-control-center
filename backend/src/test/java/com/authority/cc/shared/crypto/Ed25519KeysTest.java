@@ -32,4 +32,17 @@ class Ed25519KeysTest {
     void rejectsInvalidPublicKey() {
         assertThrows(IllegalArgumentException.class, () -> Ed25519Keys.decodePublicKey("not-base64"));
     }
+
+    @Test
+    void fingerprintIsStableSha256OfSpkiAndRejectsInvalidKey() {
+        KeyPair first = Ed25519Keys.generate();
+        KeyPair second = Ed25519Keys.generate();
+        String firstEncoded = Ed25519Keys.encodePublicKey(first.getPublic());
+        String secondEncoded = Ed25519Keys.encodePublicKey(second.getPublic());
+        String fingerprint = Ed25519Keys.fingerprint(firstEncoded);
+        assertTrue(fingerprint.matches("[0-9a-f]{64}"));
+        assertTrue(fingerprint.equals(Ed25519Keys.fingerprint(firstEncoded)));
+        assertFalse(fingerprint.equals(Ed25519Keys.fingerprint(secondEncoded)));
+        assertThrows(IllegalArgumentException.class, () -> Ed25519Keys.fingerprint("not-base64"));
+    }
 }

@@ -125,7 +125,12 @@ public class AgentService {
                 "INSTALLATION",
                 installationId.toString(),
                 Map.of("instanceId", instance.id().toString(), "tokenId", token.id().toString()));
-        return new EnrollResult(installationId, instance.id(), new ClientRef(customer.id(), customer.name()));
+        return new EnrollResult(
+                installationId,
+                instance.id(),
+                new ClientRef(customer.id(), customer.name()),
+                instance.editionCode(),
+                instance.environment());
     }
 
     @Transactional
@@ -274,5 +279,10 @@ public class AgentService {
 
     public record ClientRef(UUID id, String name) {}
 
-    public record EnrollResult(UUID installationId, UUID instanceId, ClientRef client) {}
+    public record EnrollResult(
+            UUID installationId,
+            UUID instanceId,
+            ClientRef client,
+            String edition,
+            String environment) {}
 }

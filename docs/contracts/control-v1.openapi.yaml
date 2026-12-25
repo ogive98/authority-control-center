@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: AUTHORITY PRO Control Center — Control API (draft Gate 1)
-  version: 0.16.0-draft
+  version: 0.17.0-draft
   description: >
     Contrat brouillon de la verticale pilote (gate 1). Endpoints agent et opérateur
     autour de la licence, des entitlements séparés, de l'enrôlement et du heartbeat.
@@ -40,6 +40,12 @@ info:
     licence courante, entitlement courant, clé publique de signature et fenêtres
     refreshAfter/offlineCacheUntil ; aucun schéma nouveau (calcul à la lecture,
     audit RUNTIME_BOOTSTRAP_PULLED et refus RUNTIME_BOOTSTRAP_REFUSED).
+    L17 (CC-ADR-027) : intégration cliente du démarrage runtime — enrôlement
+    enrichi (edition, environment pour la liaison locale), empreinte SHA-256 SPKI
+    de la clé d'installation exposée dans la vue opérateur, rotation de la clé
+    publique d'une installation ACTIVE (POST /operator/installations/{id}/rotate-key,
+    step-up, idempotence, audit INSTALLATION_KEY_ROTATED) et client de référence
+    vérifié par la suite Gate 6 ; aucun schéma nouveau.
     L9.2 (CC-ADR-018) : Marketplace — éditeurs (OFFICIAL/PARTNER), fiches
     (MODULE/EXTENSION/CONNECTOR/TEMPLATE/COMPONENT), versions semver avec revue de
     sécurité et certification, manifeste de version signé Ed25519 (clés optionnelles
@@ -905,6 +911,44 @@ paths:
               schema: { $ref: '#/components/schemas/Installation' }
         '400': { $ref: '#/components/responses/Problem' }
         '403': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
+  /operator/installations/{id}/rotate-key:
+    post:
+      summary: Rotation de la clé publique Ed25519 d'une installation active (idempotent via Idempotency-Key)
+      operationId: rotateInstallationKey
+      security:
+        - operatorSession: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+        - name: Idempotency-Key
+          in: header
+          required: true
+          schema: { type: string }
+        - name: X-Step-Up-Code
+          in: header
+          required: true
+          schema: { type: string, pattern: '^\d{6}$' }
+        - name: X-CSRF-Token
+          in: header
+          required: true
+          schema: { type: string }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/RotateInstallationKeyRequest' }
+      responses:
+        '200':
+          description: Clé d'installation rotée
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Installation' }
+        '400': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
         '409': { $ref: '#/components/responses/Problem' }
   /operator/licenses:
     get:
@@ -4595,11 +4639,19 @@ components:
         hostname: { type: string, maxLength: 255 }
     EnrollResponse:
       type: object
-      required: [installationId, instanceId, client]
+      required: [installationId, instanceId, client, edition, environment]
       properties:
         installationId: { type: string, format: uuid }
         instanceId: { type: string, format: uuid }
         client: { type: object, properties: { id: { type: string, format: uuid }, name: { type: string } } }
+        edition: { type: string, description: 'Édition de l''instance, à épingler localement pour la liaison du bundle de démarrage' }
+        environment: { type: string, description: 'Environnement de l''instance, à épingler localement pour la liaison du bundle de démarrage' }
+    RotateInstallationKeyRequest:
+      type: object
+      required: [publicKey, reason]
+      properties:
+        publicKey: { type: string, maxLength: 512, description: 'Nouvelle clé publique Ed25519 SPKI base64 (générée localement par le poste)' }
+        reason: { type: string, minLength: 8, maxLength: 500 }
     HeartbeatRequest:
       type: object
       required: [appVersion, health, clockSkewMs]
@@ -4950,11 +5002,12 @@ components:
         createdAt: { type: string, format: date-time }
     Installation:
       type: object
-      required: [id, instanceId, machineFingerprint, appVersion, platform, status, enrolledAt]
+      required: [id, instanceId, machineFingerprint, keyFingerprint, appVersion, platform, status, enrolledAt]
       properties:
         id: { type: string, format: uuid }
         instanceId: { type: string, format: uuid }
         machineFingerprint: { type: string }
+        keyFingerprint: { type: string, pattern: '^[0-9a-f]{64}$', description: 'SHA-256 hex de la clé publique Ed25519 SPKI courante de l''installation' }
         appVersion: { type: string }
         platform: { type: string }
         hostname: { type: string, nullable: true }

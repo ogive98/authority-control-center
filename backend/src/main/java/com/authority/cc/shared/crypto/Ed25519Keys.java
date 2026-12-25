@@ -36,6 +36,11 @@ public final class Ed25519Keys {
         }
     }
 
+    /** Empreinte SHA-256 hex (minuscules) de la clé publique SPKI encodée. */
+    public static String fingerprint(String spkiBase64) {
+        return Hashing.sha256Hex(decodePublicKey(spkiBase64).getEncoded());
+    }
+
     public static String encodePrivateKey(PrivateKey key) {
         return Base64.getEncoder().encodeToString(key.getEncoded());
     }

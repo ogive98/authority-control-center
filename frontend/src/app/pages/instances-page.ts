@@ -43,6 +43,12 @@ interface SecureForm {
   stepUp: string;
 }
 
+interface RotateKeyForm {
+  publicKey: string;
+  reason: string;
+  stepUp: string;
+}
+
 const EMPTY_CREATE: CreateForm = {
   customerId: '',
   tenantId: '',
@@ -53,6 +59,7 @@ const EMPTY_CREATE: CreateForm = {
   stepUp: '',
 };
 const EMPTY_SECURE: SecureForm = { reason: '', stepUp: '' };
+const EMPTY_ROTATE_KEY: RotateKeyForm = { publicKey: '', reason: '', stepUp: '' };
 
 @Component({
   selector: 'cc-instances-page',
@@ -490,6 +497,7 @@ const EMPTY_SECURE: SecureForm = { reason: '', stepUp: '' };
                     <td>
                       <strong>{{ inst.hostname || '—' }}</strong>
                       <div class="mono muted small">{{ shortId(inst.id) }}</div>
+                      <div class="mono muted small" [attr.title]="inst.keyFingerprint">clé {{ inst.keyFingerprint.slice(0, 16) }}…</div>
                     </td>
                     <td>{{ inst.appVersion }} · {{ inst.platform }}</td>
                     <td>{{ inst.lastHealth || '—' }}</td>
@@ -499,6 +507,14 @@ const EMPTY_SECURE: SecureForm = { reason: '', stepUp: '' };
                     </td>
                     <td class="actions">
                       @if (inst.status === 'ACTIVE') {
+                        <button
+                          class="btn ghost small"
+                          type="button"
+                          (click)="pickInstallationRotate(inst.id)"
+                          [disabled]="installationRotateTarget() === inst.id"
+                        >
+                          Rotation clé
+                        </button>
                         <button
                           class="btn danger small"
                           type="button"
@@ -551,6 +567,57 @@ const EMPTY_SECURE: SecureForm = { reason: '', stepUp: '' };
             <div class="form-actions">
               <button class="btn danger" type="submit" [disabled]="busy()">Confirmer la révocation</button>
               <button class="btn ghost" type="button" (click)="installationTarget.set(null)">Annuler</button>
+            </div>
+          </form>
+        }
+        @if (installationRotateTarget()) {
+          <form class="ops-form" (ngSubmit)="rotateInstallationKey()">
+            <div class="field">
+              <label>Rotation de clé de l’installation {{ shortId(installationRotateTarget()) }}</label>
+              <span class="hint">
+                Remplace la clé publique Ed25519 SPKI (base64) ; l’ancienne clé est refusée dès la rotation
+                (opération L2, idempotente).
+              </span>
+            </div>
+            <div class="field">
+              <label for="insrk-public">Nouvelle clé publique SPKI (base64) *</label>
+              <textarea
+                id="insrk-public"
+                name="installationRotatePublicKey"
+                rows="3"
+                maxlength="512"
+                required
+                [ngModel]="installationRotate().publicKey"
+                (ngModelChange)="patchInstallationRotate('publicKey', $event)"
+              ></textarea>
+            </div>
+            <div class="field">
+              <label for="insrk-reason">Motif *</label>
+              <input
+                id="insrk-reason"
+                name="installationRotateReason"
+                maxlength="500"
+                required
+                [ngModel]="installationRotate().reason"
+                (ngModelChange)="patchInstallationRotate('reason', $event)"
+              />
+            </div>
+            <div class="field">
+              <label for="insrk-stepup">Code TOTP *</label>
+              <input
+                id="insrk-stepup"
+                name="installationRotateStepUp"
+                inputmode="numeric"
+                maxlength="6"
+                autocomplete="one-time-code"
+                required
+                [ngModel]="installationRotate().stepUp"
+                (ngModelChange)="patchInstallationRotate('stepUp', $event)"
+              />
+            </div>
+            <div class="form-actions">
+              <button class="btn" type="submit" [disabled]="busy()">Confirmer la rotation</button>
+              <button class="btn ghost" type="button" (click)="installationRotateTarget.set(null)">Annuler</button>
             </div>
           </form>
         }
@@ -724,9 +791,12 @@ export class InstancesPage {
   readonly tokenRevoke = signal<SecureForm>({ ...EMPTY_SECURE });
   readonly installationTarget = signal<string | null>(null);
   readonly installationRevoke = signal<SecureForm>({ ...EMPTY_SECURE });
+  readonly installationRotateTarget = signal<string | null>(null);
+  readonly installationRotate = signal<RotateKeyForm>({ ...EMPTY_ROTATE_KEY });
   readonly statusAction = signal<'DISABLE' | 'ENABLE' | null>(null);
   readonly statusForm = signal<SecureForm>({ ...EMPTY_SECURE });
   private installationKey = '';
+  private installationRotateKeyValue = '';
 
   readonly scopeLabel = computed(() => this.editions.label(this.editions.selected() || null));
   readonly selectedCustomerTenants = computed(
@@ -808,6 +878,10 @@ export class InstancesPage {
 
   patchInstallationRevoke(field: keyof SecureForm, value: string): void {
     this.installationRevoke.update((f) => ({ ...f, [field]: value }));
+  }
+
+  patchInstallationRotate(field: keyof RotateKeyForm, value: string): void {
+    this.installationRotate.update((f) => ({ ...f, [field]: value }));
   }
 
   patchStatus(field: keyof SecureForm, value: string): void {
@@ -1084,6 +1158,48 @@ export class InstancesPage {
     this.installationTarget.set(id);
     this.installationRevoke.set({ ...EMPTY_SECURE });
     this.installationKey = newIdempotencyKey();
+  }
+
+  pickInstallationRotate(id: string): void {
+    this.installationRotateTarget.set(id);
+    this.installationRotate.set({ ...EMPTY_ROTATE_KEY });
+    this.installationRotateKeyValue = newIdempotencyKey();
+  }
+
+  rotateInstallationKey(): void {
+    const installationId = this.installationRotateTarget();
+    const f = this.installationRotate();
+    if (!installationId || this.busy()) {
+      return;
+    }
+    if (f.publicKey.trim().length < 32 || f.reason.trim().length < 8 || !/^\d{6}$/.test(f.stepUp.trim())) {
+      this.error.set('Renseignez la clé publique SPKI, un motif (8 caractères min.) et le code TOTP à 6 chiffres.');
+      return;
+    }
+    this.busy.set(true);
+    this.error.set('');
+    this.info.set('');
+    this.api
+      .rotateInstallationKey(
+        installationId,
+        { publicKey: f.publicKey.trim(), reason: f.reason.trim() },
+        f.stepUp.trim(),
+        this.installationRotateKeyValue,
+      )
+      .subscribe({
+        next: () => {
+          this.busy.set(false);
+          this.installationRotateTarget.set(null);
+          this.installationRotateKeyValue = '';
+          this.info.set('Clé d’installation rotée.');
+          this.refreshDetail();
+          this.reload();
+        },
+        error: (err) => {
+          this.busy.set(false);
+          this.fail(err);
+        },
+      });
   }
 
   revokeInstallation(): void {

@@ -34,6 +34,7 @@ export interface InstallationView {
   id: string;
   instanceId: string;
   machineFingerprint: string;
+  keyFingerprint: string;
   appVersion: string;
   platform: string;
   hostname?: string | null;
@@ -902,6 +903,15 @@ export class ControlApi {
 
   revokeInstallation(id: string, reason: string, stepUp: string, idempotencyKey: string): Observable<InstallationView> {
     return this.post<InstallationView>(`/installations/${id}/revoke`, { reason }, { stepUp, idempotencyKey });
+  }
+
+  rotateInstallationKey(
+    id: string,
+    body: { publicKey: string; reason: string },
+    stepUp: string,
+    idempotencyKey: string,
+  ): Observable<InstallationView> {
+    return this.post<InstallationView>(`/installations/${id}/rotate-key`, body, { stepUp, idempotencyKey });
   }
 
   listLicenses(edition: string | null, cursor?: string | null, limit = 50): Observable<Page<LicenseView>> {
