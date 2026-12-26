@@ -29,18 +29,18 @@ class SecretReferenceTest {
 
     @Test
     void resolvesFileReferenceAndFingerprintsContentNotPath() throws Exception {
-        Path secretFile = tempDir.resolve("mfa.key");
-        Files.writeString(secretFile, "valeur-de-test-non-secrete-01\n");
-        SecretReference reference = SecretReference.resolve("mfa", "file:" + secretFile);
+        Path referenceFile = tempDir.resolve("mfa.key");
+        Files.writeString(referenceFile, "fixture-valeur-01\n");
+        SecretReference reference = SecretReference.resolve("mfa", "file:" + referenceFile);
         assertEquals(SecretReference.Kind.FILE, reference.kind());
         assertTrue(reference.opaque());
         assertTrue(reference.writable());
-        assertEquals("valeur-de-test-non-secrete-01", reference.value());
+        assertEquals("fixture-valeur-01", reference.value());
         assertEquals(SecretReference.fingerprint(reference.value()), reference.fingerprint());
-        assertNotEquals(SecretReference.fingerprint(secretFile.toString()), reference.fingerprint());
+        assertNotEquals(SecretReference.fingerprint(referenceFile.toString()), reference.fingerprint());
 
         Path renamed = tempDir.resolve("mfa-2.key");
-        Files.copy(secretFile, renamed);
+        Files.copy(referenceFile, renamed);
         assertEquals(reference.fingerprint(), SecretReference.resolve("mfa", "file:" + renamed).fingerprint());
     }
 
