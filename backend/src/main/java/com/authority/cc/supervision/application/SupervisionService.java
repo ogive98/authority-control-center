@@ -1,5 +1,8 @@
 package com.authority.cc.supervision.application;
 
+import com.authority.cc.agent.application.BootstrapDiagnosticsService;
+import com.authority.cc.agent.application.BootstrapDiagnosticsService.FleetBootstrap;
+import com.authority.cc.agent.domain.BootstrapDiagnostics;
 import com.authority.cc.editions.domain.EditionCodes;
 import com.authority.cc.shared.error.ApiException;
 import com.authority.cc.supervision.domain.ConnectionStates;
@@ -41,16 +44,19 @@ public class SupervisionService {
     private static final int DAILY_WINDOW_DAYS = 7;
 
     private final SupervisionStore store;
+    private final BootstrapDiagnosticsService bootstrapDiagnostics;
     private final Duration staleAfter;
     private final Duration offlineAfter;
     private final Duration expiringWindow;
 
     public SupervisionService(
             SupervisionStore store,
+            BootstrapDiagnosticsService bootstrapDiagnostics,
             @Value("${cc.telemetry.stale-after:PT2M}") Duration staleAfter,
             @Value("${cc.telemetry.offline-after:PT5M}") Duration offlineAfter,
             @Value("${cc.supervision.command-expiring-window:PT5M}") Duration expiringWindow) {
         this.store = store;
+        this.bootstrapDiagnostics = bootstrapDiagnostics;
         this.staleAfter = staleAfter;
         this.offlineAfter = offlineAfter;
         this.expiringWindow = expiringWindow;
@@ -289,11 +295,55 @@ public class SupervisionService {
         for (CommandAlertRow row : store.expiredCommandsSince(edition, since, ALERT_LIMIT_PER_KIND)) {
             alerts.add(commandAlert("COMMAND_EXPIRED_24H", "INFO", row));
         }
+        addBootstrapAlerts(alerts, edition);
         alerts.sort(Comparator.comparing((SupervisionAlert a) -> SupervisionMetrics.severityRank(a.severity()))
                 .thenComparing(a -> a.observedAt() == null ? Instant.EPOCH : a.observedAt(), Comparator.reverseOrder())
                 .thenComparing(SupervisionAlert::code)
                 .thenComparing(SupervisionAlert::subjectId));
         return alerts;
+    }
+
+    private void addBootstrapAlerts(List<SupervisionAlert> alerts, String edition) {
+        List<SupervisionAlert> refusing = new ArrayList<>();
+        List<SupervisionAlert> stale = new ArrayList<>();
+        for (FleetBootstrap row : bootstrapDiagnostics.fleet()) {
+            if (!"ACTIVE".equals(row.installationStatus())) {
+                continue;
+            }
+            if (edition != null && !edition.equals(row.edition())) {
+                continue;
+            }
+            String installationId = row.installationId().toString();
+            if (row.state() == BootstrapDiagnostics.State.REFUSED) {
+                refusing.add(new SupervisionAlert(
+                        "RUNTIME_BOOTSTRAP_REFUSING",
+                        "WARN",
+                        "INSTALLATION",
+                        installationId,
+                        row.instanceName(),
+                        row.lastRefusalAt()));
+            } else if (row.state() == BootstrapDiagnostics.State.STALE) {
+                stale.add(new SupervisionAlert(
+                        "RUNTIME_BOOTSTRAP_STALE",
+                        "WARN",
+                        "INSTALLATION",
+                        installationId,
+                        row.instanceName(),
+                        row.lastPullAt()));
+            }
+        }
+        alerts.addAll(limitByObservedAtDesc(refusing));
+        alerts.addAll(limitByObservedAtDesc(stale));
+    }
+
+    private static List<SupervisionAlert> limitByObservedAtDesc(List<SupervisionAlert> alerts) {
+        return alerts.stream()
+                .sorted(Comparator.comparing(
+                                (SupervisionAlert a) -> a.observedAt() == null ? Instant.EPOCH : a.observedAt(),
+                                Comparator.reverseOrder())
+                        .thenComparing(SupervisionAlert::subjectId))
+                .limit(ALERT_LIMIT_PER_KIND)
+                .toList();
     }
 
     private static SupervisionAlert commandAlert(String code, String severity, CommandAlertRow row) {

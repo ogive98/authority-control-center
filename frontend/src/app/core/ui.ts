@@ -68,6 +68,20 @@ export function installationTone(status: string): string {
   return status === 'ACTIVE' ? 'ok' : 'danger';
 }
 
+export function bootstrapTone(state: string): string {
+  switch (state) {
+    case 'HEALTHY':
+      return 'ok';
+    case 'STALE':
+      return 'warn';
+    case 'REFUSED':
+    case 'REVOKED':
+      return 'danger';
+    default:
+      return '';
+  }
+}
+
 export function licenseTone(state: string): string {
   switch (state) {
     case 'ACTIVE':

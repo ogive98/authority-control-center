@@ -47,6 +47,62 @@ export interface InstallationView {
   revokedReason?: string | null;
 }
 
+export interface BootstrapDiagnostics {
+  generatedAt: string;
+  installation: {
+    id: string;
+    instanceId: string;
+    instanceName: string;
+    edition: string;
+    environment: string;
+    status: string;
+    keyFingerprint: string;
+    hostname?: string | null;
+    appVersion: string;
+    platform: string;
+    enrolledAt: string;
+    lastSeenAt?: string | null;
+    lastHealth?: string | null;
+    revokedAt?: string | null;
+    revokedReason?: string | null;
+  };
+  state: 'NEVER_PULLED' | 'HEALTHY' | 'STALE' | 'REFUSED' | 'REVOKED';
+  staleAfterSeconds: number;
+  lastPull?: {
+    sequence: number;
+    occurredAt: string;
+    licenseState?: string | null;
+    entitlementState?: string | null;
+    edition?: string | null;
+    keyId?: string | null;
+    offlineCacheUntil?: string | null;
+    correlationId?: string | null;
+  } | null;
+  lastRefusal?: {
+    sequence: number;
+    occurredAt: string;
+    action: string;
+    reason?: string | null;
+    correlationId?: string | null;
+  } | null;
+  offlineCacheUntil?: string | null;
+  offlineCacheActive: boolean;
+  counts: {
+    pulledTotal: number;
+    refusedTotal: number;
+    authRejectedTotal: number;
+    pulled24h: number;
+    refused24h: number;
+  };
+  recentEvents: {
+    sequence: number;
+    occurredAt: string;
+    action: string;
+    metadata: Record<string, unknown>;
+    correlationId?: string | null;
+  }[];
+}
+
 export interface TokenView {
   id: string;
   status: string;
@@ -680,6 +736,12 @@ export interface AuditEvent {
   hash: string;
 }
 
+export interface AuditFilters {
+  targetType?: string | null;
+  targetId?: string | null;
+  action?: string | null;
+}
+
 export interface Page<T> {
   items: T[];
   nextCursor?: string | null;
@@ -914,6 +976,10 @@ export class ControlApi {
     return this.post<InstallationView>(`/installations/${id}/rotate-key`, body, { stepUp, idempotencyKey });
   }
 
+  bootstrapDiagnostics(installationId: string): Observable<BootstrapDiagnostics> {
+    return this.get<BootstrapDiagnostics>(`/installations/${installationId}/bootstrap-diagnostics`);
+  }
+
   listLicenses(edition: string | null, cursor?: string | null, limit = 50): Observable<Page<LicenseView>> {
     return this.get<Page<LicenseView>>('/licenses', { edition, cursor, limit });
   }
@@ -1008,8 +1074,14 @@ export class ControlApi {
     return this.post<CommandView>(`/commands/${id}/cancel`, { reason }, { stepUp, idempotencyKey });
   }
 
-  listAudit(cursor?: string | null, limit = 50): Observable<Page<AuditEvent>> {
-    return this.get<Page<AuditEvent>>('/audit', { cursor, limit });
+  listAudit(cursor?: string | null, limit = 50, filters: AuditFilters = {}): Observable<Page<AuditEvent>> {
+    return this.get<Page<AuditEvent>>('/audit', {
+      cursor,
+      limit,
+      targetType: filters.targetType ?? null,
+      targetId: filters.targetId ?? null,
+      action: filters.action ?? null,
+    });
   }
 
   listRegistryComponents(

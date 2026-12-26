@@ -28,25 +28,41 @@ public class AuditService {
         this.json = json;
     }
 
-    public List<AuditEventView> list(Long beforeSequence, int limit) {
-        var rows = beforeSequence == null
-                ? jdbc.sql("""
-                        select sequence, id, occurred_at, actor_type, actor_id, action, target_type, target_id,
-                               metadata::text as metadata, correlation_id, hash
-                        from cc_audit_event order by sequence desc limit ?
-                        """)
-                        .param(limit)
-                        .query((rs, rowNum) -> mapView(rs))
-                        .list()
-                : jdbc.sql("""
-                        select sequence, id, occurred_at, actor_type, actor_id, action, target_type, target_id,
-                               metadata::text as metadata, correlation_id, hash
-                        from cc_audit_event where sequence < ? order by sequence desc limit ?
-                        """)
-                        .params(beforeSequence, limit)
-                        .query((rs, rowNum) -> mapView(rs))
-                        .list();
-        return rows;
+    public List<AuditEventView> list(Long beforeSequence, int limit, AuditFilter filter) {
+        StringBuilder sql = new StringBuilder("""
+                select sequence, id, occurred_at, actor_type, actor_id, action, target_type, target_id,
+                       metadata::text as metadata, correlation_id, hash
+                from cc_audit_event where 1 = 1
+                """);
+        List<Object> params = new java.util.ArrayList<>();
+        if (beforeSequence != null) {
+            sql.append(" and sequence < ?");
+            params.add(beforeSequence);
+        }
+        if (filter != null) {
+            if (filter.targetType() != null) {
+                sql.append(" and target_type = ?");
+                params.add(filter.targetType());
+            }
+            if (filter.targetId() != null) {
+                sql.append(" and target_id = ?");
+                params.add(filter.targetId());
+            }
+            if (filter.action() != null) {
+                sql.append(" and action = ?");
+                params.add(filter.action());
+            }
+        }
+        sql.append(" order by sequence desc limit ?");
+        params.add(limit);
+        return jdbc.sql(sql.toString())
+                .params(params)
+                .query((rs, rowNum) -> mapView(rs))
+                .list();
+    }
+
+    public record AuditFilter(String targetType, String targetId, String action) {
+        public static final AuditFilter NONE = new AuditFilter(null, null, null);
     }
 
     private AuditEventView mapView(java.sql.ResultSet rs) throws java.sql.SQLException {

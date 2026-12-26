@@ -77,6 +77,8 @@ cc:
     # fenêtre de rafraîchissement et durée de cache hors ligne du bundle de démarrage (L16, CC-ADR-026)
     bootstrap-refresh-after: ${CC_RUNTIME_BOOTSTRAP_REFRESH_AFTER:PT15M}
     bootstrap-offline-ttl: ${CC_RUNTIME_BOOTSTRAP_OFFLINE_TTL:PT24H}
+    # âge maximal du dernier bootstrap réussi avant diagnostic STALE et alerte (L18, CC-ADR-028)
+    bootstrap-diagnostics-stale-after: ${CC_RUNTIME_BOOTSTRAP_DIAGNOSTICS_STALE_AFTER:PT24H}
   telemetry:
     stale-after: ${CC_TELEMETRY_STALE_AFTER:PT2M}
     offline-after: ${CC_TELEMETRY_OFFLINE_AFTER:PT5M}

@@ -1,5 +1,7 @@
 package com.authority.cc.metrics.infrastructure.persistence;
 
+import java.sql.Timestamp;
+import java.time.Instant;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Repository;
 
@@ -13,7 +15,8 @@ public class MetricsStore {
     }
 
     /** Compteurs métier agrégés uniquement (aucune donnée nominative, aucun secret). */
-    public Snapshot snapshot() {
+    public Snapshot snapshot(Instant since24h) {
+        Timestamp since = Timestamp.from(since24h);
         return jdbc.sql("""
                 select
                   (select count(*) from cc_platform_customer where status = 'ACTIVE') as customers_active,
@@ -28,8 +31,14 @@ public class MetricsStore {
                   (select count(*) from cc_portal_account where status = 'ACTIVE') as portal_accounts_active,
                   (select count(*) from cc_oidc_client where status = 'ACTIVE') as oidc_clients_active,
                   (select count(*) from cc_operation where approval_state = 'PENDING_APPROVAL') as approvals_pending,
-                  (select count(*) from cc_alert_delivery where status = 'FAILED') as alert_deliveries_failed
+                  (select count(*) from cc_alert_delivery where status = 'FAILED') as alert_deliveries_failed,
+                  (select count(*) from cc_audit_event
+                    where action = 'RUNTIME_BOOTSTRAP_PULLED' and occurred_at >= ?) as runtime_bootstrap_pulls_24h,
+                  (select count(*) from cc_audit_event
+                    where action in ('RUNTIME_BOOTSTRAP_REFUSED', 'INSTALLATION_AUTH_REJECTED')
+                      and occurred_at >= ?) as runtime_bootstrap_refusals_24h
                 """)
+                .params(since, since)
                 .query((rs, rowNum) -> new Snapshot(
                         rs.getLong("customers_active"),
                         rs.getLong("instances_active"),
@@ -42,7 +51,9 @@ public class MetricsStore {
                         rs.getLong("portal_accounts_active"),
                         rs.getLong("oidc_clients_active"),
                         rs.getLong("approvals_pending"),
-                        rs.getLong("alert_deliveries_failed")))
+                        rs.getLong("alert_deliveries_failed"),
+                        rs.getLong("runtime_bootstrap_pulls_24h"),
+                        rs.getLong("runtime_bootstrap_refusals_24h")))
                 .single();
     }
 
@@ -58,5 +69,7 @@ public class MetricsStore {
             long portalAccountsActive,
             long oidcClientsActive,
             long approvalsPending,
-            long alertDeliveriesFailed) {}
+            long alertDeliveriesFailed,
+            long runtimeBootstrapPulls24h,
+            long runtimeBootstrapRefusals24h) {}
 }

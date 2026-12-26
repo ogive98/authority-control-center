@@ -1,10 +1,14 @@
 package com.authority.cc.metrics.application;
 
+import com.authority.cc.agent.application.BootstrapDiagnosticsService;
+import com.authority.cc.agent.domain.BootstrapDiagnostics;
 import com.authority.cc.metrics.infrastructure.persistence.MetricsStore;
 import com.authority.cc.slo.application.SloService;
 import com.authority.cc.slo.domain.SloEndpoint;
 import io.micrometer.core.instrument.Gauge;
 import io.micrometer.prometheusmetrics.PrometheusMeterRegistry;
+import java.time.Duration;
+import java.time.Instant;
 import java.util.EnumMap;
 import java.util.Map;
 import java.util.concurrent.atomic.AtomicLong;
@@ -23,6 +27,7 @@ public class MetricsService {
     private final PrometheusMeterRegistry registry;
     private final MetricsStore store;
     private final SloService slo;
+    private final BootstrapDiagnosticsService bootstrapDiagnostics;
     private final String scrapeToken;
 
     private final AtomicLong customersActive;
@@ -37,6 +42,9 @@ public class MetricsService {
     private final AtomicLong oidcClientsActive;
     private final AtomicLong approvalsPending;
     private final AtomicLong alertDeliveriesFailed;
+    private final AtomicLong runtimeBootstrapPulls24h;
+    private final AtomicLong runtimeBootstrapRefusals24h;
+    private final AtomicLong runtimeBootstrapStaleInstallations;
 
     private final AtomicReference<Double> availabilityPercent = new AtomicReference<>(null);
     private final Map<SloEndpoint, AtomicLong> sloRequests = new EnumMap<>(SloEndpoint.class);
@@ -47,11 +55,13 @@ public class MetricsService {
             PrometheusMeterRegistry registry,
             MetricsStore store,
             SloService slo,
+            BootstrapDiagnosticsService bootstrapDiagnostics,
             @Value("${cc.metrics.scrape-token:}") String scrapeToken,
             @Value("${cc.build.version:0.1.0-SNAPSHOT}") String buildVersion) {
         this.registry = registry;
         this.store = store;
         this.slo = slo;
+        this.bootstrapDiagnostics = bootstrapDiagnostics;
         this.scrapeToken = scrapeToken == null ? "" : scrapeToken.trim();
         Gauge.builder("cc.build.info", () -> 1)
                 .description("Control Center build information")
@@ -75,6 +85,9 @@ public class MetricsService {
         oidcClientsActive = gauge("cc.business.oidc_clients.active");
         approvalsPending = gauge("cc.business.approvals.pending");
         alertDeliveriesFailed = gauge("cc.business.alert_deliveries.failed");
+        runtimeBootstrapPulls24h = gauge("cc.business.runtime_bootstrap.pulls_24h");
+        runtimeBootstrapRefusals24h = gauge("cc.business.runtime_bootstrap.refusals_24h");
+        runtimeBootstrapStaleInstallations = gauge("cc.business.runtime_bootstrap.stale_installations");
         for (SloEndpoint endpoint : SloEndpoint.values()) {
             sloRequests.put(endpoint, taggedGauge("cc.slo.requests", endpoint, "Requêtes échantillonnées sur 24 h"));
             sloErrors.put(endpoint, taggedGauge("cc.slo.errors", endpoint, "Erreurs échantillonnées sur 24 h"));
@@ -96,7 +109,8 @@ public class MetricsService {
     }
 
     public void refresh() {
-        MetricsStore.Snapshot snapshot = store.snapshot();
+        Instant now = Instant.now();
+        MetricsStore.Snapshot snapshot = store.snapshot(now.minus(Duration.ofHours(24)));
         customersActive.set(snapshot.customersActive());
         instancesActive.set(snapshot.instancesActive());
         installationsActive.set(snapshot.installationsActive());
@@ -109,6 +123,17 @@ public class MetricsService {
         oidcClientsActive.set(snapshot.oidcClientsActive());
         approvalsPending.set(snapshot.approvalsPending());
         alertDeliveriesFailed.set(snapshot.alertDeliveriesFailed());
+        runtimeBootstrapPulls24h.set(snapshot.runtimeBootstrapPulls24h());
+        runtimeBootstrapRefusals24h.set(snapshot.runtimeBootstrapRefusals24h());
+        try {
+            long stale = bootstrapDiagnostics.fleet().stream()
+                    .filter(row -> "ACTIVE".equals(row.installationStatus())
+                            && row.state() == BootstrapDiagnostics.State.STALE)
+                    .count();
+            runtimeBootstrapStaleInstallations.set(stale);
+        } catch (RuntimeException ex) {
+            log.warn("Runtime bootstrap diagnostics metrics refresh failed");
+        }
         try {
             var overview = slo.overview("24h");
             availabilityPercent.set(overview.availability().availabilityPercent());

@@ -1,13 +1,14 @@
 import { Component, inject, signal, ChangeDetectionStrategy } from '@angular/core';
+import { FormsModule } from '@angular/forms';
 import { Router } from '@angular/router';
-import { AuditEvent, ControlApi } from '../core/api.service';
+import { AuditEvent, AuditFilters, ControlApi } from '../core/api.service';
 import { AuthService, problemMessage } from '../core/auth.service';
 import { fmtDateTime, isUnauthorized, shortId } from '../core/ui';
 
 @Component({
   selector: 'cc-audit-page',
   changeDetection: ChangeDetectionStrategy.OnPush,
-  imports: [],
+  imports: [FormsModule],
   template: `
     <section class="ops-head">
       <div>
@@ -29,6 +30,53 @@ import { fmtDateTime, isUnauthorized, shortId } from '../core/ui';
       Le journal d’audit est partagé par toutes les éditions ; chaque événement porte son édition
       dans les métadonnées quand elle s’applique.
     </p>
+
+    <section class="card">
+      <h2>Filtres</h2>
+      <form class="ops-form" (ngSubmit)="applyFilters()">
+        <div class="field">
+          <label for="audit-target-type">Type de cible</label>
+          <input
+            id="audit-target-type"
+            name="auditTargetType"
+            maxlength="40"
+            placeholder="INSTALLATION"
+            [ngModel]="targetType()"
+            (ngModelChange)="targetType.set($event)"
+          />
+        </div>
+        <div class="field">
+          <label for="audit-target-id">Identifiant de cible</label>
+          <input
+            id="audit-target-id"
+            name="auditTargetId"
+            maxlength="128"
+            placeholder="UUID de l’installation"
+            [ngModel]="targetId()"
+            (ngModelChange)="targetId.set($event)"
+          />
+        </div>
+        <div class="field">
+          <label for="audit-action">Action</label>
+          <input
+            id="audit-action"
+            name="auditAction"
+            maxlength="80"
+            placeholder="RUNTIME_BOOTSTRAP_PULLED"
+            [ngModel]="action()"
+            (ngModelChange)="action.set($event)"
+          />
+        </div>
+        <div class="form-actions">
+          <button class="btn" type="submit" [disabled]="loading()">Filtrer</button>
+          <button class="btn ghost" type="button" (click)="clearFilters()" [disabled]="loading()">Effacer</button>
+        </div>
+      </form>
+      <p class="hint">
+        Filtres serveur appliqués avant la pagination : la cible (type requis dès que l’identifiant est
+        renseigné) et l’action, en majuscules.
+      </p>
+    </section>
 
     <section class="card">
       <h2>Événements ({{ items().length }})</h2>
@@ -91,6 +139,10 @@ export class AuditPage {
   readonly nextCursor = signal<string | null>(null);
   readonly loading = signal(false);
   readonly error = signal('');
+  readonly targetType = signal('');
+  readonly targetId = signal('');
+  readonly action = signal('');
+  private readonly filters = signal<AuditFilters>({});
 
   protected readonly fmtDateTime = fmtDateTime;
   protected readonly shortId = shortId;
@@ -109,10 +161,27 @@ export class AuditPage {
       .join(' · ');
   }
 
+  applyFilters(): void {
+    this.filters.set({
+      targetType: this.targetType().trim() || null,
+      targetId: this.targetId().trim() || null,
+      action: this.action().trim() || null,
+    });
+    this.reload();
+  }
+
+  clearFilters(): void {
+    this.targetType.set('');
+    this.targetId.set('');
+    this.action.set('');
+    this.filters.set({});
+    this.reload();
+  }
+
   reload(): void {
     this.loading.set(true);
     this.error.set('');
-    this.api.listAudit(null, 100).subscribe({
+    this.api.listAudit(null, 100, this.filters()).subscribe({
       next: (page) => {
         this.items.set(page.items);
         this.nextCursor.set(page.nextCursor ?? null);
@@ -131,7 +200,7 @@ export class AuditPage {
       return;
     }
     this.loading.set(true);
-    this.api.listAudit(cursor, 100).subscribe({
+    this.api.listAudit(cursor, 100, this.filters()).subscribe({
       next: (page) => {
         this.items.update((rows) => [...rows, ...page.items]);
         this.nextCursor.set(page.nextCursor ?? null);

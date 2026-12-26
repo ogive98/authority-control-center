@@ -391,6 +391,27 @@ table.ops-table {
   background: #e3eefb;
   color: #1f4d78;
 }
+.diag-state {
+  margin-top: 0.3rem;
+}
+.diag-panel {
+  border: 1px solid var(--cc-border);
+  border-radius: var(--cc-radius);
+  padding: 0.85rem 1rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.75rem;
+}
+.diag-panel h3 {
+  margin: 0;
+  font-size: 0.92rem;
+  font-weight: 600;
+}
+.diag-panel .ops-head p.hint {
+  margin: 0.2rem 0 0;
+  color: var(--cc-muted);
+  font-size: 0.85rem;
+}
 .mono {
   font-family: ui-monospace, 'Cascadia Mono', Consolas, monospace;
   font-size: 0.82rem;

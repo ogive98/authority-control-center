@@ -2,6 +2,7 @@ import { Component, computed, effect, inject, signal, untracked, ChangeDetection
 import { FormsModule } from '@angular/forms';
 import { Router, RouterLink } from '@angular/router';
 import {
+  BootstrapDiagnostics,
   ControlApi,
   Customer,
   Edition,
@@ -15,6 +16,7 @@ import {
 import { AuthService, problemMessage } from '../core/auth.service';
 import { EditionContext } from '../core/edition-context.service';
 import {
+  bootstrapTone,
   componentTone,
   fmtDate,
   fmtDateTime,
@@ -504,8 +506,23 @@ const EMPTY_ROTATE_KEY: RotateKeyForm = { publicKey: '', reason: '', stepUp: '' 
                     <td>{{ fmtDateTime(inst.lastSeenAt) }}</td>
                     <td>
                       <span [class]="badgeClass(installationTone(inst.status))">{{ inst.status }}</span>
+                      @if (diagnostics(); as diag) {
+                        @if (diag.installation.id === inst.id) {
+                          <div class="diag-state">
+                            <span [class]="badgeClass(bootstrapTone(diag.state))">{{ diag.state }}</span>
+                          </div>
+                        }
+                      }
                     </td>
                     <td class="actions">
+                      <button
+                        class="btn ghost small"
+                        type="button"
+                        (click)="loadDiagnostics(inst.id)"
+                        [disabled]="diagnosticsLoading() === inst.id"
+                      >
+                        {{ diagnosticsLoading() === inst.id ? 'Chargement…' : 'Diagnostic' }}
+                      </button>
                       @if (inst.status === 'ACTIVE') {
                         <button
                           class="btn ghost small"
@@ -620,6 +637,143 @@ const EMPTY_ROTATE_KEY: RotateKeyForm = { publicKey: '', reason: '', stepUp: '' 
               <button class="btn ghost" type="button" (click)="installationRotateTarget.set(null)">Annuler</button>
             </div>
           </form>
+        }
+
+        @if (diagnostics(); as diag) {
+          <div class="diag-panel">
+            <div class="ops-head">
+              <div>
+                <h3>Diagnostic de démarrage — {{ diag.installation.hostname || shortId(diag.installation.id) }}</h3>
+                <p class="hint">
+                  Lecture seule dérivée du journal d’audit ; aucun événement n’est écrit. Fraîcheur exigée :
+                  {{ diag.staleAfterSeconds }} s après le dernier pull réussi.
+                </p>
+              </div>
+              <div class="ops-actions">
+                <span [class]="badgeClass(bootstrapTone(diag.state))">{{ diag.state }}</span>
+                <button
+                  class="btn ghost small"
+                  type="button"
+                  (click)="loadDiagnostics(diag.installation.id)"
+                  [disabled]="diagnosticsLoading() === diag.installation.id"
+                >
+                  Actualiser
+                </button>
+                <button class="btn ghost small" type="button" (click)="clearDiagnostics()">Fermer</button>
+              </div>
+            </div>
+            <div class="table-wrap">
+              <table class="ops-table">
+                <tbody>
+                  <tr>
+                    <th>Instance</th>
+                    <td>
+                      {{ diag.installation.instanceName }} · {{ diag.installation.edition }} ·
+                      {{ diag.installation.environment }}
+                    </td>
+                  </tr>
+                  <tr>
+                    <th>Installation</th>
+                    <td>
+                      <span class="mono">{{ shortId(diag.installation.id) }}</span>
+                      <span [class]="badgeClass(installationTone(diag.installation.status))">
+                        {{ diag.installation.status }}
+                      </span>
+                      <div class="small muted">
+                        clé {{ diag.installation.keyFingerprint.slice(0, 16) }}… · enrôlée
+                        {{ fmtDateTime(diag.installation.enrolledAt) }} · dernier contact
+                        {{ fmtDateTime(diag.installation.lastSeenAt) }}
+                      </div>
+                    </td>
+                  </tr>
+                  <tr>
+                    <th>Dernier pull réussi</th>
+                    <td>
+                      @if (diag.lastPull; as pull) {
+                        <div>
+                          {{ fmtDateTime(pull.occurredAt) }}
+                          <span class="badge">{{ pull.licenseState || '—' }} / {{ pull.entitlementState || '—' }}</span>
+                        </div>
+                        <div class="small muted">
+                          édition {{ pull.edition || '—' }} · clé {{ pull.keyId || '—' }} · séquence
+                          {{ pull.sequence }} · corrélation {{ shortId(pull.correlationId) }}
+                        </div>
+                      } @else {
+                        <span class="muted">Aucun pull réussi.</span>
+                      }
+                    </td>
+                  </tr>
+                  <tr>
+                    <th>Dernier refus</th>
+                    <td>
+                      @if (diag.lastRefusal; as refusal) {
+                        <div>
+                          {{ fmtDateTime(refusal.occurredAt) }}
+                          <span class="badge danger">{{ refusal.action }}</span>
+                        </div>
+                        <div class="small muted">
+                          raison {{ refusal.reason || '—' }} · séquence {{ refusal.sequence }} · corrélation
+                          {{ shortId(refusal.correlationId) }}
+                        </div>
+                      } @else {
+                        <span class="muted">Aucun refus journalisé.</span>
+                      }
+                    </td>
+                  </tr>
+                  <tr>
+                    <th>Cache hors ligne</th>
+                    <td>
+                      @if (diag.offlineCacheUntil) {
+                        <span [class]="badgeClass(diag.offlineCacheActive ? 'ok' : 'warn')">
+                          {{ diag.offlineCacheActive ? 'ACTIF' : 'EXPIRÉ' }}
+                        </span>
+                        jusqu’au {{ fmtDateTime(diag.offlineCacheUntil) }}
+                      } @else {
+                        <span class="muted">—</span>
+                      }
+                    </td>
+                  </tr>
+                  <tr>
+                    <th>Compteurs</th>
+                    <td>
+                      pulls {{ diag.counts.pulledTotal }} (24 h : {{ diag.counts.pulled24h }}) · refus
+                      {{ diag.counts.refusedTotal }} (24 h : {{ diag.counts.refused24h }}) · rejets
+                      d’authentification {{ diag.counts.authRejectedTotal }}
+                    </td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+            <h3>Événements récents ({{ diag.recentEvents.length }})</h3>
+            @if (diag.recentEvents.length === 0) {
+              <p class="empty">Aucun événement de bootstrap.</p>
+            } @else {
+              <div class="table-wrap">
+                <table class="ops-table">
+                  <thead>
+                    <tr>
+                      <th>#</th>
+                      <th>Horodatage</th>
+                      <th>Action</th>
+                      <th>Métadonnées</th>
+                      <th>Corrélation</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    @for (ev of diag.recentEvents; track ev.sequence) {
+                      <tr>
+                        <td class="mono">{{ ev.sequence }}</td>
+                        <td>{{ fmtDateTime(ev.occurredAt) }}</td>
+                        <td class="mono">{{ ev.action }}</td>
+                        <td class="mono small">{{ eventMeta(ev.metadata) }}</td>
+                        <td class="mono muted small">{{ shortId(ev.correlationId) }}</td>
+                      </tr>
+                    }
+                  </tbody>
+                </table>
+              </div>
+            }
+          </div>
         }
 
         <h3>Télémétrie ({{ telemetry()?.installations?.length ?? 0 }})</h3>
@@ -784,6 +938,8 @@ export class InstancesPage {
   readonly telemetryLoading = signal(false);
   readonly registry = signal<InstanceRegistryView | null>(null);
   readonly registryLoading = signal(false);
+  readonly diagnostics = signal<BootstrapDiagnostics | null>(null);
+  readonly diagnosticsLoading = signal<string | null>(null);
 
   readonly createForm = signal<CreateForm>({ ...EMPTY_CREATE });
   readonly tokenForm = signal<SecureForm>({ ...EMPTY_SECURE });
@@ -809,6 +965,7 @@ export class InstancesPage {
   protected readonly instanceTone = instanceTone;
   protected readonly tokenTone = tokenTone;
   protected readonly installationTone = installationTone;
+  protected readonly bootstrapTone = bootstrapTone;
   protected readonly freshnessTone = freshnessTone;
   protected readonly componentTone = componentTone;
   protected readonly lifecycleTone = lifecycleTone;
@@ -820,6 +977,7 @@ export class InstancesPage {
       untracked(() => {
         this.detail.set(null);
         this.issuedToken.set(null);
+        this.clearDiagnostics();
         this.reload(selected);
       });
     });
@@ -1023,6 +1181,7 @@ export class InstancesPage {
     this.issuedToken.set(null);
     this.telemetry.set(null);
     this.registry.set(null);
+    this.clearDiagnostics();
     this.api.getInstance(id).subscribe({
       next: (instance) => {
         this.detail.set(instance);
@@ -1041,6 +1200,7 @@ export class InstancesPage {
     this.tokenTarget.set(null);
     this.installationTarget.set(null);
     this.statusAction.set(null);
+    this.clearDiagnostics();
   }
 
   private refreshDetail(): void {
@@ -1048,6 +1208,7 @@ export class InstancesPage {
     if (!d) {
       return;
     }
+    this.clearDiagnostics();
     this.api.getInstance(d.id).subscribe({
       next: (instance) => this.detail.set(instance),
       error: (err) => this.fail(err),
@@ -1082,6 +1243,36 @@ export class InstancesPage {
         this.fail(err);
       },
     });
+  }
+
+  loadDiagnostics(installationId: string): void {
+    this.diagnosticsLoading.set(installationId);
+    this.error.set('');
+    this.api.bootstrapDiagnostics(installationId).subscribe({
+      next: (view) => {
+        this.diagnosticsLoading.set(null);
+        this.diagnostics.set(view);
+      },
+      error: (err) => {
+        this.diagnosticsLoading.set(null);
+        this.fail(err);
+      },
+    });
+  }
+
+  clearDiagnostics(): void {
+    this.diagnostics.set(null);
+    this.diagnosticsLoading.set(null);
+  }
+
+  eventMeta(metadata: Record<string, unknown>): string {
+    const entries = Object.entries(metadata ?? {});
+    if (entries.length === 0) {
+      return '—';
+    }
+    return entries
+      .map(([k, v]) => k + '=' + (typeof v === 'string' ? v : JSON.stringify(v)))
+      .join(' · ');
   }
 
   copyToken(token: string): void {
