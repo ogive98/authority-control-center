@@ -58,6 +58,20 @@ Rotation livrée (CC-ADR-017) par la console ou l'API, réservée au rôle `ADMI
 
 Fréquence : annuelle, ou immédiate en cas de compromission. L'opération est tracée (`SIGNING_KEY_ROTATE`, audit `SIGNING_KEY_ROTATED`, risque L3).
 
+### 6 bis. Exploitation de la clé active (L19, CC-ADR-029, V18)
+
+- **Chevauchement** : à la rotation, la clé retirée reçoit `overlap_until = retired_at + CC_SIGNING_KEY_ROTATION_OVERLAP` (défaut `P7D`). Les clés retirées restent publiées indéfiniment dans `/keys/history` : le chevauchement borne la période de transition attendue, il ne retire jamais la vérification des documents déjà signés.
+- **Statut d'expiration** : `GET /control/v1/operator/signing-keys/rotation-status` (ADMIN, lecture seule) expose l'âge de la clé active, `expiresAt = createdAt + CC_SIGNING_KEY_MAX_AGE` (défaut `P90D`) et l'état `OK|EXPIRING|EXPIRED` (`EXPIRING` dans la fenêtre `CC_SIGNING_KEY_EXPIRY_WARNING`, défaut `P14D`). L'expiration est une **alerte d'exploitation**, jamais un blocage de signature ni une rotation automatique non supervisée (L3).
+- **Alertes et jauges** : alertes plateforme `SIGNING_KEY_EXPIRING` (WARN) / `SIGNING_KEY_EXPIRED` (CRITICAL) ; jauges Prometheus `cc_business_signing_key_age_seconds` et `cc_business_signing_key_overlap_active` (0/1) sur le scrape à jeton.
+- **Action opérateur** : surveiller le badge `EXPIRING`/`EXPIRED` et les alertes, planifier la rotation (§6) avant l'âge maximal ; configurer la collecte Prometheus/Grafana et les règles d'alerte. Seuils et agenda relèvent de la politique de sécurité du propriétaire.
+
+### 6 ter. Rétention d'exploitation (L20, CC-ADR-030, sans migration)
+
+- **Purge planifiée** des données périssables déjà mortes (tentatives de connexion, sessions opérateur/portail closes, codes et jetons OIDC morts, livraisons d'alertes), par lots bornés (`CC_RETENTION_BATCH_SIZE`, défaut `10000`), au-delà des rétentions `CC_RETENTION_LOGIN_ATTEMPT`/`SESSION`/`OIDC` (défaut `P30D`) et `CC_RETENTION_ALERT_DELIVERY` (défaut `P90D`). Activable par `CC_RETENTION_ENABLED` (défaut `true`), intervalle `CC_RETENTION_PURGE_INTERVAL_MS` (défaut `3600000`). **Jamais** l'audit, les opérations, les licences, les entitlements ni les jetons d'enrôlement ; les agrégats SLO sont purgés séparément par le service SLO (35 jours).
+- **Statut et purge manuelle** : `GET /control/v1/operator/retention/status` (ADMIN, lecture seule, lignes éligibles par cible) ; `POST /control/v1/operator/retention/purge` (ADMIN, CSRF + step-up + `Idempotency-Key`, motif 8..500, L2 simple contrôle, rejeu idempotent, audit `RETENTION_PURGED`). La purge planifiée n'audite (`SYSTEM`, `retention-scheduler`) que si des lignes ont été supprimées.
+- **Export audité du journal d'audit** : `GET /control/v1/operator/audit/export` (permission `audit.read`, lecture seule, séquence croissante, champs du chaînage `prevHash`/`hash`, filtres `targetType`/`targetId`/`action`, plafond `CC_AUDIT_EXPORT_MAX_ROWS` défaut `10000` + `X-Report-Truncated`, RFC 4180 anti-injection de formule, audit `AUDIT_EXPORTED`). **Vérifier périodiquement hors ligne** l'intégrité du journal exporté (recalcul des empreintes SHA-256 et chaînage depuis GENESIS, métadonnées re-canonisées) et archiver les exports hors plateforme.
+- **Action opérateur** : choisir les durées de rétention selon la politique de conservation réelle et les obligations légales, planifier la purge et l'archivage ; la purge ne supprime aucune donnée vivante ni trace d'audit/opération.
+
 ## 7. Récapitulatif
 
 | Secret | Rotation | État |
@@ -68,3 +82,5 @@ Fréquence : annuelle, ou immédiate en cas de compromission. L'opération est t
 | Mot de passe `cc_app`, `cc_migrator` | `\password` puis `.env` | livré |
 | `CC_MFA_ENCRYPTION_KEY` | clé précédente acceptée, rechiffrement au démarrage | livré, testé (CC-ADR-017) |
 | Paire Ed25519 de signature | rotation par l'administrateur (L3), historique public des clés | livré, testé (CC-ADR-017) |
+| Exploitation de la clé active | chevauchement `overlap_until`, statut `rotation-status`, alertes/jauges d'expiration (V18) | livré, testé (CC-ADR-029) |
+| Rétention d'exploitation | purge planifiée par lots + purge manuelle ADMIN (L2), export audité du journal d'audit | livré, testé (CC-ADR-030) |

@@ -99,6 +99,62 @@ public class AuditService {
             String correlationId,
             String hash) {}
 
+    /** Lignes d'export avec tous les champs entrant dans le chaînage (L20, CC-ADR-030), ordre séquence croissant. */
+    public List<ExportRow> exportRows(AuditFilter filter, int limit) {
+        StringBuilder sql = new StringBuilder("""
+                select sequence, id, occurred_at, actor_type, actor_id, action, target_type, target_id,
+                       metadata::text as metadata, correlation_id, prev_hash, hash
+                from cc_audit_event where 1 = 1
+                """);
+        List<Object> params = new java.util.ArrayList<>();
+        if (filter != null) {
+            if (filter.targetType() != null) {
+                sql.append(" and target_type = ?");
+                params.add(filter.targetType());
+            }
+            if (filter.targetId() != null) {
+                sql.append(" and target_id = ?");
+                params.add(filter.targetId());
+            }
+            if (filter.action() != null) {
+                sql.append(" and action = ?");
+                params.add(filter.action());
+            }
+        }
+        sql.append(" order by sequence asc limit ?");
+        params.add(limit);
+        return jdbc.sql(sql.toString())
+                .params(params)
+                .query((rs, rowNum) -> new ExportRow(
+                        rs.getLong("sequence"),
+                        rs.getObject("id", UUID.class),
+                        rs.getTimestamp("occurred_at").toInstant(),
+                        rs.getString("actor_type"),
+                        rs.getString("actor_id"),
+                        rs.getString("action"),
+                        rs.getString("target_type"),
+                        rs.getString("target_id"),
+                        rs.getString("metadata"),
+                        rs.getString("correlation_id"),
+                        rs.getString("prev_hash"),
+                        rs.getString("hash")))
+                .list();
+    }
+
+    public record ExportRow(
+            long sequence,
+            UUID id,
+            Instant occurredAt,
+            String actorType,
+            String actorId,
+            String action,
+            String targetType,
+            String targetId,
+            String canonicalMetadata,
+            String correlationId,
+            String prevHash,
+            String hash) {}
+
     @Transactional
     public UUID append(
             String actorType,

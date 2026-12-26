@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: AUTHORITY PRO Control Center — Control API (draft Gate 1)
-  version: 0.19.0-draft
+  version: 0.20.0-draft
   description: >
     Contrat brouillon de la verticale pilote (gate 1). Endpoints agent et opérateur
     autour de la licence, des entitlements séparés, de l'enrôlement et du heartbeat.
@@ -65,6 +65,21 @@ info:
     overlap_active, export CSV du rapport de flotte GET /operator/bootstrap-report
     (lecture seule, permission read, export audité FLEET_REPORT_EXPORTED, filtre
     edition, RFC 4180 et neutralisation des préfixes de formule).
+    L20 (CC-ADR-030) : rétention et archivage d'exploitation — purge planifiée par
+    lots des données périssables déjà mortes (tentatives de connexion, sessions
+    opérateur/portail closes, codes et jetons OIDC morts, livraisons d'alertes ;
+    rétentions CC_RETENTION_LOGIN_ATTEMPT/SESSION/OIDC défaut P30D et
+    CC_RETENTION_ALERT_DELIVERY défaut P90D, CC_RETENTION_BATCH_SIZE défaut 10000,
+    CC_RETENTION_ENABLED défaut true), jamais l'audit ni les opérations ni les
+    licences ; statut ADMIN GET /operator/retention/status (lecture seule, lignes
+    éligibles par cible, dernière purge), purge manuelle ADMIN
+    POST /operator/retention/purge (L2 simple contrôle, step-up, Idempotency-Key,
+    audit RETENTION_PURGED, rejeu idempotent), purge planifiée SYSTEM sans bruit à
+    vide ; export CSV audité du journal d'audit GET /operator/audit/export
+    (permission audit.read, séquence croissante, champs du chaînage prevHash/hash,
+    filtres targetType/targetId/action, plafond CC_AUDIT_EXPORT_MAX_ROWS défaut
+    10000 et X-Report-Truncated, RFC 4180, anti-injection de formule, intégrité
+    vérifiable hors ligne, audit AUDIT_EXPORTED) ; aucune migration (V1–V18).
     L9.2 (CC-ADR-018) : Marketplace — éditeurs (OFFICIAL/PARTNER), fiches
     (MODULE/EXTENSION/CONNECTOR/TEMPLATE/COMPONENT), versions semver avec revue de
     sécurité et certification, manifeste de version signé Ed25519 (clés optionnelles
@@ -2589,6 +2604,91 @@ paths:
       responses:
         '200':
           description: Rapport CSV en pièce jointe (X-Report-Row-Count = nombre de lignes de données)
+          content:
+            text/csv:
+              schema: { type: string }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+  /operator/retention/status:
+    get:
+      summary: Statut de rétention d'exploitation (L20, ADMIN, lecture seule)
+      description: >
+        État activé/désactivé, intervalle et taille de lot de la purge planifiée,
+        lignes éligibles par cible périssable et dernière purge. Aucune écriture
+        d'audit.
+      operationId: getRetentionStatus
+      security:
+        - operatorSession: []
+      responses:
+        '200':
+          description: Statut de rétention dérivé
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/RetentionStatus' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+  /operator/retention/purge:
+    post:
+      summary: Purge manuelle des données périssables (L20, ADMIN, L2 simple contrôle, idempotent)
+      description: >
+        Supprime par lots les données déjà mortes au-delà de la rétention (jamais
+        l'audit, les opérations ni les licences). Opération RETENTION_PURGE, audit
+        RETENTION_PURGED. Rejeu du même Idempotency-Key sans nouvelle suppression.
+      operationId: purgeRetention
+      security:
+        - operatorSession: []
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+        - $ref: '#/components/parameters/StepUpCode'
+        - $ref: '#/components/parameters/CsrfToken'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/RetentionPurgeRequest' }
+      responses:
+        '200':
+          description: Purge effectuée (ou résultat rejoué si même Idempotency-Key)
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/RetentionPurgeResult' }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
+  /operator/audit/export:
+    get:
+      summary: Export CSV audité du journal d'audit (L20, permission audit.read, lecture seule)
+      description: >
+        Export par séquence croissante des champs du chaînage (sequence, id,
+        occurredAt, actorType, actorId, action, targetType, targetId, metadata
+        (jsonb, à re-canoniser hors ligne), correlationId, prevHash, hash). RFC 4180 (CRLF, guillemets
+        doublés), préfixes de formule neutralisés. Plafond CC_AUDIT_EXPORT_MAX_ROWS
+        (défaut 10000) ; au-delà X-Report-Truncated=true. Chaque export réussi écrit
+        un événement d'audit AUDIT_EXPORTED (rowCount, truncated, filtres).
+        Intégrité vérifiable hors ligne par recalcul des empreintes et du chaînage.
+      operationId: exportAuditCsv
+      security:
+        - operatorSession: []
+      parameters:
+        - name: targetType
+          in: query
+          description: Filtre par type de cible (majuscules), appliqué avant l'export
+          schema: { type: string, pattern: '^[A-Z][A-Z0-9_]{1,39}$' }
+        - name: targetId
+          in: query
+          description: Filtre par identifiant de cible ; exige targetType
+          schema: { type: string, pattern: '^[A-Za-z0-9_.:-]{1,128}$' }
+        - name: action
+          in: query
+          description: Filtre par action d'audit (majuscules), appliqué avant l'export
+          schema: { type: string, pattern: '^[A-Z][A-Z0-9_]{1,79}$' }
+      responses:
+        '200':
+          description: >
+            Journal CSV en pièce jointe (X-Report-Row-Count = lignes exportées,
+            X-Report-Truncated = true si le plafond est atteint)
           content:
             text/csv:
               schema: { type: string }
@@ -6233,6 +6333,55 @@ components:
         retiredAt: { type: string, format: date-time }
         overlapUntil: { type: string, format: date-time }
         active: { type: boolean, description: overlapUntil strictement dans le futur }
+
+    RetentionStatus:
+      type: object
+      required: [generatedAt, enabled, purgeIntervalSeconds, batchSize, targets]
+      properties:
+        generatedAt: { type: string, format: date-time }
+        enabled: { type: boolean, description: CC_RETENTION_ENABLED (défaut true) }
+        purgeIntervalSeconds: { type: integer, format: int64, description: CC_RETENTION_PURGE_INTERVAL_MS / 1000 (défaut 3600) }
+        batchSize: { type: integer, format: int32, description: CC_RETENTION_BATCH_SIZE (défaut 10000) }
+        targets:
+          type: array
+          items: { $ref: '#/components/schemas/RetentionTargetStatus' }
+        lastRun:
+          nullable: true
+          allOf:
+            - $ref: '#/components/schemas/RetentionLastRun'
+    RetentionTargetStatus:
+      type: object
+      required: [key, table, retentionSeconds, eligibleRows]
+      properties:
+        key:
+          type: string
+          enum: [loginAttempts, operatorSessions, portalSessions, oidcAuthCodes, oidcRefreshTokens, alertDeliveries]
+        table: { type: string, description: Table PostgreSQL de la cible (énumération fermée) }
+        retentionSeconds: { type: integer, format: int64, description: Durée de rétention configurée (CC_RETENTION_*) }
+        eligibleRows: { type: integer, format: int64, minimum: 0, description: Données mortes antérieures au seuil, comptées à la lecture }
+    RetentionLastRun:
+      type: object
+      required: [occurredAt, actorType]
+      properties:
+        occurredAt: { type: string, format: date-time }
+        actorType: { type: string, enum: [OPERATOR, SYSTEM], description: OPERATOR (purge manuelle) ou SYSTEM (purge planifiée) }
+        actorId: { type: string, nullable: true, description: UUID opérateur ou retention-scheduler }
+        metadata: { type: object, additionalProperties: true, description: Compteurs par cible et total }
+    RetentionPurgeResult:
+      type: object
+      required: [purgedAt, counts, total]
+      properties:
+        purgedAt: { type: string, format: date-time }
+        counts:
+          type: object
+          additionalProperties: { type: integer, format: int64 }
+          description: Nombre de lignes supprimées par clé de cible
+        total: { type: integer, format: int64, minimum: 0 }
+    RetentionPurgeRequest:
+      type: object
+      required: [reason]
+      properties:
+        reason: { type: string, minLength: 8, maxLength: 500 }
 
     MarketplacePublisher:
       type: object

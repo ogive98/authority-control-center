@@ -39,7 +39,10 @@ class ArchitectureTest {
                         "com.authority.cc.authenticity.domain..",
                         "com.authority.cc.alerts.domain..",
                         "com.authority.cc.metrics.domain..",
+                        "com.authority.cc.retention.domain..",
+                        "com.authority.cc.audit.domain..",
                         "com.authority.cc.shared.crypto..",
+                        "com.authority.cc.shared.csv..",
                         "com.authority.cc.shared.audit.AuditHasher",
                         "com.authority.cc.shared.audit.AuditChainVerifier")
                 .should()

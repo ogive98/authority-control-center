@@ -876,6 +876,35 @@ export interface SigningKeyRotationStatus {
   } | null;
 }
 
+export interface RetentionTargetStatus {
+  key: string;
+  table: string;
+  retentionSeconds: number;
+  eligibleRows: number;
+}
+
+export interface RetentionLastRun {
+  occurredAt: string;
+  actorType: string;
+  actorId?: string | null;
+  metadata: Record<string, unknown>;
+}
+
+export interface RetentionStatus {
+  generatedAt: string;
+  enabled: boolean;
+  purgeIntervalSeconds: number;
+  batchSize: number;
+  targets: RetentionTargetStatus[];
+  lastRun?: RetentionLastRun | null;
+}
+
+export interface RetentionPurgeResult {
+  purgedAt: string;
+  counts: Record<string, number>;
+  total: number;
+}
+
 @Injectable({ providedIn: 'root' })
 export class ControlApi {
   private readonly http = inject(HttpClient);
@@ -1511,6 +1540,28 @@ export class ControlApi {
     idempotencyKey: string,
   ): Observable<SigningKeyRotationView | ApprovalPending> {
     return this.post<SigningKeyRotationView | ApprovalPending>('/signing-keys/rotate', { reason }, { stepUp, idempotencyKey });
+  }
+
+  retentionStatus(): Observable<RetentionStatus> {
+    return this.get<RetentionStatus>('/retention/status');
+  }
+
+  purgeRetention(reason: string, stepUp: string, idempotencyKey: string): Observable<RetentionPurgeResult> {
+    return this.post<RetentionPurgeResult>('/retention/purge', { reason }, { stepUp, idempotencyKey });
+  }
+
+  auditExportCsv(filters: AuditFilters = {}): Observable<string> {
+    let params = new HttpParams();
+    if (filters.targetType) {
+      params = params.set('targetType', filters.targetType);
+    }
+    if (filters.targetId) {
+      params = params.set('targetId', filters.targetId);
+    }
+    if (filters.action) {
+      params = params.set('action', filters.action);
+    }
+    return this.http.get(BASE + '/audit/export', { params, responseType: 'text' });
   }
 
   listMarketplacePublishers(cursor?: string | null): Observable<MarketplacePage<MarketplacePublisher>> {

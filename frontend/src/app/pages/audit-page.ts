@@ -19,12 +19,18 @@ import { fmtDateTime, isUnauthorized, shortId } from '../core/ui';
         </p>
       </div>
       <div class="ops-actions">
+        <button class="btn ghost" type="button" (click)="exportCsv()" [disabled]="exporting()">
+          {{ exporting() ? 'Export…' : 'Exporter CSV' }}
+        </button>
         <button class="btn ghost" type="button" (click)="reload()" [disabled]="loading()">Actualiser</button>
       </div>
     </section>
 
     @if (error()) {
       <p class="alert error" role="alert">{{ error() }}</p>
+    }
+    @if (info()) {
+      <p class="alert info" role="status">{{ info() }}</p>
     }
     <p class="alert info">
       Le journal d’audit est partagé par toutes les éditions ; chaque événement porte son édition
@@ -74,7 +80,8 @@ import { fmtDateTime, isUnauthorized, shortId } from '../core/ui';
       </form>
       <p class="hint">
         Filtres serveur appliqués avant la pagination : la cible (type requis dès que l’identifiant est
-        renseigné) et l’action, en majuscules.
+        renseigné) et l’action, en majuscules. L’export CSV reprend les filtres actifs, par séquence
+        croissante, avec les champs du chaînage (métadonnées canoniques, prevHash, hash).
       </p>
     </section>
 
@@ -143,6 +150,8 @@ export class AuditPage {
   readonly targetId = signal('');
   readonly action = signal('');
   private readonly filters = signal<AuditFilters>({});
+  readonly exporting = signal(false);
+  readonly info = signal('');
 
   protected readonly fmtDateTime = fmtDateTime;
   protected readonly shortId = shortId;
@@ -176,6 +185,32 @@ export class AuditPage {
     this.action.set('');
     this.filters.set({});
     this.reload();
+  }
+
+  exportCsv(): void {
+    if (this.exporting()) {
+      return;
+    }
+    this.exporting.set(true);
+    this.error.set('');
+    this.info.set('');
+    this.api.auditExportCsv(this.filters()).subscribe({
+      next: (csv) => {
+        this.exporting.set(false);
+        const blob = new Blob([csv], { type: 'text/csv;charset=utf-8' });
+        const url = URL.createObjectURL(blob);
+        const link = document.createElement('a');
+        link.href = url;
+        link.download = 'audit-export-' + new Date().toISOString().slice(0, 10) + '.csv';
+        link.click();
+        URL.revokeObjectURL(url);
+        this.info.set('Journal d’audit exporté (lecture seule, export audité, intégrité vérifiable hors ligne).');
+      },
+      error: (err) => {
+        this.exporting.set(false);
+        this.fail(err);
+      },
+    });
   }
 
   reload(): void {

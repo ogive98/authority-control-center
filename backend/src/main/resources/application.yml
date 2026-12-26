@@ -146,3 +146,16 @@ cc:
     # console de support distante par abonnement sous consentement (L15, CC-ADR-025)
     remote-session-ttl: ${CC_SUPPORT_REMOTE_SESSION_TTL:PT4H}
     remote-session-max-ttl: ${CC_SUPPORT_REMOTE_SESSION_MAX_TTL:PT8H}
+  retention:
+    # purge planifiée et manuelle des données périssables (L20, CC-ADR-030) ; aucune migration
+    enabled: ${CC_RETENTION_ENABLED:true}
+    purge-interval-ms: ${CC_RETENTION_PURGE_INTERVAL_MS:3600000}
+    purge-initial-delay-ms: ${CC_RETENTION_PURGE_INITIAL_DELAY_MS:60000}
+    batch-size: ${CC_RETENTION_BATCH_SIZE:10000}
+    login-attempt: ${CC_RETENTION_LOGIN_ATTEMPT:P30D}
+    session: ${CC_RETENTION_SESSION:P30D}
+    oidc: ${CC_RETENTION_OIDC:P30D}
+    alert-delivery: ${CC_RETENTION_ALERT_DELIVERY:P90D}
+  audit-export:
+    # export audité du journal d'audit en lecture seule (L20, CC-ADR-030) ; plafond de lignes
+    max-rows: ${CC_AUDIT_EXPORT_MAX_ROWS:10000}

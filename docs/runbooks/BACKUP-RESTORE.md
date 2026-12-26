@@ -39,7 +39,7 @@ sha256sum -c <nom>.pgpa.sha256
 cat <nom>.pgpa.json
 ```
 
-L'empreinte doit être identique et le manifeste doit indiquer la version de schéma attendue. Une vérification complète consiste à restaurer l'archive dans une base de test vide (§4) puis à exécuter `--verify-audit`.
+L'empreinte doit être identique et le manifeste doit indiquer la version de schéma attendue (chaîne Flyway **V1–V18** ; V18 = `cc_signing_key.overlap_until`, CC-ADR-029 ; le lot L20 de rétention n'ajoute aucune migration). Une vérification complète consiste à restaurer l'archive dans une base de test vide (§4) puis à exécuter `--verify-audit`.
 
 ## 4. Restaurer
 
@@ -86,3 +86,10 @@ Contrôles après bascule : santé, connexion d'un opérateur avec code TOTP, re
 
 - Données perdues : tout ce qui a été écrit après la sauvegarde restaurée (24 h au plus avec la sauvegarde quotidienne).
 - Durée mesurée aux exercices des 2026-12-19 et 2026-12-22 : 15 secondes puis 18 secondes sur une base de quelques dizaines de lignes. Refaire l'exercice sur les données de production pour confirmer la cible de 4 h.
+
+## 6. Rétention d'exploitation et archivage du journal d'audit (L20, CC-ADR-030)
+
+- **La purge de rétention ne touche jamais le journal d'audit ni les opérations** : une sauvegarde reste complète pour les traces d'audit/opérations et les documents signés. Seules les données périssables déjà mortes (tentatives de connexion, sessions closes, codes/jetons OIDC morts, livraisons d'alertes) sont purgées au-delà de la rétention ; leur absence dans une sauvegarde postérieure est attendue et sans impact sur la vérification d'intégrité.
+- **Archivage du journal d'audit** : exporter périodiquement le journal via `GET /control/v1/operator/audit/export` (permission `audit.read`, séquence croissante, champs du chaînage `prevHash`/`hash`, plafond `CC_AUDIT_EXPORT_MAX_ROWS` + `X-Report-Truncated`) et conserver les exports CSV hors plateforme, séparément des sauvegardes. Chaque export est audité (`AUDIT_EXPORTED`).
+- **Vérification hors ligne de l'intégrité** : recalculer l'empreinte SHA-256 de chaque ligne exportée (jointure `prevHash|id|occurredAt|actorType|actorId|action|targetType|targetId|metadataCanonique|correlationId`, GENESIS = 64 zéros), contrôler la contiguïté des séquences et le chaînage depuis GENESIS ; re-canoniser les métadonnées jsonb (clés triées) avant recalcul. Compléter par `--verify-audit` sur la base restaurée (§3–§4).
+- **Après restauration** : la purge planifiée reprend selon `CC_RETENTION_PURGE_INTERVAL_MS` ; les données périssables antérieures à la rétention seront purgées aux passages suivants (par lots), sans bruit d'audit tant qu'aucune ligne n'est supprimée.

@@ -1,14 +1,21 @@
 package com.authority.cc.audit.infrastructure.http;
 
+import com.authority.cc.audit.application.AuditExportService;
+import com.authority.cc.audit.application.AuditExportService.ExportedAudit;
 import com.authority.cc.identity.application.OperatorGuard;
 import com.authority.cc.identity.domain.OperatorPrincipal;
 import com.authority.cc.shared.audit.AuditService;
 import com.authority.cc.shared.audit.AuditService.AuditEventView;
 import com.authority.cc.shared.audit.AuditService.AuditFilter;
 import com.authority.cc.shared.error.ApiException;
+import java.time.LocalDate;
+import java.time.ZoneOffset;
 import java.util.List;
 import java.util.regex.Pattern;
+import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
+import org.springframework.http.MediaType;
+import org.springframework.http.ResponseEntity;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.RequestMapping;
@@ -24,9 +31,28 @@ public class AuditController {
     private static final Pattern TARGET_ID_PATTERN = Pattern.compile("^[A-Za-z0-9_.:-]{1,128}$");
 
     private final AuditService audit;
+    private final AuditExportService exports;
 
-    public AuditController(AuditService audit) {
+    public AuditController(AuditService audit, AuditExportService exports) {
         this.audit = audit;
+        this.exports = exports;
+    }
+
+    @GetMapping("/export")
+    public ResponseEntity<String> export(
+            @RequestParam(required = false) String targetType,
+            @RequestParam(required = false) String targetId,
+            @RequestParam(required = false) String action,
+            @AuthenticationPrincipal OperatorPrincipal principal) {
+        AuditFilter filter = parseFilter(targetType, targetId, action);
+        ExportedAudit exported = exports.export(principal, filter);
+        String filename = "audit-export-" + LocalDate.now(ZoneOffset.UTC) + ".csv";
+        return ResponseEntity.ok()
+                .contentType(MediaType.parseMediaType("text/csv;charset=UTF-8"))
+                .header(HttpHeaders.CONTENT_DISPOSITION, "attachment; filename=\"" + filename + "\"")
+                .header("X-Report-Row-Count", String.valueOf(exported.rowCount()))
+                .header("X-Report-Truncated", String.valueOf(exported.truncated()))
+                .body(exported.csv());
     }
 
     @GetMapping

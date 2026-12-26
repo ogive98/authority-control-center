@@ -5,6 +5,7 @@ import {
   AlertChannelsView,
   AlertDeliveryView,
   ControlApi,
+  RetentionStatus,
   SloLatencyView,
   SloOverview,
   SloSeriesPoint,
@@ -253,6 +254,74 @@ import { fmtDateTime, fmtDurationMs, isUnauthorized, severityTone } from '../cor
         </p>
       </section>
 
+      <section class="card">
+        <div class="card-head">
+          <h2>Rétention d’exploitation</h2>
+          <button class="btn ghost small" type="button" (click)="loadRetention()" [disabled]="retentionLoading()">Actualiser</button>
+        </div>
+        @if (retention(); as r) {
+          <div class="chips">
+            <span [class]="r.enabled ? 'badge ok' : 'badge edition'">{{ r.enabled ? 'purge planifiée active' : 'purge planifiée désactivée' }}</span>
+            <span class="badge">Intervalle : {{ fmtSeconds(r.purgeIntervalSeconds) }}</span>
+            <span class="badge">Lot max : {{ r.batchSize }} lignes / cible</span>
+          </div>
+          @if (r.lastRun; as last) {
+            <p class="hint">
+              Dernière purge : {{ fmtDateTime(last.occurredAt) }} · {{ last.actorType }}
+              {{ last.actorId ? '(' + last.actorId + ')' : '' }} · {{ last.metadata['total'] ?? '0' }} lignes supprimées.
+            </p>
+          } @else {
+            <p class="hint">Aucune purge journalisée pour l’instant.</p>
+          }
+          <div class="table-wrap">
+            <table class="ops-table">
+              <thead>
+                <tr><th>Donnée périssable</th><th>Table</th><th>Rétention</th><th>Lignes éligibles</th></tr>
+              </thead>
+              <tbody>
+                @for (t of r.targets; track t.key) {
+                  <tr>
+                    <td>{{ targetLabel(t.key) }}</td>
+                    <td class="mono small">{{ t.table }}</td>
+                    <td>{{ fmtDays(t.retentionSeconds) }}</td>
+                    <td><strong>{{ t.eligibleRows }}</strong></td>
+                  </tr>
+                }
+              </tbody>
+            </table>
+          </div>
+          @if (retentionInfo()) {
+            <p class="alert success">{{ retentionInfo() }}</p>
+          }
+          @if (retentionError()) {
+            <p class="alert error" role="alert">{{ retentionError() }}</p>
+          }
+          @if (canAdmin()) {
+            <form class="ops-form" (ngSubmit)="purgeRetention()">
+              <div class="field span2">
+                <label for="ret-reason">Motif de la purge * (8 caractères min.)</label>
+                <input id="ret-reason" name="retReason" maxlength="500" [ngModel]="purgeReason()" (ngModelChange)="purgeReason.set($event)" />
+              </div>
+              <div class="field">
+                <label for="ret-stepup">Code TOTP *</label>
+                <input id="ret-stepup" name="retStepUp" inputmode="numeric" maxlength="6" autocomplete="one-time-code" [ngModel]="purgeStepUp()" (ngModelChange)="purgeStepUp.set($event)" />
+              </div>
+              <div class="form-actions">
+                <button class="btn small" type="submit" [disabled]="retentionLoading()">Purger maintenant</button>
+              </div>
+            </form>
+          }
+          <p class="hint">
+            Purge manuelle ADMIN sous double contrôle simple (step-up TOTP + clé d’idempotence), journalisée
+            (<span class="mono">RETENTION_PURGED</span>) et rejouable à l’identique. Seules les données périssables
+            déjà mortes sont supprimées ; jamais l’audit, les opérations, les licences ni les entitlements. Les
+            agrégats SLO minute sont purgés séparément (rétention 35 jours).
+          </p>
+        } @else {
+          <p class="empty">{{ retentionLoading() ? 'Chargement de la rétention…' : 'Statut de rétention indisponible.' }}</p>
+        }
+      </section>
+
       @defer (on viewport) {
         <section class="card">
           <div class="card-head">
@@ -391,6 +460,12 @@ export class SloPage {
   readonly info = signal('');
   readonly alertReason = signal('');
   readonly alertStepUp = signal('');
+  readonly retention = signal<RetentionStatus | null>(null);
+  readonly retentionLoading = signal(false);
+  readonly retentionError = signal('');
+  readonly retentionInfo = signal('');
+  readonly purgeReason = signal('');
+  readonly purgeStepUp = signal('');
 
   protected readonly fmtDateTime = fmtDateTime;
   protected readonly severityTone = severityTone;
@@ -400,10 +475,96 @@ export class SloPage {
   constructor() {
     this.reload();
     this.loadAlerts();
+    this.loadRetention();
   }
 
   canWrite(): boolean {
     return this.auth.permissions().includes('write');
+  }
+
+  canAdmin(): boolean {
+    return this.auth.permissions().includes('admin');
+  }
+
+  loadRetention(): void {
+    this.retentionLoading.set(true);
+    this.retentionError.set('');
+    this.api.retentionStatus().subscribe({
+      next: (status) => {
+        this.retention.set(status);
+        this.retentionLoading.set(false);
+      },
+      error: (err) => {
+        this.retentionLoading.set(false);
+        if (isUnauthorized(err)) {
+          this.auth.clear();
+          void this.router.navigateByUrl('/login');
+          return;
+        }
+        this.retentionError.set(problemMessage(err));
+      },
+    });
+  }
+
+  purgeRetention(): void {
+    if (this.retentionLoading()) {
+      return;
+    }
+    const reason = this.purgeReason().trim();
+    const stepUp = this.purgeStepUp().trim();
+    if (reason.length < 8) {
+      this.retentionError.set('Le motif doit contenir au moins 8 caractères.');
+      return;
+    }
+    if (!/^[0-9]{6}$/.test(stepUp)) {
+      this.retentionError.set('Le code TOTP (6 chiffres) est obligatoire.');
+      return;
+    }
+    this.retentionLoading.set(true);
+    this.retentionError.set('');
+    this.retentionInfo.set('');
+    this.api.purgeRetention(reason, stepUp, newIdempotencyKey()).subscribe({
+      next: (result) => {
+        this.retentionLoading.set(false);
+        this.purgeReason.set('');
+        this.purgeStepUp.set('');
+        this.retentionInfo.set('Purge effectuée : ' + result.total + ' lignes supprimées (journalisée et rejouable).');
+        this.loadRetention();
+      },
+      error: (err) => {
+        this.retentionLoading.set(false);
+        if (isUnauthorized(err)) {
+          this.auth.clear();
+          void this.router.navigateByUrl('/login');
+          return;
+        }
+        this.retentionError.set(problemMessage(err));
+      },
+    });
+  }
+
+  targetLabel(key: string): string {
+    switch (key) {
+      case 'loginAttempts':
+        return 'Tentatives de connexion';
+      case 'operatorSessions':
+        return 'Sessions opérateur';
+      case 'portalSessions':
+        return 'Sessions portail';
+      case 'oidcAuthCodes':
+        return 'Codes d’autorisation OIDC';
+      case 'oidcRefreshTokens':
+        return 'Jetons de rafraîchissement OIDC';
+      case 'alertDeliveries':
+        return 'Livraisons d’alertes';
+      default:
+        return key;
+    }
+  }
+
+  fmtDays(seconds: number): string {
+    const days = Math.round(seconds / 86400);
+    return days + ' j';
   }
 
   loadAlerts(): void {

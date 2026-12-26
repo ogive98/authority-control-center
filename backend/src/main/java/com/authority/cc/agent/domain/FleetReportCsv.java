@@ -1,5 +1,6 @@
 package com.authority.cc.agent.domain;
 
+import com.authority.cc.shared.csv.Csv;
 import java.time.Instant;
 import java.util.List;
 import java.util.UUID;
@@ -32,18 +33,7 @@ public final class FleetReportCsv {
     }
 
     private static String cell(String value) {
-        if (value == null || value.isEmpty()) {
-            return "";
-        }
-        String safe = value;
-        char first = safe.charAt(0);
-        if (first == '=' || first == '+' || first == '-' || first == '@' || first == '\t' || first == '\r') {
-            safe = "'" + safe;
-        }
-        if (safe.contains("\"") || safe.contains(",") || safe.contains("\n") || safe.contains("\r")) {
-            return "\"" + safe.replace("\"", "\"\"") + "\"";
-        }
-        return safe;
+        return Csv.cell(value);
     }
 
     public record Row(
