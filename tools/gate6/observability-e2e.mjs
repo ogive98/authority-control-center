@@ -130,7 +130,7 @@ try {
   recreateDatabase(database);
   applyRoles(database);
   let provisioned;
-  await t.run('provisionnement (migrations V1–V18 par cc_migrator)', async () => {
+  await t.run('provisionnement (migrations V1–V19 par cc_migrator)', async () => {
     provisioned = provisionOperator({ env: primaryEnv, email, password });
     applyRoles(database);
     state.totpSecret = provisioned.totpSecret;
@@ -138,7 +138,7 @@ try {
       database,
       "select string_agg(version, ',' order by installed_rank) from flyway_schema_history where success",
     );
-    t.check('migrations V1 à V18 appliquées', versions === '1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18', versions);
+    t.check('migrations V1 à V19 appliquées', versions === '1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19', versions);
     const tables = psql(
       database,
       "select count(*) from information_schema.tables where table_name in ('cc_alert_delivery','cc_support_remote_session','cc_support_remote_action')",

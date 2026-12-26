@@ -39,6 +39,7 @@ class MigrationQualificationTest {
                 "cc_operator_session",
                 "cc_operator_recovery_code",
                 "cc_audit_event",
+                "cc_audit_anchor",
                 "cc_edition",
                 "cc_signing_key",
                 "cc_platform_customer",

@@ -1,9 +1,15 @@
 import { Component, inject, signal, ChangeDetectionStrategy } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { Router } from '@angular/router';
-import { AuditEvent, AuditFilters, ControlApi } from '../core/api.service';
+import {
+  AuditAnchorsPage,
+  AuditEvent,
+  AuditFilters,
+  ControlApi,
+  newIdempotencyKey,
+} from '../core/api.service';
 import { AuthService, problemMessage } from '../core/auth.service';
-import { fmtDateTime, isUnauthorized, shortId } from '../core/ui';
+import { fmtDateTime, freshnessTone, isUnauthorized, shortId } from '../core/ui';
 
 @Component({
   selector: 'cc-audit-page',
@@ -36,6 +42,111 @@ import { fmtDateTime, isUnauthorized, shortId } from '../core/ui';
       Le journal d’audit est partagé par toutes les éditions ; chaque événement porte son édition
       dans les métadonnées quand elle s’applique.
     </p>
+
+
+    <section class="card">
+      <h2>Ancrage signé de la chaîne</h2>
+      @if (anchors(); as a) {
+        <div class="ops-actions">
+          <span class="badge" [class]="anchorStateTone(a.state)">Ancrage {{ anchorStateLabel(a.state) }}</span>
+          <span class="badge">Tête {{ a.headSequence }}</span>
+          <span class="badge">{{ a.total }} ancre(s)</span>
+          <span class="badge" [class]="a.witness.configured ? 'ok' : ''">
+            Témoin {{ a.witness.configured ? 'configuré' : 'désactivé' }}
+          </span>
+          <button class="btn ghost" type="button" (click)="exportAnchors()" [disabled]="exportingAnchors()">
+            {{ exportingAnchors() ? 'Export…' : 'Exporter ancres (JSONL)' }}
+          </button>
+          <button class="btn ghost" type="button" (click)="loadAnchors()" [disabled]="anchorsLoading()">
+            Actualiser
+          </button>
+        </div>
+        <p class="hint">
+          Chaque ancre scelle la tête du journal (séquence, empreinte, nombre d’événements) avec la clé
+          Ed25519 active, chaînée par <code>prevAnchorHash</code>. Vérification hors ligne avec
+          <code>/control/v1/keys/history</code> et l’export CSV du journal. Fraîcheur : {{ a.maxAgeSeconds }} s max.
+        </p>
+        @if (a.witness.lastError) {
+          <p class="alert error" role="alert">Témoin : {{ a.witness.lastError }}</p>
+        }
+        @if (a.lastAnchor; as last) {
+          <p class="hint">
+            Dernière ancre {{ shortId(last.anchorId) }} scellée le {{ fmtDateTime(last.createdAt) }} —
+            tête {{ last.headSequence }}, {{ last.eventCount }} événements, clé {{ last.keyId }},
+            déclencheur {{ last.trigger === 'MANUAL' ? 'manuel' : 'planifié' }}.
+          </p>
+        }
+        @if (a.items.length === 0) {
+          <p class="empty">Aucune ancre scellée pour le moment.</p>
+        } @else {
+          <div class="table-wrap">
+            <table class="ops-table">
+              <thead>
+                <tr>
+                  <th>#</th>
+                  <th>Horodatage</th>
+                  <th>Tête</th>
+                  <th>Événements</th>
+                  <th>Déclencheur</th>
+                  <th>Ancre</th>
+                  <th>Clé</th>
+                </tr>
+              </thead>
+              <tbody>
+                @for (anchor of a.items; track anchor.anchorId) {
+                  <tr>
+                    <td class="mono">{{ anchor.sequence }}</td>
+                    <td>{{ fmtDateTime(anchor.createdAt) }}</td>
+                    <td class="mono">{{ anchor.headSequence }} · {{ shortId(anchor.headHash) }}</td>
+                    <td class="mono">{{ anchor.eventCount }}</td>
+                    <td>
+                      <span class="badge">{{ anchor.trigger === 'MANUAL' ? 'Manuel' : 'Planifié' }}</span>
+                      @if (anchor.reason) {
+                        <div class="muted small">{{ anchor.reason }}</div>
+                      }
+                    </td>
+                    <td class="mono small">{{ shortId(anchor.anchorHash) }}</td>
+                    <td class="mono small">{{ anchor.keyId }}</td>
+                  </tr>
+                }
+              </tbody>
+            </table>
+          </div>
+        }
+      } @else {
+        <p class="empty">{{ anchorsLoading() ? 'Chargement…' : 'Ancrage indisponible.' }}</p>
+      }
+      @if (canAdmin()) {
+        <form class="ops-form" (ngSubmit)="sealAnchor()">
+          <div class="field">
+            <label for="anchor-reason">Motif du scellement manuel</label>
+            <input
+              id="anchor-reason"
+              name="anchorReason"
+              maxlength="500"
+              placeholder="Clôture mensuelle, contrôle avant sauvegarde…"
+              [ngModel]="anchorReason()"
+              (ngModelChange)="anchorReason.set($event)"
+            />
+          </div>
+          <div class="field">
+            <label for="anchor-step-up">Code TOTP (6 chiffres)</label>
+            <input
+              id="anchor-step-up"
+              name="anchorStepUp"
+              maxlength="6"
+              inputmode="numeric"
+              autocomplete="one-time-code"
+              [ngModel]="anchorStepUp()"
+              (ngModelChange)="anchorStepUp.set($event)"
+            />
+          </div>
+          <div class="form-actions">
+            <button class="btn" type="submit" [disabled]="anchorsLoading()">Sceller une ancre</button>
+          </div>
+        </form>
+      }
+    </section>
 
     <section class="card">
       <h2>Filtres</h2>
@@ -152,12 +263,115 @@ export class AuditPage {
   private readonly filters = signal<AuditFilters>({});
   readonly exporting = signal(false);
   readonly info = signal('');
+  readonly anchors = signal<AuditAnchorsPage | null>(null);
+  readonly anchorsLoading = signal(false);
+  readonly exportingAnchors = signal(false);
+  readonly anchorReason = signal('');
+  readonly anchorStepUp = signal('');
 
   protected readonly fmtDateTime = fmtDateTime;
   protected readonly shortId = shortId;
 
   constructor() {
     this.reload();
+    this.loadAnchors();
+  }
+
+  canAdmin(): boolean {
+    return this.auth.permissions().includes('admin');
+  }
+
+  anchorStateTone(state: string): string {
+    return freshnessTone(state);
+  }
+
+  anchorStateLabel(state: string): string {
+    switch (state) {
+      case 'FRESH':
+        return 'frais';
+      case 'STALE':
+        return 'en retard';
+      case 'NONE':
+        return 'absent';
+      default:
+        return state;
+    }
+  }
+
+  loadAnchors(): void {
+    this.anchorsLoading.set(true);
+    this.error.set('');
+    this.api.listAuditAnchors().subscribe({
+      next: (page) => {
+        this.anchors.set(page);
+        this.anchorsLoading.set(false);
+      },
+      error: (err) => {
+        this.anchorsLoading.set(false);
+        this.fail(err);
+      },
+    });
+  }
+
+  sealAnchor(): void {
+    if (this.anchorsLoading()) {
+      return;
+    }
+    const reason = this.anchorReason().trim();
+    const stepUp = this.anchorStepUp().trim();
+    if (reason.length < 8) {
+      this.error.set('Le motif doit contenir au moins 8 caractères.');
+      return;
+    }
+    if (!/^[0-9]{6}$/.test(stepUp)) {
+      this.error.set('Le code TOTP (6 chiffres) est obligatoire.');
+      return;
+    }
+    this.anchorsLoading.set(true);
+    this.error.set('');
+    this.info.set('');
+    this.api.sealAuditAnchor(reason, stepUp, newIdempotencyKey()).subscribe({
+      next: (anchor) => {
+        this.anchorsLoading.set(false);
+        this.anchorReason.set('');
+        this.anchorStepUp.set('');
+        this.info.set(
+          'Ancre scellée : tête ' + anchor.headSequence + ', ' + anchor.eventCount + ' événements (journalisée et rejouable).',
+        );
+        this.loadAnchors();
+        this.reload();
+      },
+      error: (err) => {
+        this.anchorsLoading.set(false);
+        this.fail(err);
+      },
+    });
+  }
+
+  exportAnchors(): void {
+    if (this.exportingAnchors()) {
+      return;
+    }
+    this.exportingAnchors.set(true);
+    this.error.set('');
+    this.info.set('');
+    this.api.auditAnchorsExport().subscribe({
+      next: (jsonl) => {
+        this.exportingAnchors.set(false);
+        const blob = new Blob([jsonl], { type: 'application/x-ndjson;charset=utf-8' });
+        const url = URL.createObjectURL(blob);
+        const link = document.createElement('a');
+        link.href = url;
+        link.download = 'audit-anchors-' + new Date().toISOString().slice(0, 10) + '.jsonl';
+        link.click();
+        URL.revokeObjectURL(url);
+        this.info.set('Ancres exportées en JSONL (vérifiables hors ligne avec les clés publiques publiées).');
+      },
+      error: (err) => {
+        this.exportingAnchors.set(false);
+        this.fail(err);
+      },
+    });
   }
 
   metaText(e: AuditEvent): string {

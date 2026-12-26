@@ -156,6 +156,14 @@ cc:
     session: ${CC_RETENTION_SESSION:P30D}
     oidc: ${CC_RETENTION_OIDC:P30D}
     alert-delivery: ${CC_RETENTION_ALERT_DELIVERY:P90D}
+  audit-anchor:
+    # ancrage périodique signé de la tête du journal d'audit (L21, CC-ADR-031)
+    enabled: ${CC_AUDIT_ANCHOR_ENABLED:true}
+    interval-ms: ${CC_AUDIT_ANCHOR_INTERVAL_MS:3600000}
+    initial-delay-ms: ${CC_AUDIT_ANCHOR_INITIAL_DELAY_MS:60000}
+    max-age: ${CC_AUDIT_ANCHOR_MAX_AGE:PT2H}
+    # fichier témoin append-only optionnel (JSONL) ; vide = désactivé
+    witness-file: ${CC_AUDIT_ANCHOR_WITNESS_FILE:}
   audit-export:
     # export audité du journal d'audit en lecture seule (L20, CC-ADR-030) ; plafond de lignes
     max-rows: ${CC_AUDIT_EXPORT_MAX_ROWS:10000}

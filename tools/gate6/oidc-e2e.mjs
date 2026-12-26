@@ -233,7 +233,7 @@ const env = backendEnv({
   },
 });
 
-await t.run('provisionnement (migrations V1–V18 par cc_migrator)', async () => {
+await t.run('provisionnement (migrations V1–V19 par cc_migrator)', async () => {
   const provisioned = provisionOperator({ env, email, password });
   applyRoles(database);
   state.operatorTotpSecret = provisioned.totpSecret;
@@ -241,7 +241,7 @@ await t.run('provisionnement (migrations V1–V18 par cc_migrator)', async () =>
     database,
     'select string_agg(version, \',\' order by installed_rank) from flyway_schema_history where success',
   );
-  t.check('migrations V1 à V18 appliquées', versions === '1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18', versions);
+  t.check('migrations V1 à V19 appliquées', versions === '1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19', versions);
   const v15 = psql(
     database,
     "select count(*) from information_schema.tables where table_name in ('cc_oidc_client','cc_oidc_auth_code','cc_oidc_refresh_token')",

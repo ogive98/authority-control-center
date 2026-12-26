@@ -905,6 +905,42 @@ export interface RetentionPurgeResult {
   total: number;
 }
 
+export interface AuditAnchorView {
+  sequence: number;
+  anchorId: string;
+  createdAt: string;
+  headSequence: number;
+  headHash: string;
+  eventCount: number;
+  prevAnchorHash: string;
+  anchorHash: string;
+  keyId: string;
+  signature: string;
+  trigger: 'MANUAL' | 'SCHEDULED';
+  actorId?: string | null;
+  reason?: string | null;
+}
+
+export interface AuditAnchorWitnessStatus {
+  enabled: boolean;
+  configured: boolean;
+  lastWriteAt?: string | null;
+  lastError?: string | null;
+}
+
+export interface AuditAnchorsPage {
+  generatedAt: string;
+  state: 'FRESH' | 'STALE' | 'NONE';
+  maxAgeSeconds: number;
+  total: number;
+  headSequence: number;
+  headHash: string;
+  witness: AuditAnchorWitnessStatus;
+  lastAnchor?: AuditAnchorView | null;
+  items: AuditAnchorView[];
+  nextCursor?: string | null;
+}
+
 @Injectable({ providedIn: 'root' })
 export class ControlApi {
   private readonly http = inject(HttpClient);
@@ -1562,6 +1598,18 @@ export class ControlApi {
       params = params.set('action', filters.action);
     }
     return this.http.get(BASE + '/audit/export', { params, responseType: 'text' });
+  }
+
+  listAuditAnchors(limit = 25, before?: string | null): Observable<AuditAnchorsPage> {
+    return this.get<AuditAnchorsPage>('/audit/anchors', { limit, before });
+  }
+
+  sealAuditAnchor(reason: string, stepUp: string, idempotencyKey: string): Observable<AuditAnchorView> {
+    return this.post<AuditAnchorView>('/audit/anchors', { reason }, { stepUp, idempotencyKey });
+  }
+
+  auditAnchorsExport(): Observable<string> {
+    return this.http.get(BASE + '/audit/anchors/export', { responseType: 'text' });
   }
 
   listMarketplacePublishers(cursor?: string | null): Observable<MarketplacePage<MarketplacePublisher>> {

@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: AUTHORITY PRO Control Center — Control API (draft Gate 1)
-  version: 0.20.0-draft
+  version: 0.21.0-draft
   description: >
     Contrat brouillon de la verticale pilote (gate 1). Endpoints agent et opérateur
     autour de la licence, des entitlements séparés, de l'enrôlement et du heartbeat.
@@ -2693,6 +2693,86 @@ paths:
             text/csv:
               schema: { type: string }
         '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+  /operator/audit/anchors:
+    get:
+      summary: Statut et liste paginée des ancres signées du journal d'audit (L21, permission audit.read, lecture seule)
+      description: >
+        État NONE/FRESH/STALE selon CC_AUDIT_ANCHOR_MAX_AGE (défaut PT2H), tête
+        courante du journal, témoin externe optionnel, dernière ancre et page
+        d'ancres (séquence décroissante). Aucune écriture d'audit.
+      operationId: listAuditAnchors
+      security:
+        - operatorSession: []
+      parameters:
+        - name: limit
+          in: query
+          required: false
+          schema: { type: integer, minimum: 1, maximum: 100, default: 25 }
+          description: Taille de page (invalide → 400 CC.VALIDATION_FAILED)
+        - name: before
+          in: query
+          required: false
+          schema: { type: string, pattern: '^[0-9]{1,18}$' }
+          description: Curseur de séquence (invalide → 400 CC.VALIDATION_FAILED)
+      responses:
+        '200':
+          description: Statut d'ancrage et page d'ancres
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AuditAnchorsPage' }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+    post:
+      summary: Scellement manuel d'une ancre signée (L21, ADMIN, L2 simple contrôle, idempotent)
+      description: >
+        Fige la tête du journal d'audit dans une ancre signée Ed25519 par la clé
+        active et chaînée à l'ancre précédente. Opération AUDIT_ANCHOR_SEAL, audit
+        AUDIT_ANCHOR_SEALED. Rejeu du même Idempotency-Key sans nouvelle ancre.
+      operationId: sealAuditAnchor
+      security:
+        - operatorSession: []
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+        - $ref: '#/components/parameters/StepUpCode'
+        - $ref: '#/components/parameters/CsrfToken'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/AuditAnchorSealRequest' }
+      responses:
+        '200':
+          description: Ancre créée (ou ancre rejouée si même Idempotency-Key)
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AuditAnchorView' }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
+  /operator/audit/anchors/export:
+    get:
+      summary: Export JSONL audité des ancres (L21, permission audit.read, lecture seule)
+      description: >
+        Export par séquence croissante des ancres signées, une ligne JSON par ancre
+        (anchorId, createdAt, headSequence, headHash, eventCount, prevAnchorHash,
+        anchorHash, keyId, signature, trigger, actorId, reason). Vérifiable hors
+        ligne contre /keys/history et l'export CSV du journal. Chaque export réussi
+        écrit AUDIT_ANCHORS_EXPORTED.
+      operationId: exportAuditAnchors
+      security:
+        - operatorSession: []
+      responses:
+        '200':
+          description: >
+            Ancres en NDJSON (Content-Disposition attachment, X-Report-Row-Count,
+            X-Report-Truncated=false)
+          content:
+            application/x-ndjson:
+              schema: { type: string }
         '401': { $ref: '#/components/responses/Problem' }
         '403': { $ref: '#/components/responses/Problem' }
   /operator/marketplace/publishers:
@@ -7517,3 +7597,49 @@ components:
         action: { type: string }
         metadata: { type: object, additionalProperties: true }
         correlationId: { type: string }
+    AuditAnchorView:
+      type: object
+      required: [sequence, anchorId, createdAt, headSequence, headHash, eventCount, prevAnchorHash, anchorHash, keyId, signature, trigger]
+      properties:
+        sequence: { type: integer, format: int64 }
+        anchorId: { type: string, format: uuid }
+        createdAt: { type: string, format: date-time }
+        headSequence: { type: integer, format: int64 }
+        headHash: { type: string }
+        eventCount: { type: integer, format: int64 }
+        prevAnchorHash: { type: string }
+        anchorHash: { type: string }
+        keyId: { type: string }
+        signature: { type: string }
+        trigger: { type: string, enum: [MANUAL, SCHEDULED] }
+        actorId: { type: string, nullable: true }
+        reason: { type: string, nullable: true }
+    AuditAnchorWitnessStatus:
+      type: object
+      required: [enabled, configured]
+      properties:
+        enabled: { type: boolean }
+        configured: { type: boolean }
+        lastWriteAt: { type: string, format: date-time, nullable: true }
+        lastError: { type: string, nullable: true }
+    AuditAnchorsPage:
+      type: object
+      required: [generatedAt, state, maxAgeSeconds, total, headSequence, headHash, witness, items]
+      properties:
+        generatedAt: { type: string, format: date-time }
+        state: { type: string, enum: [NONE, FRESH, STALE] }
+        maxAgeSeconds: { type: integer, format: int64 }
+        total: { type: integer, format: int64 }
+        headSequence: { type: integer, format: int64 }
+        headHash: { type: string }
+        witness: { $ref: '#/components/schemas/AuditAnchorWitnessStatus' }
+        lastAnchor: { allOf: [{ $ref: '#/components/schemas/AuditAnchorView' }], nullable: true }
+        items:
+          type: array
+          items: { $ref: '#/components/schemas/AuditAnchorView' }
+        nextCursor: { type: string, nullable: true }
+    AuditAnchorSealRequest:
+      type: object
+      required: [reason]
+      properties:
+        reason: { type: string, minLength: 8, maxLength: 500 }
