@@ -208,6 +208,7 @@ const primaryEnv = backendEnv({
     CC_RETENTION_BATCH_SIZE: '2',
     CC_RETENTION_PURGE_INTERVAL_MS: '3600000',
     CC_RETENTION_PURGE_INITIAL_DELAY_MS: '3600000',
+    CC_AUDIT_ANCHOR_ENABLED: 'false',
     CC_AUDIT_EXPORT_MAX_ROWS: '5',
   },
 });
@@ -537,6 +538,7 @@ await t.run('purge planifiée : intervalle court, audit SYSTEM uniquement si des
       CC_RETENTION_PURGE_INTERVAL_MS: '1500',
       CC_RETENTION_PURGE_INITIAL_DELAY_MS: '1000',
       CC_RETENTION_ENABLED: 'true',
+      CC_AUDIT_ANCHOR_ENABLED: 'false',
       CC_AUDIT_EXPORT_MAX_ROWS: '5',
     },
   });

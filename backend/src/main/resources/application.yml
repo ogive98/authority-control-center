@@ -167,3 +167,6 @@ cc:
   audit-export:
     # export audité du journal d'audit en lecture seule (L20, CC-ADR-030) ; plafond de lignes
     max-rows: ${CC_AUDIT_EXPORT_MAX_ROWS:10000}
+  secret-vault:
+    # exige des références opaques file: ou env: pour les secrets en production (L22, CC-ADR-032)
+    require-opaque: ${CC_SECRET_REQUIRE_OPAQUE:false}

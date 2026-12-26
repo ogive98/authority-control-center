@@ -86,4 +86,19 @@ class MfaCryptoTest {
         assertTrue(!rotated.needsReEncrypt(null));
         assertThrows(IllegalArgumentException.class, () -> new MfaCrypto(KEY).decrypt(legacy));
     }
+
+    @Test
+    void rotatesKeyInMemoryKeepingOldKeyForDecryptionOnly() {
+        byte[] newKey = new byte[32];
+        Arrays.fill(newKey, (byte) 11);
+        MfaCrypto crypto = new MfaCrypto(KEY);
+        String legacy = crypto.encrypt("JBSWY3DPEHPK3PXP");
+        crypto.rotate(newKey);
+        assertEquals("JBSWY3DPEHPK3PXP", crypto.decrypt(legacy));
+        assertTrue(crypto.needsReEncrypt(legacy));
+        String reEncrypted = crypto.encrypt(crypto.decrypt(legacy));
+        assertTrue(!crypto.needsReEncrypt(reEncrypted));
+        assertEquals("JBSWY3DPEHPK3PXP", new MfaCrypto(newKey).decrypt(reEncrypted));
+        assertThrows(IllegalArgumentException.class, () -> new MfaCrypto(KEY).decrypt(reEncrypted));
+    }
 }

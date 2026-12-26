@@ -1,7 +1,10 @@
 package com.authority.cc.bootstrap.hardening;
 
+import com.authority.cc.shared.crypto.SecretReference;
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.ApplicationArguments;
 import org.springframework.boot.ApplicationRunner;
@@ -25,6 +28,7 @@ public class ProductionSafety implements ApplicationRunner {
     private final String mfaPreviousKey;
     private final String challengeSecret;
     private final String signingMasterKey;
+    private final boolean requireOpaque;
 
     public ProductionSafety(
             Environment env,
@@ -34,7 +38,8 @@ public class ProductionSafety implements ApplicationRunner {
             @Value("${cc.security.mfa-encryption-key:}") String mfaKey,
             @Value("${cc.security.mfa-encryption-key-previous:}") String mfaPreviousKey,
             @Value("${cc.security.mfa-challenge-secret:}") String challengeSecret,
-            @Value("${cc.security.signing-master-key:}") String signingMasterKey) {
+            @Value("${cc.security.signing-master-key:}") String signingMasterKey,
+            @Value("${cc.secret-vault.require-opaque:false}") boolean requireOpaque) {
         this.env = env;
         this.jdbc = jdbc;
         this.cookieSecure = cookieSecure;
@@ -43,6 +48,7 @@ public class ProductionSafety implements ApplicationRunner {
         this.mfaPreviousKey = mfaPreviousKey;
         this.challengeSecret = challengeSecret;
         this.signingMasterKey = signingMasterKey;
+        this.requireOpaque = requireOpaque;
     }
 
     @Override
@@ -61,11 +67,39 @@ public class ProductionSafety implements ApplicationRunner {
         if (dbPassword == null || dbPassword.isBlank() || "cc".equals(dbPassword) || dbPassword.endsWith("-dev")) {
             violations.add("spring.datasource.password must not be empty or a development default");
         }
-        if (mfaKey.equals(challengeSecret) || mfaKey.equals(signingMasterKey) || challengeSecret.equals(signingMasterKey)) {
+        if (requireOpaque) {
+            Map<String, String> rawReferences = new LinkedHashMap<>();
+            rawReferences.put("CC_MFA_ENCRYPTION_KEY", mfaKey);
+            rawReferences.put("CC_MFA_CHALLENGE_SECRET", challengeSecret);
+            rawReferences.put("CC_SIGNING_MASTER_KEY", signingMasterKey);
+            if (mfaPreviousKey != null && !mfaPreviousKey.isBlank()) {
+                rawReferences.put("CC_MFA_ENCRYPTION_KEY_PREVIOUS", mfaPreviousKey);
+            }
+            List<String> literalNames = new ArrayList<>();
+            for (Map.Entry<String, String> entry : rawReferences.entrySet()) {
+                String raw = entry.getValue() == null ? "" : entry.getValue().trim();
+                if (!raw.startsWith("file:") && !raw.startsWith("env:")) {
+                    literalNames.add(entry.getKey());
+                }
+            }
+            if (!literalNames.isEmpty()) {
+                violations.add("CC_SECRET_REQUIRE_OPAQUE requires file: or env: references for "
+                        + String.join(", ", literalNames));
+            }
+        }
+        String resolvedMfaKey = resolvedValue("CC_MFA_ENCRYPTION_KEY", mfaKey, violations);
+        String resolvedChallengeSecret = resolvedValue("CC_MFA_CHALLENGE_SECRET", challengeSecret, violations);
+        String resolvedSigningMasterKey = resolvedValue("CC_SIGNING_MASTER_KEY", signingMasterKey, violations);
+        if (resolvedMfaKey.equals(resolvedChallengeSecret)
+                || resolvedMfaKey.equals(resolvedSigningMasterKey)
+                || resolvedChallengeSecret.equals(resolvedSigningMasterKey)) {
             violations.add("CC_MFA_ENCRYPTION_KEY, CC_MFA_CHALLENGE_SECRET and CC_SIGNING_MASTER_KEY must be distinct");
         }
-        if (mfaPreviousKey != null && !mfaPreviousKey.isBlank() && !mfaPreviousKey.equals(mfaKey)) {
-            if (mfaPreviousKey.equals(challengeSecret) || mfaPreviousKey.equals(signingMasterKey)) {
+        if (mfaPreviousKey != null && !mfaPreviousKey.isBlank()) {
+            String resolvedPrevious = resolvedValue("CC_MFA_ENCRYPTION_KEY_PREVIOUS", mfaPreviousKey, violations);
+            if (!resolvedPrevious.equals(resolvedMfaKey)
+                    && (resolvedPrevious.equals(resolvedChallengeSecret)
+                            || resolvedPrevious.equals(resolvedSigningMasterKey))) {
                 violations.add("CC_MFA_ENCRYPTION_KEY_PREVIOUS must be distinct from CC_MFA_CHALLENGE_SECRET and CC_SIGNING_MASTER_KEY");
             }
         }
@@ -95,6 +129,15 @@ public class ProductionSafety implements ApplicationRunner {
 
         if (!violations.isEmpty()) {
             throw new IllegalStateException("Unsafe production configuration: " + String.join("; ", violations));
+        }
+    }
+
+    private static String resolvedValue(String label, String raw, List<String> violations) {
+        try {
+            return SecretReference.resolve(label, raw).value();
+        } catch (IllegalStateException e) {
+            violations.add(label + " reference is unreadable");
+            return "";
         }
     }
 }

@@ -876,6 +876,31 @@ export interface SigningKeyRotationStatus {
   } | null;
 }
 
+export interface SecretVaultSecretView {
+  name: string;
+  provider: 'FILE' | 'ENV' | 'LITERAL';
+  opaque: boolean;
+  present: boolean;
+  writable: boolean;
+  fingerprint?: string | null;
+  previousConfigured: boolean;
+}
+
+export interface SecretVaultStatus {
+  generatedAt: string;
+  requireOpaque: boolean;
+  secrets: SecretVaultSecretView[];
+}
+
+export interface SecretRotationView {
+  name: string;
+  provider: string;
+  previousFingerprint: string;
+  newFingerprint: string;
+  operationId: string;
+  replayed: boolean;
+}
+
 export interface RetentionTargetStatus {
   key: string;
   table: string;
@@ -1576,6 +1601,23 @@ export class ControlApi {
     idempotencyKey: string,
   ): Observable<SigningKeyRotationView | ApprovalPending> {
     return this.post<SigningKeyRotationView | ApprovalPending>('/signing-keys/rotate', { reason }, { stepUp, idempotencyKey });
+  }
+
+  secretVaultStatus(): Observable<SecretVaultStatus> {
+    return this.get<SecretVaultStatus>('/secret-vault/status');
+  }
+
+  rotateSecretVaultSecret(
+    name: string,
+    reason: string,
+    stepUp: string,
+    idempotencyKey: string,
+  ): Observable<SecretRotationView> {
+    return this.post<SecretRotationView>(
+      `/secret-vault/secrets/${encodeURIComponent(name)}/rotate`,
+      { reason },
+      { stepUp, idempotencyKey },
+    );
   }
 
   retentionStatus(): Observable<RetentionStatus> {

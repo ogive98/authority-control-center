@@ -16,8 +16,9 @@ public final class MfaCrypto {
     private static final int IV_LENGTH = 12;
     private static final int TAG_BITS = 128;
 
-    private final SecretKeySpec current;
-    private final List<SecretKeySpec> previous;
+    private record KeyRing(SecretKeySpec current, List<SecretKeySpec> previous) {}
+
+    private volatile KeyRing ring;
 
     public MfaCrypto(byte[] keyBytes) {
         this(keyBytes, List.of());
@@ -25,8 +26,13 @@ public final class MfaCrypto {
 
     /** Clé courante + clés précédentes acceptées en déchiffrement uniquement (rotation de la clé MFA). */
     public MfaCrypto(byte[] currentKey, List<byte[]> previousKeys) {
-        this.current = aesKey(currentKey);
-        this.previous = previousKeys.stream().map(MfaCrypto::aesKey).toList();
+        this.ring = new KeyRing(aesKey(currentKey), previousKeys.stream().map(MfaCrypto::aesKey).toList());
+    }
+
+    /** Rotation en mémoire : la nouvelle clé devient courante, l'ancienne reste acceptée en déchiffrement. */
+    public synchronized void rotate(byte[] newKey) {
+        KeyRing currentRing = ring;
+        this.ring = new KeyRing(aesKey(newKey), List.of(currentRing.current()));
     }
 
     public static MfaCrypto fromBase64(String base64Key) {
@@ -52,7 +58,7 @@ public final class MfaCrypto {
         try {
             byte[] iv = Hashing.randomBytes(IV_LENGTH);
             Cipher cipher = Cipher.getInstance("AES/GCM/NoPadding");
-            cipher.init(Cipher.ENCRYPT_MODE, current, (AlgorithmParameterSpec) new GCMParameterSpec(TAG_BITS, iv));
+            cipher.init(Cipher.ENCRYPT_MODE, ring.current(), (AlgorithmParameterSpec) new GCMParameterSpec(TAG_BITS, iv));
             byte[] ciphertext = cipher.doFinal(plaintext.getBytes(StandardCharsets.UTF_8));
             byte[] combined = new byte[IV_LENGTH + ciphertext.length];
             System.arraycopy(iv, 0, combined, 0, IV_LENGTH);
@@ -78,7 +84,7 @@ public final class MfaCrypto {
     }
 
     public boolean needsReEncrypt(String value) {
-        return value != null && value.startsWith(PREFIX) && tryDecrypt(value, current) == null;
+        return value != null && value.startsWith(PREFIX) && tryDecrypt(value, ring.current()) == null;
     }
 
     private static String tryDecrypt(String value, SecretKeySpec key) {
@@ -98,8 +104,10 @@ public final class MfaCrypto {
     }
 
     private List<SecretKeySpec> allKeys() {
+        KeyRing currentRing = ring;
+        List<SecretKeySpec> previous = currentRing.previous();
         SecretKeySpec[] all = new SecretKeySpec[previous.size() + 1];
-        all[0] = current;
+        all[0] = currentRing.current();
         for (int i = 0; i < previous.size(); i++) {
             all[i + 1] = previous.get(i);
         }

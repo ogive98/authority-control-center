@@ -9,6 +9,7 @@ Procédures d'exploitation établies au lot L10 (Gate 6, [CC-ADR-016](../adr/CC-
 | [`RELEASE-ROLLBACK.md`](RELEASE-ROLLBACK.md) | mise en production d'une version, retour arrière |
 | [`KEY-ROTATION.md`](KEY-ROTATION.md) | rotation de la clé maîtresse de signature et des autres clés |
 | [`AUDIT-ANCHORING.md`](AUDIT-ANCHORING.md) | ancrage signé du journal d'audit et vérification hors ligne |
+| [`SECRET-VAULT.md`](SECRET-VAULT.md) | coffre de secrets à références opaques, statut et rotation en ligne |
 
 Conventions communes :
 

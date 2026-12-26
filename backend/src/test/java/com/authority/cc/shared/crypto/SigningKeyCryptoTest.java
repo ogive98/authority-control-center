@@ -69,4 +69,17 @@ class SigningKeyCryptoTest {
                 () -> SigningKeyCrypto.decodeMasterKey(Base64.getEncoder().encodeToString(new byte[16])));
         assertEquals(32, SigningKeyCrypto.decodeMasterKey(Base64.getEncoder().encodeToString(key(1))).length);
     }
+
+    @Test
+    void rotatesMasterKeyInMemoryKeepingOldKeyForDecryptionOnly() {
+        SigningKeyCrypto crypto = new SigningKeyCrypto(key(1), List.of());
+        String legacy = crypto.encrypt("clé-privée-pkcs8");
+        crypto.rotate(key(2));
+        assertEquals("clé-privée-pkcs8", crypto.decrypt(legacy));
+        assertTrue(crypto.needsReEncrypt(legacy));
+        String reEncrypted = crypto.encrypt(crypto.decrypt(legacy));
+        assertFalse(crypto.needsReEncrypt(reEncrypted));
+        assertEquals("clé-privée-pkcs8", new SigningKeyCrypto(key(2), List.of()).decrypt(reEncrypted));
+        assertThrows(IllegalArgumentException.class, () -> new SigningKeyCrypto(key(1), List.of()).decrypt(reEncrypted));
+    }
 }

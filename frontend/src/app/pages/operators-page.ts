@@ -7,6 +7,7 @@ import {
   OperatorAdminView,
   OperatorSessionView,
   PublicKeyHistoryItem,
+  SecretVaultStatus,
   SigningKeyRotationStatus,
   isApprovalPending,
   newIdempotencyKey,
@@ -570,6 +571,116 @@ const ACTION_LABELS: Record<OperatorAction, string> = {
         </div>
       </form>
     </section>
+
+    <section class="card">
+      <h2>Coffre de secrets et rotation</h2>
+      <p class="hint">
+        Les secrets de chiffrement MFA, de défi MFA et la clé maître de signature acceptent des
+        références opaques <code>file:&lt;chemin&gt;</code> ou <code>env:&lt;VARIABLE&gt;</code>
+        (les valeurs littérales restent réservées au développement). Seul un secret adossé à un
+        fichier peut être tourné ici : le fichier est réécrit atomiquement, les données stockées
+        sont rechiffrées et seules les empreintes SHA-256 tronquées sont auditées.
+      </p>
+      @if (vaultStatus(); as vs) {
+        <p class="small">
+          Politique de production :
+          <span [class]="vs.requireOpaque ? 'badge ok' : 'badge warn'">
+            {{ vs.requireOpaque ? 'références opaques exigées' : 'références littérales tolérées' }}
+          </span>
+        </p>
+        <div class="table-wrap">
+          <table class="ops-table">
+            <thead>
+              <tr>
+                <th>Secret</th>
+                <th>Provider</th>
+                <th>Opaque</th>
+                <th>Présent</th>
+                <th>Rotation fichier</th>
+                <th>Empreinte SHA-256 (16)</th>
+                <th>Clé précédente</th>
+              </tr>
+            </thead>
+            <tbody>
+              @for (secret of vs.secrets; track secret.name) {
+                <tr>
+                  <td class="mono">{{ secret.name }}</td>
+                  <td>
+                    <span [class]="secret.provider === 'LITERAL' ? 'badge warn' : 'badge ok'">{{ secret.provider }}</span>
+                  </td>
+                  <td>
+                    <span [class]="secret.opaque ? 'badge ok' : 'badge danger'">{{ secret.opaque ? 'oui' : 'non' }}</span>
+                  </td>
+                  <td>
+                    <span [class]="secret.present ? 'badge ok' : 'badge danger'">{{ secret.present ? 'oui' : 'non' }}</span>
+                  </td>
+                  <td>
+                    <span [class]="secret.writable ? 'badge ok' : 'badge'">{{ secret.writable ? 'oui' : 'lecture seule' }}</span>
+                  </td>
+                  <td class="mono small">{{ secret.fingerprint || '—' }}</td>
+                  <td class="small">{{ secret.previousConfigured ? 'configurée' : '—' }}</td>
+                </tr>
+              } @empty {
+                <tr>
+                  <td colspan="7" class="small">Aucun secret exposé par le coffre.</td>
+                </tr>
+              }
+            </tbody>
+          </table>
+        </div>
+      }
+      <h3>Rotation d’un secret de fichier</h3>
+      <p class="hint">
+        Rotation réservée au rôle ADMIN (motif ≥ 8 caractères, code TOTP step-up, idempotence).
+        La clé MFA rechiffre les secrets TOTP des opérateurs ; la clé de défi MFA invalide les
+        défis en cours ; la clé maître rechiffre les clés privées de signature sans changer la
+        clé publique active.
+      </p>
+      <form class="ops-form" (ngSubmit)="rotateVaultSecret()">
+        <div class="field">
+          <label for="vault-secret">Secret à tourner *</label>
+          <select
+            id="vault-secret"
+            name="vaultSecret"
+            [ngModel]="vaultSecret()"
+            (ngModelChange)="vaultSecret.set($event)"
+          >
+            @for (secret of writableVaultSecrets(); track secret.name) {
+              <option [value]="secret.name">{{ secret.name }}</option>
+            }
+          </select>
+        </div>
+        <div class="field">
+          <label for="vault-reason">Motif * (8 caractères min.)</label>
+          <input
+            id="vault-reason"
+            name="vaultReason"
+            maxlength="500"
+            required
+            [ngModel]="vaultForm().reason"
+            (ngModelChange)="patchVault('reason', $event)"
+          />
+        </div>
+        <div class="field">
+          <label for="vault-stepup">Code TOTP * (step-up)</label>
+          <input
+            id="vault-stepup"
+            name="vaultStepUp"
+            inputmode="numeric"
+            maxlength="6"
+            autocomplete="one-time-code"
+            required
+            [ngModel]="vaultForm().stepUp"
+            (ngModelChange)="patchVault('stepUp', $event)"
+          />
+        </div>
+        <div class="form-actions">
+          <button class="btn danger" type="submit" [disabled]="busy() || writableVaultSecrets().length === 0">
+            {{ busy() ? 'Rotation…' : 'Tourner le secret sélectionné' }}
+          </button>
+        </div>
+      </form>
+    </section>
   `,
   styles: `
     .role-checks { display: flex; gap: 1rem; flex-wrap: wrap; padding: 0.35rem 0; }
@@ -616,6 +727,10 @@ export class OperatorsPage {
   readonly operators = signal<OperatorAdminView[]>([]);
   readonly keys = signal<PublicKeyHistoryItem[]>([]);
   readonly rotationStatus = signal<SigningKeyRotationStatus | null>(null);
+  readonly vaultStatus = signal<SecretVaultStatus | null>(null);
+  readonly vaultSecret = signal('mfa-encryption-key');
+  readonly vaultForm = signal<SecureForm>({ ...EMPTY_SECURE });
+  readonly writableVaultSecrets = computed(() => this.vaultStatus()?.secrets.filter((s) => s.writable) ?? []);
   readonly notice = signal<SecretsNotice | null>(null);
   readonly createForm = signal<CreateOperatorForm>({ ...EMPTY_CREATE, roles: ['OPERATOR'] });
   readonly actionTarget = signal<OperatorAdminView | null>(null);
@@ -654,6 +769,16 @@ export class OperatorsPage {
       next: (status) => this.rotationStatus.set(status),
       error: (err) => this.fail(err),
     });
+    this.api.secretVaultStatus().subscribe({
+      next: (status) => {
+        this.vaultStatus.set(status);
+        const writable = status.secrets.filter((s) => s.writable);
+        if (writable.length > 0 && !writable.some((s) => s.name === this.vaultSecret())) {
+          this.vaultSecret.set(writable[0].name);
+        }
+      },
+      error: (err) => this.fail(err),
+    });
   }
 
   patchCreate(field: keyof CreateOperatorForm, value: string): void {
@@ -666,6 +791,10 @@ export class OperatorsPage {
 
   patchRotate(field: keyof SecureForm, value: string): void {
     this.rotateForm.update((f) => ({ ...f, [field]: value }));
+  }
+
+  patchVault(field: keyof SecureForm, value: string): void {
+    this.vaultForm.update((f) => ({ ...f, [field]: value }));
   }
 
   toggleRole(role: string, checked: boolean): void {
@@ -995,6 +1124,42 @@ export class OperatorsPage {
         this.fail(err);
       },
     });
+  }
+
+  rotateVaultSecret(): void {
+    if (this.busy()) {
+      return;
+    }
+    const name = this.vaultSecret();
+    const f = this.vaultForm();
+    if (!name || !this.writableVaultSecrets().some((s) => s.name === name)) {
+      this.error.set('Aucun secret de fichier inscriptible n’est configuré.');
+      return;
+    }
+    if (f.reason.trim().length < 8 || !/^\d{6}$/.test(f.stepUp.trim())) {
+      this.error.set('Renseignez un motif (8 caractères min.) et le code TOTP à 6 chiffres.');
+      return;
+    }
+    this.busy.set(true);
+    this.error.set('');
+    this.info.set('');
+    this.api
+      .rotateSecretVaultSecret(name, f.reason.trim(), f.stepUp.trim(), newIdempotencyKey())
+      .subscribe({
+        next: (rotation) => {
+          this.busy.set(false);
+          this.vaultForm.set({ ...EMPTY_SECURE });
+          this.info.set(
+            'Secret « ' + rotation.name + ' » tourné (empreinte ' +
+              rotation.previousFingerprint + ' → ' + rotation.newFingerprint + ').',
+          );
+          this.reload();
+        },
+        error: (err) => {
+          this.busy.set(false);
+          this.fail(err);
+        },
+      });
   }
 
   private fail(err: unknown): void {

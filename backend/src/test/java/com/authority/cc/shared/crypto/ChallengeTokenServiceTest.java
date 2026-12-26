@@ -76,4 +76,18 @@ class ChallengeTokenServiceTest {
         UUID operatorId = UUID.randomUUID();
         assertNotEquals(service.issue(operatorId), service.issue(operatorId));
     }
+
+    @Test
+    void rotationInvalidatesPreviousTokensAndAcceptsNewOnes() {
+        ChallengeTokenService service = new ChallengeTokenService(key(1), Duration.ofMinutes(5));
+        UUID operatorId = UUID.randomUUID();
+        String before = service.issue(operatorId);
+        service.rotate(key(2));
+        assertThrows(InvalidChallengeException.class, () -> service.verify(before));
+        String after = service.issue(operatorId);
+        assertEquals(operatorId, service.verify(after));
+        ChallengeTokenService restarted = new ChallengeTokenService(key(2), Duration.ofMinutes(5));
+        assertEquals(operatorId, restarted.verify(after));
+        assertThrows(IllegalArgumentException.class, () -> service.rotate(new byte[16]));
+    }
 }

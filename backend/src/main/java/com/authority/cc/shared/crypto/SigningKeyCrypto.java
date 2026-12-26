@@ -16,12 +16,18 @@ public final class SigningKeyCrypto {
     private static final int IV_LENGTH = 12;
     private static final int TAG_BITS = 128;
 
-    private final SecretKeySpec current;
-    private final List<SecretKeySpec> previous;
+    private record KeyRing(SecretKeySpec current, List<SecretKeySpec> previous) {}
+
+    private volatile KeyRing ring;
 
     public SigningKeyCrypto(byte[] currentKey, List<byte[]> previousKeys) {
-        this.current = aesKey(currentKey);
-        this.previous = previousKeys.stream().map(SigningKeyCrypto::aesKey).toList();
+        this.ring = new KeyRing(aesKey(currentKey), previousKeys.stream().map(SigningKeyCrypto::aesKey).toList());
+    }
+
+    /** Rotation en mémoire : la nouvelle clé devient courante, l'ancienne reste acceptée en déchiffrement. */
+    public synchronized void rotate(byte[] newKey) {
+        KeyRing currentRing = ring;
+        this.ring = new KeyRing(aesKey(newKey), List.of(currentRing.current()));
     }
 
     public static byte[] decodeMasterKey(String base64Key) {
@@ -43,7 +49,7 @@ public final class SigningKeyCrypto {
         try {
             byte[] iv = Hashing.randomBytes(IV_LENGTH);
             Cipher cipher = Cipher.getInstance("AES/GCM/NoPadding");
-            cipher.init(Cipher.ENCRYPT_MODE, current, (AlgorithmParameterSpec) new GCMParameterSpec(TAG_BITS, iv));
+            cipher.init(Cipher.ENCRYPT_MODE, ring.current(), (AlgorithmParameterSpec) new GCMParameterSpec(TAG_BITS, iv));
             byte[] ciphertext = cipher.doFinal(plaintext.getBytes(StandardCharsets.UTF_8));
             byte[] combined = new byte[IV_LENGTH + ciphertext.length];
             System.arraycopy(iv, 0, combined, 0, IV_LENGTH);
@@ -59,7 +65,8 @@ public final class SigningKeyCrypto {
         if (value == null || !value.startsWith(PREFIX)) {
             throw new IllegalArgumentException("Unsupported signing key ciphertext envelope");
         }
-        for (SecretKeySpec key : concat(current, previous)) {
+        KeyRing currentRing = ring;
+        for (SecretKeySpec key : concat(currentRing.current(), currentRing.previous())) {
             String plaintext = tryDecrypt(value, key);
             if (plaintext != null) {
                 return plaintext;
@@ -69,7 +76,7 @@ public final class SigningKeyCrypto {
     }
 
     public boolean needsReEncrypt(String value) {
-        return value != null && value.startsWith(PREFIX) && tryDecrypt(value, current) == null;
+        return value != null && value.startsWith(PREFIX) && tryDecrypt(value, ring.current()) == null;
     }
 
     private static String tryDecrypt(String value, SecretKeySpec key) {

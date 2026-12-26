@@ -20,6 +20,24 @@ public class MfaSecretRotationService {
         this.mfaCrypto = mfaCrypto;
     }
 
+    /** Rotation de clé : rechiffre tous les secrets TOTP avec la nouvelle clé puis bascule la clé courante. */
+    @Transactional
+    public synchronized int rotateToNewKey(byte[] newKey) {
+        Instant now = Instant.now().truncatedTo(ChronoUnit.MICROS);
+        MfaCrypto next = new MfaCrypto(newKey);
+        int count = 0;
+        for (Operator operator : store.findAll()) {
+            if (operator.totpSecretEnc() == null) {
+                continue;
+            }
+            String reEncrypted = next.encrypt(mfaCrypto.decrypt(operator.totpSecretEnc()));
+            store.updateTotpSecret(operator.id(), reEncrypted, now);
+            count++;
+        }
+        mfaCrypto.rotate(newKey);
+        return count;
+    }
+
     @Transactional
     public synchronized int reEncryptStoredSecrets() {
         Instant now = Instant.now().truncatedTo(ChronoUnit.MICROS);

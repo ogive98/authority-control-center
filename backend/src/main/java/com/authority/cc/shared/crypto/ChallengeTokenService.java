@@ -14,7 +14,7 @@ public final class ChallengeTokenService {
     private static final Base64.Encoder ENCODER = Base64.getUrlEncoder().withoutPadding();
     private static final Base64.Decoder DECODER = Base64.getUrlDecoder();
 
-    private final byte[] key;
+    private volatile byte[] key;
     private final Duration ttl;
 
     public ChallengeTokenService(byte[] key, Duration ttl) {
@@ -26,6 +26,14 @@ public final class ChallengeTokenService {
         }
         this.key = key.clone();
         this.ttl = ttl;
+    }
+
+    /** Rotation immédiate : les défis émis avant la rotation ne sont plus acceptés. */
+    public synchronized void rotate(byte[] newKey) {
+        if (newKey == null || newKey.length < 32) {
+            throw new IllegalArgumentException("MFA challenge key must be at least 32 bytes");
+        }
+        this.key = newKey.clone();
     }
 
     public long ttlSeconds() {
@@ -41,7 +49,7 @@ public final class ChallengeTokenService {
         String nonce = Hashing.randomToken(12);
         String payload = operatorId + "." + expiresAt + "." + nonce;
         byte[] payloadBytes = payload.getBytes(StandardCharsets.UTF_8);
-        return ENCODER.encodeToString(payloadBytes) + "." + ENCODER.encodeToString(hmac(payloadBytes));
+        return ENCODER.encodeToString(payloadBytes) + "." + ENCODER.encodeToString(hmac(payloadBytes, key));
     }
 
     public UUID verify(String token) {
@@ -60,7 +68,7 @@ public final class ChallengeTokenService {
         } catch (IllegalArgumentException e) {
             throw new InvalidChallengeException("Malformed challenge token");
         }
-        byte[] expected = hmac(payloadBytes);
+        byte[] expected = hmac(payloadBytes, key);
         if (!MessageDigest.isEqual(expected, signature)) {
             throw new InvalidChallengeException("Invalid challenge signature");
         }
@@ -84,10 +92,10 @@ public final class ChallengeTokenService {
         }
     }
 
-    private byte[] hmac(byte[] payload) {
+    private byte[] hmac(byte[] payload, byte[] keyBytes) {
         try {
             Mac mac = Mac.getInstance("HmacSHA256");
-            mac.init(new SecretKeySpec(key, "HmacSHA256"));
+            mac.init(new SecretKeySpec(keyBytes, "HmacSHA256"));
             return mac.doFinal(payload);
         } catch (Exception e) {
             throw new IllegalStateException("Challenge signing failed", e);

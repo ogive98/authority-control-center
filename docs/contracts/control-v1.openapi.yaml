@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: AUTHORITY PRO Control Center — Control API (draft Gate 1)
-  version: 0.21.0-draft
+  version: 0.22.0-draft
   description: >
     Contrat brouillon de la verticale pilote (gate 1). Endpoints agent et opérateur
     autour de la licence, des entitlements séparés, de l'enrôlement et du heartbeat.
@@ -2775,6 +2775,61 @@ paths:
               schema: { type: string }
         '401': { $ref: '#/components/responses/Problem' }
         '403': { $ref: '#/components/responses/Problem' }
+  /operator/secret-vault/status:
+    get:
+      summary: Statut du coffre de secrets (L22, ADMIN, lecture seule, aucune écriture d'audit)
+      description: >
+        Provenance et empreinte des secrets mfa-encryption-key, mfa-challenge-secret
+        et signing-master-key (fournisseur, opaque, présent, inscriptible, empreinte
+        SHA-256 tronquée, clé précédente configurée). Aucune valeur, aucun chemin.
+      operationId: getSecretVaultStatus
+      security:
+        - operatorSession: []
+      responses:
+        '200':
+          description: Statut du coffre de secrets
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/SecretVaultStatus' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+  /operator/secret-vault/secrets/{name}/rotate:
+    post:
+      summary: Rotation en ligne d'un secret fichier (L22, ADMIN, L2 simple contrôle, idempotent)
+      description: >
+        Génère un nouveau secret aléatoire de 32 octets, réécrit atomiquement le
+        fichier référencé (restauré en cas d'échec), rechiffre les données
+        concernées puis bascule le trousseau en mémoire. Opération SECRET_ROTATE,
+        audit SECRET_ROTATED par empreintes uniquement. Rejeu du même
+        Idempotency-Key sans nouvel effet.
+      operationId: rotateSecretVaultSecret
+      security:
+        - operatorSession: []
+      parameters:
+        - name: name
+          in: path
+          required: true
+          schema: { type: string, enum: [mfa-encryption-key, mfa-challenge-secret, signing-master-key] }
+          description: Nom du secret à faire tourner
+        - $ref: '#/components/parameters/IdempotencyKey'
+        - $ref: '#/components/parameters/StepUpCode'
+        - $ref: '#/components/parameters/CsrfToken'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/SecretRotateRequest' }
+      responses:
+        '200':
+          description: Rotation appliquée (ou rejouée si même Idempotency-Key)
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/SecretRotationView' }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
   /operator/marketplace/publishers:
     get:
       summary: Éditeurs Marketplace paginés (createdAt décroissant)
@@ -7639,6 +7694,41 @@ components:
           items: { $ref: '#/components/schemas/AuditAnchorView' }
         nextCursor: { type: string, nullable: true }
     AuditAnchorSealRequest:
+      type: object
+      required: [reason]
+      properties:
+        reason: { type: string, minLength: 8, maxLength: 500 }
+    SecretVaultSecretView:
+      type: object
+      required: [name, provider, opaque, present, writable, previousConfigured]
+      properties:
+        name: { type: string, enum: [mfa-encryption-key, mfa-challenge-secret, signing-master-key] }
+        provider: { type: string, enum: [FILE, ENV, LITERAL] }
+        opaque: { type: boolean }
+        present: { type: boolean }
+        writable: { type: boolean }
+        fingerprint: { type: string, nullable: true }
+        previousConfigured: { type: boolean }
+    SecretVaultStatus:
+      type: object
+      required: [generatedAt, requireOpaque, secrets]
+      properties:
+        generatedAt: { type: string, format: date-time }
+        requireOpaque: { type: boolean }
+        secrets:
+          type: array
+          items: { $ref: '#/components/schemas/SecretVaultSecretView' }
+    SecretRotationView:
+      type: object
+      required: [name, provider, previousFingerprint, newFingerprint, operationId, replayed]
+      properties:
+        name: { type: string, enum: [mfa-encryption-key, mfa-challenge-secret, signing-master-key] }
+        provider: { type: string, enum: [FILE, ENV, LITERAL] }
+        previousFingerprint: { type: string }
+        newFingerprint: { type: string }
+        operationId: { type: string, format: uuid }
+        replayed: { type: boolean }
+    SecretRotateRequest:
       type: object
       required: [reason]
       properties:

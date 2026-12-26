@@ -152,6 +152,24 @@ public class SigningKeyService {
         return protectedCount;
     }
 
+    /** Rotation de la clé maîtresse : rechiffre toutes les clés privées puis bascule la clé maîtresse courante. */
+    @Transactional
+    public synchronized int reencryptWithNewMasterKey(byte[] newMasterKey) {
+        SigningKeyCrypto next = new SigningKeyCrypto(newMasterKey, List.of());
+        int count = 0;
+        for (SigningKeyRecord record : store.findAll()) {
+            if (record.privateKey() != null) {
+                store.encryptPlaintext(record.keyId(), next.encrypt(record.privateKey()));
+                count++;
+            } else if (record.privateKeyEnc() != null) {
+                store.reEncrypt(record.keyId(), next.encrypt(crypto.decrypt(record.privateKeyEnc())));
+                count++;
+            }
+        }
+        crypto.rotate(newMasterKey);
+        return count;
+    }
+
     private SigningKeyRecord generateAndStore() {
         KeyPair pair = Ed25519Keys.generate();
         String publicKey = Ed25519Keys.encodePublicKey(pair.getPublic());
