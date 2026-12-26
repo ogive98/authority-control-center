@@ -700,6 +700,48 @@ export interface SloRestoreStatus {
   maxDurationSeconds: number;
 }
 
+export interface PraPlan {
+  rpoHours: number;
+  rtoSeconds: number;
+  restoreMaxAgeDays: number;
+}
+
+export interface PraCheck {
+  key: string;
+  status: string;
+  message: string;
+}
+
+export interface PraBackupRun {
+  runId: string;
+  startedAt: string;
+  finishedAt?: string | null;
+  status: string;
+  exitCode?: number | null;
+  errorCode?: string | null;
+  archiveFile?: string | null;
+  sha256?: string | null;
+  sizeBytes?: number | null;
+  schemaVersion?: number | null;
+  auditHeadSequence?: number | null;
+  durationMs?: number | null;
+  checksumVerified?: boolean | null;
+  retainedArchives?: number | null;
+  prunedArchives?: number | null;
+}
+
+export interface PraStatus {
+  generatedAt: string;
+  configured: boolean;
+  state: string;
+  plan: PraPlan;
+  backup: SloBackupStatus;
+  restore: SloRestoreStatus;
+  lastRun?: PraBackupRun | null;
+  recentRuns: PraBackupRun[];
+  checks: PraCheck[];
+}
+
 export interface SloAlert {
   code: string;
   severity: string;
@@ -1282,6 +1324,10 @@ export class ControlApi {
 
   getSloOverview(window: string): Observable<SloOverview> {
     return this.get<SloOverview>('/slo/overview', { window });
+  }
+
+  praStatus(): Observable<PraStatus> {
+    return this.get<PraStatus>('/pra/status');
   }
 
   getSupervisionOverview(edition: string | null): Observable<SupervisionOverview> {

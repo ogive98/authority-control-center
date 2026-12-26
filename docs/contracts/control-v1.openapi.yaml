@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: AUTHORITY PRO Control Center — Control API (draft Gate 1)
-  version: 0.22.0-draft
+  version: 0.23.0-draft
   description: >
     Contrat brouillon de la verticale pilote (gate 1). Endpoints agent et opérateur
     autour de la licence, des entitlements séparés, de l'enrôlement et du heartbeat.
@@ -127,6 +127,15 @@ info:
     d'authenticité des documents signés avec assertion et cache hors ligne
     signé. V15 : colonnes MFA portail, cc_oidc_client, cc_oidc_auth_code,
     cc_oidc_refresh_token.
+    L23 (CC-ADR-033) : sauvegarde/restauration automatisées et plan de reprise —
+    enveloppe planifiée cc-backup-scheduled.sh (phrase secrète par fichier,
+    verrou, contrôle d'intégrité, rétention, manifestes non secrets
+    backup-run-*.json), unités systemd cc-backup.service/cc-backup.timer,
+    restauration cc-restore.sh par CC_BACKUP_PASSPHRASE_FILE, API PRA en lecture
+    seule GET /operator/pra/status (état NOT_CONFIGURED/DEGRADED/OK/FAILED, plan
+    RPO/RTO/exercice, contrôles BACKUP_FRESHNESS/SCHEDULED_BACKUP/RESTORE_DRILL,
+    dix dernières exécutions), alertes SLO_BACKUP_RUN_FAILED et
+    SLO_BACKUP_RUN_LOCKED ; aucune migration (V1–V19).
 servers:
   - url: /control/v1
 paths:
@@ -2830,6 +2839,26 @@ paths:
         '403': { $ref: '#/components/responses/Problem' }
         '404': { $ref: '#/components/responses/Problem' }
         '409': { $ref: '#/components/responses/Problem' }
+  /operator/pra/status:
+    get:
+      summary: Plan de reprise en lecture seule (L23, session opérateur, aucun audit)
+      description: >
+        Synthèse de la sauvegarde, de l'exercice de restauration et des
+        exécutions planifiées depuis les manifestes non secrets de
+        CC_SLO_STATUS_DIR. État NOT_CONFIGURED si le répertoire n'est pas
+        configuré, FAILED si un contrôle est FAILED, DEGRADED si un contrôle est
+        WARN, OK sinon. Aucune écriture en base ni d'audit.
+      operationId: getPraStatus
+      security:
+        - operatorSession: []
+      responses:
+        '200':
+          description: État PRA calculé à la lecture
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PraStatus' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
   /operator/marketplace/publishers:
     get:
       summary: Éditeurs Marketplace paginés (createdAt décroissant)
@@ -5898,7 +5927,7 @@ components:
       properties:
         code:
           type: string
-          enum: [SLO_NO_DATA, SLO_AVAILABILITY_BREACH, SLO_AVAILABILITY_BUDGET_LOW, SLO_LATENCY_BREACH, SLO_BACKUP_MISSING, SLO_BACKUP_STALE, SLO_RESTORE_NOT_MEASURED, SLO_RESTORE_STALE, SLO_RESTORE_SLOW]
+          enum: [SLO_NO_DATA, SLO_AVAILABILITY_BREACH, SLO_AVAILABILITY_BUDGET_LOW, SLO_LATENCY_BREACH, SLO_BACKUP_MISSING, SLO_BACKUP_STALE, SLO_BACKUP_RUN_FAILED, SLO_BACKUP_RUN_LOCKED, SLO_RESTORE_NOT_MEASURED, SLO_RESTORE_STALE, SLO_RESTORE_SLOW]
         severity: { type: string, enum: [CRITICAL, WARN, INFO] }
         subjectType: { type: string, enum: [SLO, OPS] }
         subjectId: { type: string }
@@ -7733,3 +7762,53 @@ components:
       required: [reason]
       properties:
         reason: { type: string, minLength: 8, maxLength: 500 }
+    PraPlan:
+      type: object
+      required: [rpoHours, rtoSeconds, restoreMaxAgeDays]
+      properties:
+        rpoHours: { type: integer }
+        rtoSeconds: { type: integer }
+        restoreMaxAgeDays: { type: integer }
+    PraCheck:
+      type: object
+      required: [key, status, message]
+      properties:
+        key: { type: string, enum: [BACKUP_FRESHNESS, SCHEDULED_BACKUP, RESTORE_DRILL] }
+        status: { type: string, enum: [OK, WARN, FAILED] }
+        message: { type: string }
+    PraBackupRun:
+      type: object
+      required: [runId, startedAt, status]
+      properties:
+        runId: { type: string }
+        startedAt: { type: string, format: date-time }
+        finishedAt: { type: string, format: date-time, nullable: true }
+        status: { type: string, enum: [OK, FAILED, LOCKED] }
+        exitCode: { type: integer, nullable: true }
+        errorCode: { type: string, nullable: true }
+        archiveFile: { type: string, nullable: true }
+        sha256: { type: string, nullable: true }
+        sizeBytes: { type: integer, format: int64, nullable: true }
+        schemaVersion: { type: integer, nullable: true }
+        auditHeadSequence: { type: integer, format: int64, nullable: true }
+        durationMs: { type: integer, format: int64, nullable: true }
+        checksumVerified: { type: boolean, nullable: true }
+        retainedArchives: { type: integer, nullable: true }
+        prunedArchives: { type: integer, nullable: true }
+    PraStatus:
+      type: object
+      required: [generatedAt, configured, state, plan, backup, restore, recentRuns, checks]
+      properties:
+        generatedAt: { type: string, format: date-time }
+        configured: { type: boolean }
+        state: { type: string, enum: [NOT_CONFIGURED, DEGRADED, OK, FAILED] }
+        plan: { $ref: '#/components/schemas/PraPlan' }
+        backup: { $ref: '#/components/schemas/SloBackupStatus' }
+        restore: { $ref: '#/components/schemas/SloRestoreStatus' }
+        lastRun: { $ref: '#/components/schemas/PraBackupRun' }
+        recentRuns:
+          type: array
+          items: { $ref: '#/components/schemas/PraBackupRun' }
+        checks:
+          type: array
+          items: { $ref: '#/components/schemas/PraCheck' }

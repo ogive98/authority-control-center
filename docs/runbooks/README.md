@@ -4,7 +4,7 @@ Procédures d'exploitation établies au lot L10 (Gate 6, [CC-ADR-016](../adr/CC-
 
 | Runbook | Usage |
 |---|---|
-| [`BACKUP-RESTORE.md`](BACKUP-RESTORE.md) | sauvegarde quotidienne chiffrée, vérification, restauration |
+| [`BACKUP-RESTORE.md`](BACKUP-RESTORE.md) | sauvegarde quotidienne chiffrée automatisée (wrapper, timer systemd, verrou, rétention, manifestes), vérification, restauration et PRA |
 | [`INCIDENT-RESPONSE.md`](INCIDENT-RESPONSE.md) | compromission d'installation, de licence ou d'opérateur ; chaîne d'audit rompue |
 | [`RELEASE-ROLLBACK.md`](RELEASE-ROLLBACK.md) | mise en production d'une version, retour arrière |
 | [`KEY-ROTATION.md`](KEY-ROTATION.md) | rotation de la clé maîtresse de signature et des autres clés |

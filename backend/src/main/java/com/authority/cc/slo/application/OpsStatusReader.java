@@ -41,9 +41,29 @@ public class OpsStatusReader {
             int maxAgeDays,
             int maxDurationSeconds) {}
 
+    public record BackupRun(
+            String runId,
+            Instant startedAt,
+            Instant finishedAt,
+            String status,
+            Integer exitCode,
+            String errorCode,
+            String archiveFile,
+            String sha256,
+            Long sizeBytes,
+            Integer schemaVersion,
+            Long auditHeadSequence,
+            Long durationMs,
+            Boolean checksumVerified,
+            Integer retainedArchives,
+            Integer prunedArchives) {}
+
+    public record BackupRunSummary(
+            boolean configured, String status, int totalRuns, BackupRun latest, List<BackupRun> recent) {}
+
     private static final long MAX_MANIFEST_BYTES = 65_536;
     private static final int MAX_FILES = 200;
-    private static final int MAX_RESTORE_DURATION_SECONDS = 4 * 3600;
+    public static final int RESTORE_MAX_DURATION_SECONDS = 4 * 3600;
     private static final DateTimeFormatter BACKUP_STAMP =
             DateTimeFormatter.ofPattern("yyyyMMdd'T'HHmmss'Z'");
 
@@ -94,7 +114,7 @@ public class OpsStatusReader {
     public RestoreStatus restore(Instant now) {
         if (directory.isBlank()) {
             return new RestoreStatus(
-                    false, "NOT_CONFIGURED", null, null, null, null, targets.restoreMaxAgeDays(), MAX_RESTORE_DURATION_SECONDS);
+                    false, "NOT_CONFIGURED", null, null, null, null, targets.restoreMaxAgeDays(), RESTORE_MAX_DURATION_SECONDS);
         }
         RestoreManifest latest = latestManifest("restore-", "completedAt").stream()
                 .map(this::readRestoreManifest)
@@ -103,11 +123,11 @@ public class OpsStatusReader {
                 .orElse(null);
         if (latest == null) {
             return new RestoreStatus(
-                    true, "MISSING", null, null, null, null, targets.restoreMaxAgeDays(), MAX_RESTORE_DURATION_SECONDS);
+                    true, "MISSING", null, null, null, null, targets.restoreMaxAgeDays(), RESTORE_MAX_DURATION_SECONDS);
         }
         double ageDays = Math.max(0, Duration.between(latest.completedAt(), now).toSeconds() / 86400.0);
         String status;
-        if (latest.durationSeconds() > MAX_RESTORE_DURATION_SECONDS) {
+        if (latest.durationSeconds() > RESTORE_MAX_DURATION_SECONDS) {
             status = "BREACH";
         } else if (ageDays > targets.restoreMaxAgeDays()) {
             status = "WARN";
@@ -122,7 +142,29 @@ public class OpsStatusReader {
                 latest.durationSeconds(),
                 latest.file(),
                 targets.restoreMaxAgeDays(),
-                MAX_RESTORE_DURATION_SECONDS);
+                RESTORE_MAX_DURATION_SECONDS);
+    }
+
+    public BackupRunSummary backupRuns() {
+        if (directory.isBlank()) {
+            return new BackupRunSummary(false, "NOT_CONFIGURED", 0, null, List.of());
+        }
+        List<BackupRun> runs = latestManifest("backup-run-", "startedAt").stream()
+                .map(this::readBackupRunManifest)
+                .flatMap(java.util.Optional::stream)
+                .sorted(Comparator.comparing(BackupRun::startedAt)
+                        .reversed()
+                        .thenComparing(BackupRun::runId, Comparator.nullsLast(Comparator.reverseOrder())))
+                .toList();
+        if (runs.isEmpty()) {
+            return new BackupRunSummary(true, "MISSING", 0, null, List.of());
+        }
+        return new BackupRunSummary(
+                true,
+                runs.get(0).status(),
+                runs.size(),
+                runs.get(0),
+                List.copyOf(runs.subList(0, Math.min(10, runs.size()))));
     }
 
     private List<Path> latestManifest(String prefix, String ignoredField) {
@@ -171,6 +213,43 @@ public class OpsStatusReader {
         return java.util.Optional.of(new RestoreManifest(completedAt, durationSeconds, asString(data.get("file"))));
     }
 
+    private java.util.Optional<BackupRun> readBackupRunManifest(Path path) {
+        Map<?, ?> data = readMap(path);
+        if (data == null) {
+            return java.util.Optional.empty();
+        }
+        Instant startedAt = parseInstant(data.get("startedAt"));
+        String status = asString(data.get("status"));
+        if (startedAt == null || !("OK".equals(status) || "FAILED".equals(status) || "LOCKED".equals(status))) {
+            return java.util.Optional.empty();
+        }
+        String runId = asString(data.get("runId"));
+        if (runId == null || runId.isBlank()) {
+            String name = path.getFileName().toString();
+            runId = name.substring("backup-run-".length(), name.length() - ".json".length());
+        }
+        Long durationMs = asLong(data.get("durationMs"));
+        if (durationMs != null && durationMs < 0) {
+            durationMs = null;
+        }
+        return java.util.Optional.of(new BackupRun(
+                runId,
+                startedAt,
+                parseInstant(data.get("finishedAt")),
+                status,
+                asInteger(data.get("exitCode")),
+                asString(data.get("errorCode")),
+                asString(data.get("archiveFile")),
+                asString(data.get("sha256")),
+                asLong(data.get("sizeBytes")),
+                asInteger(data.get("schemaVersion")),
+                asLong(data.get("auditHeadSequence")),
+                durationMs,
+                asBoolean(data.get("checksumVerified")),
+                asInteger(data.get("retainedArchives")),
+                asInteger(data.get("prunedArchives"))));
+    }
+
     private Map<?, ?> readMap(Path path) {
         try {
             if (Files.size(path) > MAX_MANIFEST_BYTES) {
@@ -213,6 +292,35 @@ public class OpsStatusReader {
                 return Integer.parseInt(text.trim());
             } catch (NumberFormatException ex) {
                 return null;
+            }
+        }
+        return null;
+    }
+
+    private static Long asLong(Object value) {
+        if (value instanceof Number number) {
+            return number.longValue();
+        }
+        if (value instanceof String text) {
+            try {
+                return Long.parseLong(text.trim());
+            } catch (NumberFormatException ex) {
+                return null;
+            }
+        }
+        return null;
+    }
+
+    private static Boolean asBoolean(Object value) {
+        if (value instanceof Boolean bool) {
+            return bool;
+        }
+        if (value instanceof String text) {
+            if ("true".equalsIgnoreCase(text.trim())) {
+                return true;
+            }
+            if ("false".equalsIgnoreCase(text.trim())) {
+                return false;
             }
         }
         return null;

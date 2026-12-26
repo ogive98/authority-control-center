@@ -5,6 +5,7 @@ import {
   AlertChannelsView,
   AlertDeliveryView,
   ControlApi,
+  PraStatus,
   RetentionStatus,
   SloLatencyView,
   SloOverview,
@@ -157,6 +158,87 @@ import { fmtDateTime, fmtDurationMs, isUnauthorized, severityTone } from '../cor
           </div>
         </article>
       </div>
+
+      <section class="card">
+        <div class="card-head">
+          <h2>Plan de reprise (PRA)</h2>
+          @if (pra(); as p) {
+            <div class="chips">
+              <span [class]="badgeClass(statusTone(p.state))">{{ statusLabel(p.state) }}</span>
+              <button class="btn ghost small" type="button" (click)="loadPra()" [disabled]="praLoading()">Actualiser</button>
+            </div>
+          }
+        </div>
+        @if (pra(); as p) {
+          <div class="chips">
+            <span class="badge">RPO : {{ p.plan.rpoHours }} h</span>
+            <span class="badge">RTO : {{ fmtSeconds(p.plan.rtoSeconds) }}</span>
+            <span class="badge">Exercice de restauration max : {{ p.plan.restoreMaxAgeDays }} j</span>
+            <span [class]="p.configured ? 'badge ok' : 'badge edition'">{{ p.configured ? 'répertoire de statut configuré' : 'répertoire de statut non configuré' }}</span>
+          </div>
+          <div class="table-wrap">
+            <table class="ops-table">
+              <thead>
+                <tr><th>Contrôle</th><th>Statut</th><th>Constat</th></tr>
+              </thead>
+              <tbody>
+                @for (c of p.checks; track c.key) {
+                  <tr>
+                    <td class="mono small">{{ c.key }}</td>
+                    <td><span [class]="badgeClass(statusTone(c.status))">{{ statusLabel(c.status) }}</span></td>
+                    <td class="small">{{ c.message }}</td>
+                  </tr>
+                }
+              </tbody>
+            </table>
+          </div>
+          @if (p.lastRun; as run) {
+            <p class="hint">
+              Dernière exécution planifiée : {{ fmtDateTime(run.startedAt) }} · {{ statusLabel(run.status) }}
+              · code {{ run.exitCode ?? '—' }} · {{ run.archiveFile || '—' }} · schéma {{ run.schemaVersion ?? '—' }}
+              · empreinte {{ run.checksumVerified ? 'vérifiée' : 'non vérifiée' }}{{ run.errorCode ? ' · erreur ' + run.errorCode : '' }}
+            </p>
+          } @else {
+            <p class="hint">Aucune exécution planifiée enregistrée.</p>
+          }
+          <div class="table-wrap">
+            <table class="ops-table">
+              <thead>
+                <tr><th>Exécution</th><th>Début</th><th>Statut</th><th>Code</th><th>Archive</th><th>Schéma</th><th>Empreinte</th><th>Durée</th><th>Conservées / purgées</th><th>Erreur</th></tr>
+              </thead>
+              <tbody>
+                @for (run of p.recentRuns; track run.runId) {
+                  <tr>
+                    <td class="mono small">{{ run.runId }}</td>
+                    <td class="small">{{ fmtDateTime(run.startedAt) }}</td>
+                    <td><span [class]="badgeClass(statusTone(run.status))">{{ statusLabel(run.status) }}</span></td>
+                    <td class="small">{{ run.exitCode ?? '—' }}</td>
+                    <td class="mono small">{{ run.archiveFile || '—' }}</td>
+                    <td class="small">{{ run.schemaVersion ?? '—' }}</td>
+                    <td class="small">{{ run.checksumVerified ? 'vérifiée' : 'non vérifiée' }}</td>
+                    <td class="small">{{ fmtMs(run.durationMs) }}</td>
+                    <td class="small">{{ run.retainedArchives ?? '—' }} / {{ run.prunedArchives ?? '—' }}</td>
+                    <td class="small">{{ run.errorCode || '—' }}</td>
+                  </tr>
+                } @empty {
+                  <tr><td colspan="10" class="small">Aucune exécution planifiée enregistrée.</td></tr>
+                }
+              </tbody>
+            </table>
+          </div>
+          <p class="hint">
+            Lecture seule : synthèse des manifestes non secrets déposés dans <span class="mono">CC_SLO_STATUS_DIR</span>
+            (<span class="mono">cc-backup-*.json</span>, <span class="mono">restore-*.json</span>,
+            <span class="mono">backup-run-*.json</span>). Aucune phrase secrète ni clé n’est exposée ;
+            la restauration et le retour arrière s’exécutent côté hôte avec le runbook PRA.
+          </p>
+        } @else {
+          <p class="empty">{{ praLoading() ? 'Chargement du plan de reprise…' : 'Statut PRA indisponible.' }}</p>
+        }
+        @if (praError()) {
+          <p class="alert error" role="alert">{{ praError() }}</p>
+        }
+      </section>
 
       <section class="card">
         <div class="card-head">
@@ -466,6 +548,9 @@ export class SloPage {
   readonly retentionInfo = signal('');
   readonly purgeReason = signal('');
   readonly purgeStepUp = signal('');
+  readonly pra = signal<PraStatus | null>(null);
+  readonly praLoading = signal(false);
+  readonly praError = signal('');
 
   protected readonly fmtDateTime = fmtDateTime;
   protected readonly severityTone = severityTone;
@@ -484,6 +569,26 @@ export class SloPage {
 
   canAdmin(): boolean {
     return this.auth.permissions().includes('admin');
+  }
+
+  loadPra(): void {
+    this.praLoading.set(true);
+    this.praError.set('');
+    this.api.praStatus().subscribe({
+      next: (status) => {
+        this.pra.set(status);
+        this.praLoading.set(false);
+      },
+      error: (err) => {
+        this.praLoading.set(false);
+        if (isUnauthorized(err)) {
+          this.auth.clear();
+          void this.router.navigateByUrl('/login');
+          return;
+        }
+        this.praError.set(problemMessage(err));
+      },
+    });
   }
 
   loadRetention(): void {
@@ -627,6 +732,7 @@ export class SloPage {
     const seq = ++this.seq;
     this.loading.set(true);
     this.error.set('');
+    this.loadPra();
     this.api.getSloOverview(this.windowKey()).subscribe({
       next: (overview) => {
         if (seq !== this.seq) {
@@ -666,7 +772,11 @@ export class SloPage {
         return 'warn';
       case 'BREACH':
       case 'MISSING':
+      case 'FAILED':
         return 'danger';
+      case 'DEGRADED':
+      case 'LOCKED':
+        return 'warn';
       case 'NO_DATA':
       case 'NOT_CONFIGURED':
         return 'edition';
@@ -683,6 +793,12 @@ export class SloPage {
         return 'À surveiller';
       case 'BREACH':
         return 'Dépassement';
+      case 'FAILED':
+        return 'Échec';
+      case 'DEGRADED':
+        return 'Dégradé';
+      case 'LOCKED':
+        return 'Verrouillé';
       case 'NO_DATA':
         return 'Sans données';
       case 'MISSING':

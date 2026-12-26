@@ -1,7 +1,7 @@
 # RUNBOOK — Mise en production et retour arrière
 
 - **Objet** : publier une nouvelle version du Control Center en production et revenir en arrière si besoin.
-- **Règle** : le retour arrière se fait par restauration de la sauvegarde prise avant la mise en production ; la version précédente ne peut pas émettre de licences sur une base migrée par la version suivante ([`../hardening/RESTORE-AND-ROLLBACK-TEST.md`](../hardening/RESTORE-AND-ROLLBACK-TEST.md)).
+- **Règle** : le retour arrière se fait par restauration de la sauvegarde prise avant la mise en production ; la version précédente peut relire les documents stockés mais peut échouer à émettre sur une base migrée selon les clés/schémas, et n'exploite pas les nouveautés du schéma courant ([`../hardening/RESTORE-AND-ROLLBACK-TEST.md`](../hardening/RESTORE-AND-ROLLBACK-TEST.md)).
 
 ## 1. Avant la mise en production
 
@@ -52,6 +52,7 @@ Durée mesurée aux exercices des 2026-12-19 et 2026-12-22 : 15 secondes puis 18
 
 ## 5. À ne pas faire
 
-- Ne pas redémarrer l'ancienne version sur la base migrée pour « voir » : elle relit les licences existantes mais ne peut plus en émettre.
+- Ne pas redémarrer l'ancienne version sur la base migrée pour « voir » : elle peut relire les licences existantes sans exploiter le schéma courant (et échoue à émettre sur les montées qui chiffrent la clé privée) ; le retour arrière passe par la restauration.
+- Utiliser pour la sauvegarde la chaîne planifiée L23 (`tools/backup/cc-backup-scheduled.sh` ou `tools/backup/cc-backup.sh`) et vérifier l'état du PRA (`GET /control/v1/operator/pra/status`).
 - Ne pas supprimer la base migrée avant que la base restaurée n'ait passé les contrôles.
 - Ne pas modifier les migrations livrées pour revenir en arrière.

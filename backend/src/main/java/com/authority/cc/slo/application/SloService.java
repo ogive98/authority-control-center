@@ -197,7 +197,8 @@ public class SloService {
 
         OpsStatusReader.BackupStatus backup = opsStatus.backup(now);
         OpsStatusReader.RestoreStatus restore = opsStatus.restore(now);
-        List<SloAlert> alerts = alerts(now, availabilityView, latencies, backup, restore);
+        OpsStatusReader.BackupRunSummary backupRuns = opsStatus.backupRuns();
+        List<SloAlert> alerts = alerts(now, availabilityView, latencies, backup, restore, backupRuns);
 
         WindowView windowView = new WindowView(window.key(), from, now, window.hours(), step);
         TargetsView targetsView = new TargetsView(
@@ -217,7 +218,8 @@ public class SloService {
             AvailabilityView availability,
             List<LatencyView> latencies,
             OpsStatusReader.BackupStatus backup,
-            OpsStatusReader.RestoreStatus restore) {
+            OpsStatusReader.RestoreStatus restore,
+            OpsStatusReader.BackupRunSummary backupRuns) {
         List<SloAlert> alerts = new ArrayList<>();
         Instant latestHealth = latest(latestHealthBucket());
         if (latestHealth == null || latestHealth.isBefore(now.minus(noDataAfter))) {
@@ -321,6 +323,32 @@ public class SloService {
                         now,
                         "Last restore took " + restore.durationSeconds() + " s (max "
                                 + restore.maxDurationSeconds() + " s)"));
+                default -> {}
+            }
+        }
+        if (backupRuns.configured()) {
+            switch (backupRuns.status()) {
+                case "FAILED" -> {
+                    String code = backupRuns.latest() == null ? null : backupRuns.latest().errorCode();
+                    alerts.add(new SloAlert(
+                            "SLO_BACKUP_RUN_FAILED",
+                            "CRITICAL",
+                            "OPS",
+                            "backup-run",
+                            "Scheduled backup",
+                            now,
+                            code == null
+                                    ? "Last scheduled backup failed"
+                                    : "Last scheduled backup failed (" + code + ")"));
+                }
+                case "LOCKED" -> alerts.add(new SloAlert(
+                        "SLO_BACKUP_RUN_LOCKED",
+                        "WARN",
+                        "OPS",
+                        "backup-run",
+                        "Scheduled backup",
+                        now,
+                        "Last scheduled backup was skipped because a lock is held"));
                 default -> {}
             }
         }

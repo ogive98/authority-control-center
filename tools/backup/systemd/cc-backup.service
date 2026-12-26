@@ -1,0 +1,20 @@
+[Unit]
+Description=Authority Control Center - sauvegarde chiffree planifiee (L23)
+Documentation=file:/opt/authority-control-center/docs/runbooks/BACKUP-RESTORE.md
+After=network-online.target docker.service
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+User=authority-cc
+Group=authority-cc
+WorkingDirectory=/opt/authority-control-center
+EnvironmentFile=/etc/authority-cc/backup.env
+ExecStart=/opt/authority-control-center/tools/backup/cc-backup-scheduled.sh
+UMask=0077
+Nice=10
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectHome=true
+ProtectSystem=full
+ReadWritePaths=/var/backups/authority-cc /var/lib/authority-cc/ops-status

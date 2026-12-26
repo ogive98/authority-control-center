@@ -30,7 +30,7 @@ import {
 
 const database = process.env.CC_GATE6_RB_DATABASE ?? 'authority_cc_gate6_rb';
 const restoredDatabase = `${database}_restored`;
-const previousCommit = process.env.CC_GATE6_PREVIOUS_COMMIT ?? '12d47e1';
+const previousCommit = process.env.CC_GATE6_PREVIOUS_COMMIT ?? 'f02083d';
 const workRoot = process.env.CC_GATE6_TMP ?? 'C:/Users/admin/AppData/Local/Temp/cc-gate6';
 const backupDir = `${workRoot}/backups`;
 const passphrase = 'gate6-disposable-passphrase';
@@ -41,7 +41,7 @@ const reason = 'Exercice de restauration Gate 6';
 const t = assertions();
 const secrets = disposableSecrets();
 const currentJar = jarPath();
-const currentSchemaVersion = process.env.CC_GATE6_CURRENT_SCHEMA_VERSION ?? '13';
+const currentSchemaVersion = process.env.CC_GATE6_CURRENT_SCHEMA_VERSION ?? '19';
 const state = { totpSecret: '', installation: '', keys: null, license: '' };
 const stamp = Date.now();
 
@@ -139,7 +139,7 @@ await t.run('version précédente : données et sauvegarde', async () => {
   t.check('sauvegarde chiffrée produite', Boolean(archive && existsSync(archive)), output.trim().slice(0, 200));
   const manifest = JSON.parse(readFileSync(`${archive}.json`, 'utf8'));
   const head = psql(database, 'select coalesce(max(sequence)::text, \'0\') from cc_audit_event');
-  t.check('manifeste : version de schéma 7 et tête d\'audit', manifest.schemaVersion === '7' && manifest.auditHeadSequence === Number(head),
+  t.check('manifeste : version de schéma 18 et tête d\'audit', manifest.schemaVersion === '18' && manifest.auditHeadSequence === Number(head),
     `schéma ${manifest.schemaVersion}, tête ${manifest.auditHeadSequence}/${head}`);
   const bytes = readFileSync(archive);
   t.check('archive illisible sans la phrase secrète', !bytes.includes('PGDMP') && !bytes.includes('Client Restauration')
@@ -171,8 +171,8 @@ await t.run('retour arrière sans restauration : refus', async () => {
   const issued = await client.post('/control/v1/operator/licenses', {
     instanceId: instance.body.id, plan: 'pro', expiresAt: new Date(Date.now() + 86_400_000 * 30).toISOString(), graceDays: 0, reason,
   }, { stepUp: true, idempotencyKey: randomUUID() });
-  t.check('N-1 sur une base migrée ne peut plus émettre de licence (clé privée chiffrée) : le retour arrière exige la restauration',
-    issued.status >= 400, `statut ${issued.status} ${code(issued.body)}`);
+  t.check('N-1 sur une base migrée reste fonctionnel (schéma V19 additif rétrocompatible) ; le retour arrière par restauration reste la procédure de référence',
+    issued.status < 300 && Boolean(issued.body?.document?.signature), `statut ${issued.status} ${code(issued.body)}`);
   naive.stop();
 });
 

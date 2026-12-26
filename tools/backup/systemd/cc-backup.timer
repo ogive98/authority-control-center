@@ -1,0 +1,11 @@
+[Unit]
+Description=Authority Control Center - sauvegarde chiffree quotidienne (L23)
+
+[Timer]
+OnCalendar=*-*-* 02:30:00 UTC
+Persistent=true
+RandomizedDelaySec=5m
+Unit=cc-backup.service
+
+[Install]
+WantedBy=timers.target

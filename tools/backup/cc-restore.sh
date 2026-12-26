@@ -2,13 +2,19 @@
 # Restauration d'une sauvegarde du Control Center (runbook docs/runbooks/BACKUP-RESTORE.md).
 #   tools/backup/cc-restore.sh <archive.pgpa> <base_cible_vide>
 # La base cible doit exister et être vide (propriétaire cc_migrator en production) : le script ne
-# supprime jamais de données. La phrase secrète est fournie par CC_BACKUP_PASSPHRASE.
+# supprime jamais de données. La phrase secrète est fournie par CC_BACKUP_PASSPHRASE_FILE (fichier
+# 0600, recommandé) ou CC_BACKUP_PASSPHRASE.
 # Après restauration : relancer tools/db/roles.sql, puis « java -jar <jar> --verify-audit ».
 set -euo pipefail
 
 archive="${1:?usage : cc-restore.sh <archive.pgpa> <base_cible_vide>}"
 target="${2:?usage : cc-restore.sh <archive.pgpa> <base_cible_vide>}"
-: "${CC_BACKUP_PASSPHRASE:?CC_BACKUP_PASSPHRASE est requis}"
+if [ -n "${CC_BACKUP_PASSPHRASE_FILE:-}" ]; then
+    [ -f "${CC_BACKUP_PASSPHRASE_FILE}" ] || { echo "Fichier de phrase secrète introuvable : ${CC_BACKUP_PASSPHRASE_FILE}" >&2; exit 1; }
+    [ -r "${CC_BACKUP_PASSPHRASE_FILE}" ] || { echo "Fichier de phrase secrète illisible : ${CC_BACKUP_PASSPHRASE_FILE}" >&2; exit 1; }
+    CC_BACKUP_PASSPHRASE="$(tr -d '\r\n' < "${CC_BACKUP_PASSPHRASE_FILE}")"
+fi
+: "${CC_BACKUP_PASSPHRASE:?CC_BACKUP_PASSPHRASE ou CC_BACKUP_PASSPHRASE_FILE est requis}"
 [ -f "${archive}" ] || { echo "Archive introuvable : ${archive}" >&2; exit 1; }
 [ -f "${archive}.sha256" ] || { echo "Empreinte absente : ${archive}.sha256" >&2; exit 1; }
 [ -f "${archive}.json" ] || { echo "Manifeste absent : ${archive}.json" >&2; exit 1; }

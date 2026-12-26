@@ -208,6 +208,16 @@ Le lot L20 (CC-ADR-030) n'ajoute **aucune migration ni table** : la chaîne Flyw
 - **Statut** (`GET /operator/retention/status`, ADMIN, lecture seule) : comptage à la lecture des lignes éligibles par cible, dernière purge reprise de `cc_audit_event` (`RETENTION_PURGED`). **Purge manuelle** (`POST /operator/retention/purge`, ADMIN, L2 simple contrôle) : opération `RETENTION_PURGE` dans `cc_operation` (`payload_summary` = compteurs canoniques pour le rejeu idempotent), audit `RETENTION_PURGED` dans `cc_audit_event` (cible `RETENTION/platform`). **Purge planifiée** : audit `SYSTEM` (`actorId=retention-scheduler`) uniquement si `total > 0`.
 - **Export CSV du journal d'audit** (`GET /operator/audit/export`, permission `audit.read`) : lecture seule de `cc_audit_event` par séquence croissante, colonnes `sequence,id,occurredAt,actorType,actorId,action,targetType,targetId,metadata,correlationId,prevHash,hash` (`metadata` jsonb à re-canoniser hors ligne), plafond `CC_AUDIT_EXPORT_MAX_ROWS` (défaut 10000) + `X-Report-Truncated`, rendu RFC 4180 anti-injection de formule (`AuditExportCsv`/`Csv`), chaque export tracé `AUDIT_EXPORTED` (cible `AUDIT/export`). Intégrité vérifiable hors ligne par recalcul des empreintes et du chaînage depuis GENESIS.
 
+### 2.6 sexdecies Sauvegarde/restauration automatisées et plan de reprise (`pra`, L23 — aucune migration)
+
+Le lot L23 (CC-ADR-033) n'ajoute **aucune migration, table ni colonne** : la chaîne Flyway reste à **V1–V19**. Le PRA est une synthèse calculée à la lecture depuis des manifestes JSON non secrets déposés sur le système de fichiers (`CC_SLO_STATUS_DIR`) par les scripts d'exploitation ; aucune donnée n'est écrite en base par les scripts de sauvegarde ou de restauration.
+
+- **Manifeste d'archive** `cc-backup-<stamp>.json` : `createdAt`, `file`, `schemaVersion`, `auditHeadSequence` ; archive `<nom>.pgpa` et empreinte `<nom>.pgpa.sha256`.
+- **Manifeste d'exécution planifiée** `backup-run-<stamp>-<pid>.json` : `runId`, `startedAt`, `finishedAt`, `status` (`OK|FAILED|LOCKED`), `exitCode`, `errorCode`, `archiveFile`, `sha256`, `sizeBytes`, `schemaVersion`, `auditHeadSequence`, `durationMs`, `checksumVerified`, `retainedArchives`, `prunedArchives`, `database`. Jamais la phrase secrète ni son chemin. Lus par `OpsStatusReader.backupRuns()` (au plus 200 fichiers, tri `startedAt` puis `runId` décroissants, dix dernières renvoyées).
+- **Manifeste d'exercice de restauration** `restore-<stamp>.json` : `completedAt`, `durationSeconds`, `database`, `file`.
+- **API PRA** `GET /control/v1/operator/pra/status` (session opérateur, lecture seule, aucun audit) : `state` (`NOT_CONFIGURED|DEGRADED|OK|FAILED`), `plan` (RPO 24 h, RTO 14 400 s, âge maximal d'exercice 90 jours), `backup`, `restore`, `lastRun`, `recentRuns`, `checks` (`BACKUP_FRESHNESS`, `SCHEDULED_BACKUP`, `RESTORE_DRILL`).
+- **Alertes SLO** dérivées : `SLO_BACKUP_RUN_FAILED` (CRITICAL) et `SLO_BACKUP_RUN_LOCKED` (WARN), en complément de `SLO_BACKUP_MISSING`/`SLO_BACKUP_STALE`/`SLO_RESTORE_*`.
+
 ### 2.7 Opérations, approbations, audit (`operations`, `audit`)
 
 | Table | Colonnes clés | Notes |
