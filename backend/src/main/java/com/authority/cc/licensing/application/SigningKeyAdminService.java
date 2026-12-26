@@ -62,6 +62,11 @@ public class SigningKeyAdminService {
         return signingKeys.publicKeyHistory();
     }
 
+    public SigningKeyService.RotationStatus rotationStatus(OperatorPrincipal principal) {
+        OperatorGuard.requireAdmin(principal);
+        return signingKeys.rotationStatus();
+    }
+
     @Transactional(noRollbackFor = ApprovalPendingException.class)
     public SigningKeyRotationView rotate(
             OperatorPrincipal principal, String rawReason, String stepUpCode, String idempotencyKey) {
@@ -87,6 +92,7 @@ public class SigningKeyAdminService {
                         replayed.publicKey(),
                         replayed.status(),
                         replayed.createdAt(),
+                        null,
                         null);
             }
             execution = relaunch.execution();
@@ -140,7 +146,8 @@ public class SigningKeyAdminService {
                 next.publicKey(),
                 next.status(),
                 next.createdAt(),
-                rotation.previousKeyId());
+                rotation.previousKeyId(),
+                rotation.previousOverlapUntil());
     }
 
     private static String requireReason(String raw) {
@@ -174,5 +181,6 @@ public class SigningKeyAdminService {
             String publicKey,
             String status,
             Instant createdAt,
-            String previousKeyId) {}
+            String previousKeyId,
+            Instant overlapUntil) {}
 }

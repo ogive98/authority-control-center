@@ -2,6 +2,7 @@ package com.authority.cc.metrics.application;
 
 import com.authority.cc.agent.application.BootstrapDiagnosticsService;
 import com.authority.cc.agent.domain.BootstrapDiagnostics;
+import com.authority.cc.licensing.application.SigningKeyService;
 import com.authority.cc.metrics.infrastructure.persistence.MetricsStore;
 import com.authority.cc.slo.application.SloService;
 import com.authority.cc.slo.domain.SloEndpoint;
@@ -28,6 +29,7 @@ public class MetricsService {
     private final MetricsStore store;
     private final SloService slo;
     private final BootstrapDiagnosticsService bootstrapDiagnostics;
+    private final SigningKeyService signingKeys;
     private final String scrapeToken;
 
     private final AtomicLong customersActive;
@@ -45,6 +47,8 @@ public class MetricsService {
     private final AtomicLong runtimeBootstrapPulls24h;
     private final AtomicLong runtimeBootstrapRefusals24h;
     private final AtomicLong runtimeBootstrapStaleInstallations;
+    private final AtomicLong signingKeyAgeSeconds;
+    private final AtomicLong signingKeyOverlapActive;
 
     private final AtomicReference<Double> availabilityPercent = new AtomicReference<>(null);
     private final Map<SloEndpoint, AtomicLong> sloRequests = new EnumMap<>(SloEndpoint.class);
@@ -56,12 +60,14 @@ public class MetricsService {
             MetricsStore store,
             SloService slo,
             BootstrapDiagnosticsService bootstrapDiagnostics,
+            SigningKeyService signingKeys,
             @Value("${cc.metrics.scrape-token:}") String scrapeToken,
             @Value("${cc.build.version:0.1.0-SNAPSHOT}") String buildVersion) {
         this.registry = registry;
         this.store = store;
         this.slo = slo;
         this.bootstrapDiagnostics = bootstrapDiagnostics;
+        this.signingKeys = signingKeys;
         this.scrapeToken = scrapeToken == null ? "" : scrapeToken.trim();
         Gauge.builder("cc.build.info", () -> 1)
                 .description("Control Center build information")
@@ -88,6 +94,8 @@ public class MetricsService {
         runtimeBootstrapPulls24h = gauge("cc.business.runtime_bootstrap.pulls_24h");
         runtimeBootstrapRefusals24h = gauge("cc.business.runtime_bootstrap.refusals_24h");
         runtimeBootstrapStaleInstallations = gauge("cc.business.runtime_bootstrap.stale_installations");
+        signingKeyAgeSeconds = gauge("cc.business.signing_key.age_seconds");
+        signingKeyOverlapActive = gauge("cc.business.signing_key.overlap_active");
         for (SloEndpoint endpoint : SloEndpoint.values()) {
             sloRequests.put(endpoint, taggedGauge("cc.slo.requests", endpoint, "Requêtes échantillonnées sur 24 h"));
             sloErrors.put(endpoint, taggedGauge("cc.slo.errors", endpoint, "Erreurs échantillonnées sur 24 h"));
@@ -133,6 +141,13 @@ public class MetricsService {
             runtimeBootstrapStaleInstallations.set(stale);
         } catch (RuntimeException ex) {
             log.warn("Runtime bootstrap diagnostics metrics refresh failed");
+        }
+        try {
+            var rotation = signingKeys.rotationStatus();
+            signingKeyAgeSeconds.set(rotation.activeKey().ageSeconds());
+            signingKeyOverlapActive.set(rotation.overlap() != null && rotation.overlap().active() ? 1 : 0);
+        } catch (RuntimeException ex) {
+            log.warn("Signing key rotation metrics refresh failed");
         }
         try {
             var overview = slo.overview("24h");

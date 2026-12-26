@@ -20,7 +20,8 @@ public class SigningKeyStore {
             String status,
             Instant createdAt,
             Instant retiredAt,
-            String retiredReason) {}
+            String retiredReason,
+            Instant overlapUntil) {}
 
     private static final RowMapper<SigningKeyRecord> MAPPER = (rs, rowNum) -> new SigningKeyRecord(
             rs.getString("key_id"),
@@ -31,10 +32,11 @@ public class SigningKeyStore {
             rs.getString("status"),
             rs.getTimestamp("created_at").toInstant(),
             rs.getTimestamp("retired_at") == null ? null : rs.getTimestamp("retired_at").toInstant(),
-            rs.getString("retired_reason"));
+            rs.getString("retired_reason"),
+            rs.getTimestamp("overlap_until") == null ? null : rs.getTimestamp("overlap_until").toInstant());
 
     private static final String COLUMNS =
-            "key_id, algorithm, public_key, private_key_pkcs8, private_key_pkcs8_enc, status, created_at, retired_at, retired_reason";
+            "key_id, algorithm, public_key, private_key_pkcs8, private_key_pkcs8_enc, status, created_at, retired_at, retired_reason, overlap_until";
 
     private final JdbcClient jdbc;
 
@@ -71,12 +73,16 @@ public class SigningKeyStore {
                 .update();
     }
 
-    public int retire(String keyId, String reason, Instant retiredAt) {
+    public int retire(String keyId, String reason, Instant retiredAt, Instant overlapUntil) {
         return jdbc.sql("""
-                        update cc_signing_key set status = 'RETIRED', retired_at = ?, retired_reason = ?
+                        update cc_signing_key set status = 'RETIRED', retired_at = ?, retired_reason = ?, overlap_until = ?
                         where key_id = ? and status = 'ACTIVE'
                         """)
-                .params(Timestamp.from(retiredAt), reason, keyId)
+                .params(
+                        Timestamp.from(retiredAt),
+                        reason,
+                        overlapUntil == null ? null : Timestamp.from(overlapUntil),
+                        keyId)
                 .update();
     }
 

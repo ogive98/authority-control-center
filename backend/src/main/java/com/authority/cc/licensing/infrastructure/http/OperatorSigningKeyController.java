@@ -5,6 +5,7 @@ import com.authority.cc.identity.application.SessionService;
 import com.authority.cc.identity.domain.OperatorPrincipal;
 import com.authority.cc.licensing.application.SigningKeyAdminService;
 import com.authority.cc.licensing.application.SigningKeyAdminService.SigningKeyRotationView;
+import com.authority.cc.licensing.application.SigningKeyService;
 import com.authority.cc.licensing.application.SigningKeyService.PublicKeyHistoryItem;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.validation.Valid;
@@ -34,6 +35,11 @@ public class OperatorSigningKeyController {
     @GetMapping
     public List<PublicKeyHistoryItem> history(@AuthenticationPrincipal OperatorPrincipal principal) {
         return signingKeys.list(principal);
+    }
+
+    @GetMapping("/rotation-status")
+    public SigningKeyService.RotationStatus rotationStatus(@AuthenticationPrincipal OperatorPrincipal principal) {
+        return signingKeys.rotationStatus(principal);
     }
 
     @PostMapping("/rotate")

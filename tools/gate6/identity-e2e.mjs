@@ -85,14 +85,14 @@ recreateDatabase(database);
 applyRoles(database);
 const env = backendEnv({ database, secrets, port: 8102 });
 
-await t.run('provisionnement (migrations V1–V17 par cc_migrator)', async () => {
+await t.run('provisionnement (migrations V1–V18 par cc_migrator)', async () => {
   applyRoles(database);
   const provisioned = provisionOperator({ env, email: adminEmail, password: adminPassword });
   applyRoles(database);
   state.adminTotp = provisioned.totpSecret;
   t.check('premier administrateur provisionné', provisioned.totpSecret.length >= 16 && provisioned.recoveryCodes.length >= 3);
   const versions = psql(database, 'select string_agg(version, \',\' order by installed_rank) from flyway_schema_history where success');
-  t.check('migrations V1 à V17 appliquées', versions === '1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17', versions);
+  t.check('migrations V1 à V18 appliquées', versions === '1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18', versions);
 });
 
 let server;

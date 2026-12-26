@@ -78,6 +78,9 @@ const EMPTY_ROTATE_KEY: RotateKeyForm = { publicKey: '', reason: '', stepUp: '' 
         </p>
       </div>
       <div class="ops-actions">
+        <button class="btn ghost" type="button" (click)="exportReport()" [disabled]="exporting()">
+          {{ exporting() ? 'Export…' : 'Exporter CSV' }}
+        </button>
         <button class="btn ghost" type="button" (click)="reload()" [disabled]="loading()">Actualiser</button>
       </div>
     </section>
@@ -940,6 +943,7 @@ export class InstancesPage {
   readonly registryLoading = signal(false);
   readonly diagnostics = signal<BootstrapDiagnostics | null>(null);
   readonly diagnosticsLoading = signal<string | null>(null);
+  readonly exporting = signal(false);
 
   readonly createForm = signal<CreateForm>({ ...EMPTY_CREATE });
   readonly tokenForm = signal<SecureForm>({ ...EMPTY_SECURE });
@@ -1263,6 +1267,31 @@ export class InstancesPage {
   clearDiagnostics(): void {
     this.diagnostics.set(null);
     this.diagnosticsLoading.set(null);
+  }
+
+  exportReport(): void {
+    if (this.exporting()) {
+      return;
+    }
+    this.exporting.set(true);
+    this.error.set('');
+    this.api.bootstrapReportCsv(this.editions.selected() || null).subscribe({
+      next: (csv) => {
+        this.exporting.set(false);
+        const blob = new Blob([csv], { type: 'text/csv;charset=utf-8' });
+        const url = URL.createObjectURL(blob);
+        const link = document.createElement('a');
+        link.href = url;
+        link.download = 'fleet-bootstrap-report-' + new Date().toISOString().slice(0, 10) + '.csv';
+        link.click();
+        URL.revokeObjectURL(url);
+        this.info.set('Rapport de flotte exporté (lecture seule, export audité).');
+      },
+      error: (err) => {
+        this.exporting.set(false);
+        this.fail(err);
+      },
+    });
   }
 
   eventMeta(metadata: Record<string, unknown>): string {

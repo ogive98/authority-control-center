@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: AUTHORITY PRO Control Center — Control API (draft Gate 1)
-  version: 0.18.0-draft
+  version: 0.19.0-draft
   description: >
     Contrat brouillon de la verticale pilote (gate 1). Endpoints agent et opérateur
     autour de la licence, des entitlements séparés, de l'enrôlement et du heartbeat.
@@ -54,6 +54,17 @@ info:
     d'audit), filtres serveur targetType/targetId/action du journal d'audit,
     jauges Prometheus cc.business.runtime_bootstrap.* et alertes de supervision
     RUNTIME_BOOTSTRAP_REFUSING/RUNTIME_BOOTSTRAP_STALE.
+    L19 (CC-ADR-029) : exploitation des clés de signature et rapport de flotte —
+    migration V18 (overlap_until sur cc_signing_key), rotation avec fenêtre de
+    chevauchement explicite (CC_SIGNING_KEY_ROTATION_OVERLAP, défaut P7D), statut
+    de rotation opérateur GET /operator/signing-keys/rotation-status (âge de la
+    clé active, expiration OK/EXPIRING/EXPIRED selon CC_SIGNING_KEY_MAX_AGE défaut
+    P90D et CC_SIGNING_KEY_EXPIRY_WARNING défaut P14D, chevauchement courant),
+    alertes de supervision plateforme SIGNING_KEY_EXPIRING (WARN) et
+    SIGNING_KEY_EXPIRED (CRITICAL), jauges cc.business.signing_key.age_seconds et
+    overlap_active, export CSV du rapport de flotte GET /operator/bootstrap-report
+    (lecture seule, permission read, export audité FLEET_REPORT_EXPORTED, filtre
+    edition, RFC 4180 et neutralisation des préfixes de formule).
     L9.2 (CC-ADR-018) : Marketplace — éditeurs (OFFICIAL/PARTNER), fiches
     (MODULE/EXTENSION/CONNECTOR/TEMPLATE/COMPONENT), versions semver avec revue de
     sécurité et certification, manifeste de version signé Ed25519 (clés optionnelles
@@ -2541,6 +2552,49 @@ paths:
         '400': { $ref: '#/components/responses/Problem' }
         '403': { $ref: '#/components/responses/Problem' }
         '409': { $ref: '#/components/responses/Problem' }
+  /operator/signing-keys/rotation-status:
+    get:
+      summary: Statut de rotation de la clé de signature active (L19, ADMIN, lecture seule)
+      description: >
+        Âge de la clé active, expiration dérivée (OK/EXPIRING/EXPIRED) et fenêtre de
+        chevauchement de la dernière clé retirée. Aucune écriture d'audit.
+      operationId: getSigningKeyRotationStatus
+      security:
+        - operatorSession: []
+      responses:
+        '200':
+          description: Statut de rotation dérivé
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/SigningKeyRotationStatus' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+  /operator/bootstrap-report:
+    get:
+      summary: Export CSV du rapport de flotte de démarrage (L19, lecture seule, audité)
+      description: >
+        Une ligne par installation (état de bootstrap, dernier pull, dernier refus),
+        triée par nom d'instance. RFC 4180 (CRLF, guillemets doublés), préfixes de
+        formule neutralisés par une apostrophe. Chaque export réussi écrit un
+        événement d'audit FLEET_REPORT_EXPORTED (rowCount, edition).
+      operationId: exportBootstrapReport
+      security:
+        - operatorSession: []
+      parameters:
+        - name: edition
+          in: query
+          required: false
+          schema: { type: string, pattern: '^[a-z][a-z0-9-]{1,29}$' }
+          description: Filtre d'édition (invalide → 400 CC.VALIDATION_FAILED)
+      responses:
+        '200':
+          description: Rapport CSV en pièce jointe (X-Report-Row-Count = nombre de lignes de données)
+          content:
+            text/csv:
+              schema: { type: string }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
   /operator/marketplace/publishers:
     get:
       summary: Éditeurs Marketplace paginés (createdAt décroissant)
@@ -6128,6 +6182,11 @@ components:
         status: { type: string, enum: [ACTIVE, RETIRED] }
         createdAt: { type: string, format: date-time }
         retiredAt: { type: string, format: date-time, nullable: true }
+        overlapUntil:
+          type: string
+          format: date-time
+          nullable: true
+          description: Fin de la fenêtre de chevauchement après rotation (L19) ; nul si jamais retirée ou retirée avant L19
     SigningKeyRotationView:
       type: object
       required: [newKeyId, algorithm, publicKey, status, createdAt]
@@ -6138,6 +6197,42 @@ components:
         status: { type: string, enum: [ACTIVE] }
         createdAt: { type: string, format: date-time }
         previousKeyId: { type: string, nullable: true, description: Nul au rejeu idempotent }
+        overlapUntil:
+          type: string
+          format: date-time
+          nullable: true
+          description: Fin de la fenêtre de chevauchement de la clé retirée (L19) ; nul au rejeu idempotent
+    SigningKeyRotationStatus:
+      type: object
+      required: [generatedAt, activeKey, maxAgeSeconds, expiryWarningWindowSeconds, rotationOverlapSeconds]
+      properties:
+        generatedAt: { type: string, format: date-time }
+        activeKey: { $ref: '#/components/schemas/SigningKeyActiveKey' }
+        maxAgeSeconds: { type: integer, format: int64, description: CC_SIGNING_KEY_MAX_AGE (défaut P90D) }
+        expiryWarningWindowSeconds: { type: integer, format: int64, description: CC_SIGNING_KEY_EXPIRY_WARNING (défaut P14D) }
+        rotationOverlapSeconds: { type: integer, format: int64, description: CC_SIGNING_KEY_ROTATION_OVERLAP (défaut P7D) }
+        overlap:
+          nullable: true
+          allOf:
+            - $ref: '#/components/schemas/SigningKeyOverlap'
+    SigningKeyActiveKey:
+      type: object
+      required: [keyId, createdAt, ageSeconds, expiresAt, expiresInSeconds, state]
+      properties:
+        keyId: { type: string }
+        createdAt: { type: string, format: date-time }
+        ageSeconds: { type: integer, format: int64, minimum: 0 }
+        expiresAt: { type: string, format: date-time, description: createdAt + âge maximal }
+        expiresInSeconds: { type: integer, format: int64, description: Négatif ou nul une fois l'âge maximal dépassé }
+        state: { type: string, enum: [OK, EXPIRING, EXPIRED] }
+    SigningKeyOverlap:
+      type: object
+      required: [previousKeyId, retiredAt, overlapUntil, active]
+      properties:
+        previousKeyId: { type: string, description: Dernière clé retirée avec fenêtre de chevauchement }
+        retiredAt: { type: string, format: date-time }
+        overlapUntil: { type: string, format: date-time }
+        active: { type: boolean, description: overlapUntil strictement dans le futur }
 
     MarketplacePublisher:
       type: object

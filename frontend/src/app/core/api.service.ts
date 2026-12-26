@@ -842,6 +842,7 @@ export interface PublicKeyHistoryItem {
   status: 'ACTIVE' | 'RETIRED';
   createdAt: string;
   retiredAt?: string | null;
+  overlapUntil?: string | null;
 }
 
 export interface SigningKeyRotationView {
@@ -851,6 +852,28 @@ export interface SigningKeyRotationView {
   status: string;
   createdAt: string;
   previousKeyId?: string | null;
+  overlapUntil?: string | null;
+}
+
+export interface SigningKeyRotationStatus {
+  generatedAt: string;
+  activeKey: {
+    keyId: string;
+    createdAt: string;
+    ageSeconds: number;
+    expiresAt: string;
+    expiresInSeconds: number;
+    state: 'OK' | 'EXPIRING' | 'EXPIRED';
+  };
+  maxAgeSeconds: number;
+  expiryWarningWindowSeconds: number;
+  rotationOverlapSeconds: number;
+  overlap?: {
+    previousKeyId: string;
+    retiredAt: string;
+    overlapUntil: string;
+    active: boolean;
+  } | null;
 }
 
 @Injectable({ providedIn: 'root' })
@@ -978,6 +1001,14 @@ export class ControlApi {
 
   bootstrapDiagnostics(installationId: string): Observable<BootstrapDiagnostics> {
     return this.get<BootstrapDiagnostics>(`/installations/${installationId}/bootstrap-diagnostics`);
+  }
+
+  bootstrapReportCsv(edition?: string | null): Observable<string> {
+    let params = new HttpParams();
+    if (edition) {
+      params = params.set('edition', edition);
+    }
+    return this.http.get(BASE + '/bootstrap-report', { params, responseType: 'text' });
   }
 
   listLicenses(edition: string | null, cursor?: string | null, limit = 50): Observable<Page<LicenseView>> {
@@ -1468,6 +1499,10 @@ export class ControlApi {
 
   listSigningKeys(): Observable<PublicKeyHistoryItem[]> {
     return this.get<PublicKeyHistoryItem[]>('/signing-keys');
+  }
+
+  signingKeyRotationStatus(): Observable<SigningKeyRotationStatus> {
+    return this.get<SigningKeyRotationStatus>('/signing-keys/rotation-status');
   }
 
   rotateSigningKey(

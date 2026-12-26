@@ -7,6 +7,7 @@ import {
   OperatorAdminView,
   OperatorSessionView,
   PublicKeyHistoryItem,
+  SigningKeyRotationStatus,
   isApprovalPending,
   newIdempotencyKey,
 } from '../core/api.service';
@@ -474,8 +475,30 @@ const ACTION_LABELS: Record<OperatorAction, string> = {
       <p class="hint">
         La clé ACTIVE signe licences, entitlements et manifestes de release. Une rotation retire la
         clé active et en génère une nouvelle ; les clés retirées restent publiées dans
-        <code>/control/v1/keys/history</code> pour vérifier les documents déjà signés.
+        <code>/control/v1/keys/history</code> pour vérifier les documents déjà signés, avec une
+        fenêtre de chevauchement explicite après rotation.
       </p>
+      @if (rotationStatus(); as rs) {
+        <div class="rotation-status">
+          <div>
+            <span class="hint">Clé active</span>
+            <span class="mono">{{ rs.activeKey.keyId }}</span>
+            <span [class]="expiryBadge(rs.activeKey.state)">{{ rs.activeKey.state }}</span>
+          </div>
+          <div class="small">
+            Âge : {{ fmtDuration(rs.activeKey.ageSeconds) }} / {{ fmtDuration(rs.maxAgeSeconds) }} —
+            expiration le {{ fmtDateTime(rs.activeKey.expiresAt) }}
+            ({{ rs.activeKey.expiresInSeconds >= 0 ? 'dans ' + fmtDuration(rs.activeKey.expiresInSeconds) : 'dépassée de ' + fmtDuration(-rs.activeKey.expiresInSeconds) }}).
+          </div>
+          @if (rs.overlap) {
+            <div class="small">
+              Chevauchement de la clé retirée <span class="mono">{{ rs.overlap.previousKeyId }}</span> :
+              jusqu’au {{ fmtDateTime(rs.overlap.overlapUntil) }}
+              <span [class]="rs.overlap.active ? 'badge ok' : 'badge'">{{ rs.overlap.active ? 'ACTIF' : 'TERMINÉ' }}</span>
+            </div>
+          }
+        </div>
+      }
       <div class="table-wrap">
         <table class="ops-table">
           <thead>
@@ -486,6 +509,7 @@ const ACTION_LABELS: Record<OperatorAction, string> = {
               <th>Clé publique (SPKI base64)</th>
               <th>Créée le</th>
               <th>Retirée le</th>
+              <th>Chevauchement jusqu’au</th>
             </tr>
           </thead>
           <tbody>
@@ -499,10 +523,11 @@ const ACTION_LABELS: Record<OperatorAction, string> = {
                 <td class="mono small key-pub">{{ key.publicKey }}</td>
                 <td class="small">{{ fmtDateTime(key.createdAt) }}</td>
                 <td class="small">{{ fmtDateTime(key.retiredAt) }}</td>
+                <td class="small">{{ fmtDateTime(key.overlapUntil) }}</td>
               </tr>
             } @empty {
               <tr>
-                <td colspan="6" class="small">Aucune clé enregistrée pour l’instant.</td>
+                <td colspan="7" class="small">Aucune clé enregistrée pour l’instant.</td>
               </tr>
             }
           </tbody>
@@ -550,6 +575,8 @@ const ACTION_LABELS: Record<OperatorAction, string> = {
     .role-checks { display: flex; gap: 1rem; flex-wrap: wrap; padding: 0.35rem 0; }
     .check { display: flex; align-items: center; gap: 0.35rem; font-weight: 500; color: inherit; }
     .key-pub { max-width: 22rem; overflow-wrap: anywhere; }
+    .rotation-status { display: flex; flex-direction: column; gap: 0.4rem; padding: 0.6rem 0.8rem; margin: 0.5rem 0 0.8rem; border: 1px solid var(--cc-border); border-radius: var(--cc-radius); }
+    .rotation-status > div { display: flex; align-items: center; gap: 0.5rem; flex-wrap: wrap; }
     h3 { margin: 1.4rem 0 0.3rem; font-size: 1.05rem; }
   `,
 })
@@ -562,12 +589,33 @@ export class OperatorsPage {
   readonly actionLabels = ACTION_LABELS;
   readonly fmtDateTime = fmtDateTime;
 
+  expiryBadge(state: string): string {
+    return state === 'EXPIRED' ? 'badge danger' : state === 'EXPIRING' ? 'badge warn' : 'badge ok';
+  }
+
+  fmtDuration(seconds: number): string {
+    const d = Math.floor(seconds / 86400);
+    const h = Math.floor((seconds % 86400) / 3600);
+    const m = Math.floor((seconds % 3600) / 60);
+    if (d > 0) {
+      return `${d} j ${h} h`;
+    }
+    if (h > 0) {
+      return `${h} h ${m} min`;
+    }
+    if (m > 0) {
+      return `${m} min`;
+    }
+    return `${Math.max(0, Math.floor(seconds))} s`;
+  }
+
   readonly loading = signal(false);
   readonly busy = signal(false);
   readonly error = signal('');
   readonly info = signal('');
   readonly operators = signal<OperatorAdminView[]>([]);
   readonly keys = signal<PublicKeyHistoryItem[]>([]);
+  readonly rotationStatus = signal<SigningKeyRotationStatus | null>(null);
   readonly notice = signal<SecretsNotice | null>(null);
   readonly createForm = signal<CreateOperatorForm>({ ...EMPTY_CREATE, roles: ['OPERATOR'] });
   readonly actionTarget = signal<OperatorAdminView | null>(null);
@@ -600,6 +648,10 @@ export class OperatorsPage {
     });
     this.api.listSigningKeys().subscribe({
       next: (keys) => this.keys.set(keys),
+      error: (err) => this.fail(err),
+    });
+    this.api.signingKeyRotationStatus().subscribe({
+      next: (status) => this.rotationStatus.set(status),
       error: (err) => this.fail(err),
     });
   }

@@ -11,6 +11,7 @@ import com.authority.cc.licensing.application.SigningKeyService.PublicKeyInfo;
 import com.authority.cc.licensing.infrastructure.persistence.SigningKeyStore;
 import com.authority.cc.licensing.infrastructure.persistence.SigningKeyStore.SigningKeyRecord;
 import com.authority.cc.shared.crypto.SigningKeyCrypto;
+import java.time.Duration;
 import java.time.Instant;
 import java.util.Optional;
 import org.junit.jupiter.api.Test;
@@ -21,11 +22,21 @@ class SigningKeyServiceTest {
 
     private final SigningKeyStore store = mock(SigningKeyStore.class);
     private final SigningKeyCrypto crypto = mock(SigningKeyCrypto.class);
-    private final SigningKeyService service = new SigningKeyService(store, crypto);
+    private final SigningKeyService service = new SigningKeyService(
+            store, crypto, Duration.ofDays(90), Duration.ofDays(14), Duration.ofDays(7));
 
     private static SigningKeyRecord storedKey() {
         return new SigningKeyRecord(
-                "lic-0123456789abcdef", "ed25519", "public-b64", null, "v1:encrypted", "ACTIVE", NOW, null, null);
+                "lic-0123456789abcdef",
+                "ed25519",
+                "public-b64",
+                null,
+                "v1:encrypted",
+                "ACTIVE",
+                NOW,
+                null,
+                null,
+                null);
     }
 
     @Test

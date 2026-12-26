@@ -70,6 +70,13 @@ cc:
   approval:
     # durée de validité d'une demande soumise au double contrôle (CC-ADR-021)
     ttl: ${CC_APPROVAL_TTL:PT15M}
+  signing-key:
+    # âge maximal de la clé de signature active avant alerte d'expiration (L19, CC-ADR-029)
+    max-age: ${CC_SIGNING_KEY_MAX_AGE:P90D}
+    # fenêtre d'avertissement avant l'âge maximal (alerte SIGNING_KEY_EXPIRING)
+    expiry-warning-window: ${CC_SIGNING_KEY_EXPIRY_WARNING:P14D}
+    # fenêtre de chevauchement après rotation : la clé retirée reste publiée et vérifiable
+    rotation-overlap: ${CC_SIGNING_KEY_ROTATION_OVERLAP:P7D}
   agent:
     command-default-ttl: ${CC_COMMAND_DEFAULT_TTL:PT10M}
     command-max-ttl: ${CC_COMMAND_MAX_TTL:PT1H}

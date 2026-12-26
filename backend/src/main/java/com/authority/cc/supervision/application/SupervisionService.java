@@ -4,6 +4,8 @@ import com.authority.cc.agent.application.BootstrapDiagnosticsService;
 import com.authority.cc.agent.application.BootstrapDiagnosticsService.FleetBootstrap;
 import com.authority.cc.agent.domain.BootstrapDiagnostics;
 import com.authority.cc.editions.domain.EditionCodes;
+import com.authority.cc.licensing.application.SigningKeyService;
+import com.authority.cc.licensing.application.SigningKeyService.RotationStatus;
 import com.authority.cc.shared.error.ApiException;
 import com.authority.cc.supervision.domain.ConnectionStates;
 import com.authority.cc.supervision.domain.SupervisionMetrics;
@@ -45,6 +47,7 @@ public class SupervisionService {
 
     private final SupervisionStore store;
     private final BootstrapDiagnosticsService bootstrapDiagnostics;
+    private final SigningKeyService signingKeys;
     private final Duration staleAfter;
     private final Duration offlineAfter;
     private final Duration expiringWindow;
@@ -52,11 +55,13 @@ public class SupervisionService {
     public SupervisionService(
             SupervisionStore store,
             BootstrapDiagnosticsService bootstrapDiagnostics,
+            SigningKeyService signingKeys,
             @Value("${cc.telemetry.stale-after:PT2M}") Duration staleAfter,
             @Value("${cc.telemetry.offline-after:PT5M}") Duration offlineAfter,
             @Value("${cc.supervision.command-expiring-window:PT5M}") Duration expiringWindow) {
         this.store = store;
         this.bootstrapDiagnostics = bootstrapDiagnostics;
+        this.signingKeys = signingKeys;
         this.staleAfter = staleAfter;
         this.offlineAfter = offlineAfter;
         this.expiringWindow = expiringWindow;
@@ -296,6 +301,7 @@ public class SupervisionService {
             alerts.add(commandAlert("COMMAND_EXPIRED_24H", "INFO", row));
         }
         addBootstrapAlerts(alerts, edition);
+        addSigningKeyAlerts(alerts);
         alerts.sort(Comparator.comparing((SupervisionAlert a) -> SupervisionMetrics.severityRank(a.severity()))
                 .thenComparing(a -> a.observedAt() == null ? Instant.EPOCH : a.observedAt(), Comparator.reverseOrder())
                 .thenComparing(SupervisionAlert::code)
@@ -334,6 +340,29 @@ public class SupervisionService {
         }
         alerts.addAll(limitByObservedAtDesc(refusing));
         alerts.addAll(limitByObservedAtDesc(stale));
+    }
+
+    /** Alertes plateforme (L19, CC-ADR-029) : indépendantes de l'édition, la clé de signature est globale. */
+    private void addSigningKeyAlerts(List<SupervisionAlert> alerts) {
+        RotationStatus status = signingKeys.rotationStatus();
+        var active = status.activeKey();
+        if ("EXPIRED".equals(active.state())) {
+            alerts.add(new SupervisionAlert(
+                    "SIGNING_KEY_EXPIRED",
+                    "CRITICAL",
+                    "SIGNING_KEY",
+                    active.keyId(),
+                    "Clé de signature active au-delà de l'âge maximal",
+                    active.expiresAt()));
+        } else if ("EXPIRING".equals(active.state())) {
+            alerts.add(new SupervisionAlert(
+                    "SIGNING_KEY_EXPIRING",
+                    "WARN",
+                    "SIGNING_KEY",
+                    active.keyId(),
+                    "Clé de signature active proche de l'âge maximal",
+                    active.expiresAt().minusSeconds(status.expiryWarningWindowSeconds())));
+        }
     }
 
     private static List<SupervisionAlert> limitByObservedAtDesc(List<SupervisionAlert> alerts) {
