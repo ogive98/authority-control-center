@@ -61,8 +61,36 @@ public class OpsStatusReader {
     public record BackupRunSummary(
             boolean configured, String status, int totalRuns, BackupRun latest, List<BackupRun> recent) {}
 
+    public record ExternalProbe(
+            String runId,
+            String probeId,
+            Instant checkedAt,
+            Instant finishedAt,
+            String status,
+            Integer httpStatus,
+            Integer latencyMs,
+            String errorCode,
+            String target,
+            String heartbeatStatus) {}
+
+    public record ExternalProbeSummary(
+            boolean configured,
+            String state,
+            int loadedProbes,
+            ExternalProbe latest,
+            List<ExternalProbe> recent,
+            long probes24h,
+            long up24h,
+            long down24h,
+            Double availabilityPercent24h,
+            int consecutiveFailures,
+            int maxAgeSeconds,
+            boolean stale) {}
+
     private static final long MAX_MANIFEST_BYTES = 65_536;
     private static final int MAX_FILES = 200;
+    private static final int MAX_EXTERNAL_FILES = 2_880;
+    private static final int EXTERNAL_RECENT = 20;
     public static final int RESTORE_MAX_DURATION_SECONDS = 4 * 3600;
     private static final DateTimeFormatter BACKUP_STAMP =
             DateTimeFormatter.ofPattern("yyyyMMdd'T'HHmmss'Z'");
@@ -165,6 +193,134 @@ public class OpsStatusReader {
                 runs.size(),
                 runs.get(0),
                 List.copyOf(runs.subList(0, Math.min(10, runs.size()))));
+    }
+
+    public ExternalProbeSummary externalProbes(Instant now, Duration maxAge, boolean required) {
+        Duration effectiveMaxAge = maxAge == null || maxAge.isNegative() || maxAge.isZero() ? Duration.ofMinutes(5) : maxAge;
+        int maxAgeSeconds = (int) effectiveMaxAge.toSeconds();
+        if (directory.isBlank()) {
+            return new ExternalProbeSummary(
+                    false, "NOT_CONFIGURED", 0, null, List.of(), 0, 0, 0, null, 0, maxAgeSeconds, false);
+        }
+        List<ExternalProbe> probes = externalManifestPaths().stream()
+                .map(this::readExternalProbe)
+                .flatMap(java.util.Optional::stream)
+                .sorted(Comparator.comparing(ExternalProbe::checkedAt)
+                        .reversed()
+                        .thenComparing(ExternalProbe::runId, Comparator.nullsLast(Comparator.reverseOrder())))
+                .toList();
+        if (probes.isEmpty()) {
+            String state = required ? "MISSING" : "NOT_CONFIGURED";
+            return new ExternalProbeSummary(
+                    required, state, 0, null, List.of(), 0, 0, 0, null, 0, maxAgeSeconds, false);
+        }
+        ExternalProbe latest = probes.get(0);
+        Instant dayAgo = now.minus(Duration.ofHours(24));
+        long probes24h = 0;
+        long up24h = 0;
+        long down24h = 0;
+        for (ExternalProbe probe : probes) {
+            if (!probe.checkedAt().isBefore(dayAgo)) {
+                probes24h++;
+                if ("UP".equals(probe.status())) {
+                    up24h++;
+                } else {
+                    down24h++;
+                }
+            }
+        }
+        Double availability = probes24h == 0 ? null : round2(up24h * 100.0 / probes24h);
+        int consecutiveFailures = 0;
+        for (ExternalProbe probe : probes) {
+            if ("DOWN".equals(probe.status())) {
+                consecutiveFailures++;
+            } else {
+                break;
+            }
+        }
+        long ageSeconds = Math.max(0, Duration.between(latest.checkedAt(), now).toSeconds());
+        boolean stale = ageSeconds > maxAgeSeconds;
+        String state;
+        if ("DOWN".equals(latest.status())) {
+            state = "DOWN";
+        } else if (stale) {
+            state = "STALE";
+        } else {
+            state = "UP";
+        }
+        return new ExternalProbeSummary(
+                true,
+                state,
+                probes.size(),
+                latest,
+                List.copyOf(probes.subList(0, Math.min(EXTERNAL_RECENT, probes.size()))),
+                probes24h,
+                up24h,
+                down24h,
+                availability,
+                consecutiveFailures,
+                maxAgeSeconds,
+                stale);
+    }
+
+    private List<Path> externalManifestPaths() {
+        Path root = Path.of(directory);
+        if (!Files.isDirectory(root)) {
+            return List.of();
+        }
+        try (Stream<Path> stream = Files.list(root)) {
+            return stream
+                    .filter(Files::isRegularFile)
+                    .filter(path -> {
+                        String name = path.getFileName().toString();
+                        return name.startsWith("external-probe-") && name.endsWith(".json");
+                    })
+                    .sorted(Comparator.comparing(path -> path.getFileName().toString(), Comparator.reverseOrder()))
+                    .limit(MAX_EXTERNAL_FILES)
+                    .toList();
+        } catch (IOException ex) {
+            return List.of();
+        }
+    }
+
+    private java.util.Optional<ExternalProbe> readExternalProbe(Path path) {
+        Map<?, ?> data = readMap(path);
+        if (data == null) {
+            return java.util.Optional.empty();
+        }
+        Instant checkedAt = parseInstant(data.get("checkedAt"));
+        String status = asString(data.get("status"));
+        if (checkedAt == null || !("UP".equals(status) || "DOWN".equals(status))) {
+            return java.util.Optional.empty();
+        }
+        String runId = asString(data.get("runId"));
+        if (runId == null || runId.isBlank()) {
+            String name = path.getFileName().toString();
+            runId = name.substring("external-probe-".length(), name.length() - ".json".length());
+        }
+        String probeId = asString(data.get("probeId"));
+        if (probeId == null || probeId.isBlank()) {
+            probeId = "default";
+        }
+        Integer latencyMs = asInteger(data.get("latencyMs"));
+        if (latencyMs != null && latencyMs < 0) {
+            latencyMs = null;
+        }
+        Integer httpStatus = asInteger(data.get("httpStatus"));
+        if (httpStatus != null && (httpStatus < 0 || httpStatus > 999)) {
+            httpStatus = null;
+        }
+        return java.util.Optional.of(new ExternalProbe(
+                runId,
+                probeId,
+                checkedAt,
+                parseInstant(data.get("finishedAt")),
+                status,
+                httpStatus,
+                latencyMs,
+                asString(data.get("errorCode")),
+                asString(data.get("target")),
+                asString(data.get("heartbeatStatus"))));
     }
 
     private List<Path> latestManifest(String prefix, String ignoredField) {

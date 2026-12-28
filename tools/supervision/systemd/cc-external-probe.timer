@@ -1,0 +1,11 @@
+[Unit]
+Description=Run Authority Control Center external health probe every minute (L24)
+
+[Timer]
+OnCalendar=*-*-* *:*:00
+AccuracySec=5s
+Persistent=false
+Unit=cc-external-probe.service
+
+[Install]
+WantedBy=timers.target

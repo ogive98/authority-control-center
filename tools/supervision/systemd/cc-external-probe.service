@@ -1,0 +1,19 @@
+[Unit]
+Description=Authority Control Center external health probe (L24)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+User=authority-cc
+Group=authority-cc
+WorkingDirectory=/opt/authority-control-center
+EnvironmentFile=/etc/authority-cc/external-probe.env
+ExecStart=/opt/authority-control-center/tools/supervision/cc-external-probe.sh
+UMask=0077
+Nice=5
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectHome=true
+ProtectSystem=full
+ReadWritePaths=/var/lib/authority-cc/ops-status

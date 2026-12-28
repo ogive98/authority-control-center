@@ -5,6 +5,7 @@ import {
   AlertChannelsView,
   AlertDeliveryView,
   ControlApi,
+  ExternalSupervisionStatus,
   PraStatus,
   RetentionStatus,
   SloLatencyView,
@@ -237,6 +238,73 @@ import { fmtDateTime, fmtDurationMs, isUnauthorized, severityTone } from '../cor
         }
         @if (praError()) {
           <p class="alert error" role="alert">{{ praError() }}</p>
+        }
+      </section>
+
+      <section class="card">
+        <div class="card-head">
+          <h2>Supervision externe</h2>
+          @if (external(); as ex) {
+            <div class="chips">
+              <span [class]="badgeClass(statusTone(ex.state))">{{ statusLabel(ex.state) }}</span>
+              <button class="btn ghost small" type="button" (click)="loadExternal()" [disabled]="externalLoading()">Actualiser</button>
+            </div>
+          }
+        </div>
+        @if (external(); as ex) {
+          <div class="chips">
+            <span [class]="ex.configured ? 'badge ok' : 'badge edition'">{{ ex.configured ? 'sonde externe attendue' : 'sonde externe non configurée' }}</span>
+            <span class="badge">Âge max : {{ fmtSeconds(ex.maxAgeSeconds) }}</span>
+            <span class="badge">Relevés 24 h : {{ ex.probes24h }} · OK {{ ex.up24h }} · DOWN {{ ex.down24h }}</span>
+            <span class="badge">Disponibilité externe : {{ fmtPercent(ex.availabilityPercent24h) }}</span>
+            <span class="badge">Échecs consécutifs : {{ ex.consecutiveFailures }}</span>
+          </div>
+          @if (ex.latest; as latest) {
+            <p class="hint">
+              Dernier relevé : {{ fmtDateTime(latest.checkedAt) }} · sonde <span class="mono">{{ latest.probeId }}</span>
+              · {{ statusLabel(latest.status) }} · HTTP {{ latest.httpStatus ?? '—' }} · {{ fmtMs(latest.latencyMs) }}
+              · cible <span class="mono">{{ latest.target || '—' }}</span>
+              · chien de garde {{ latest.heartbeatStatus || '—' }}{{ latest.errorCode ? ' · erreur ' + latest.errorCode : '' }}
+            </p>
+          } @else {
+            <p class="hint">Aucun relevé de sonde externe enregistré.</p>
+          }
+          <div class="table-wrap">
+            <table class="ops-table">
+              <thead>
+                <tr><th>Relevé</th><th>Sonde</th><th>Cible</th><th>Statut</th><th>HTTP</th><th>Latence</th><th>Erreur</th><th>Chien de garde</th></tr>
+              </thead>
+              <tbody>
+                @for (probe of ex.recent; track probe.runId) {
+                  <tr>
+                    <td class="small">{{ fmtDateTime(probe.checkedAt) }}</td>
+                    <td class="mono small">{{ probe.probeId }}</td>
+                    <td class="mono small">{{ probe.target || '—' }}</td>
+                    <td><span [class]="badgeClass(statusTone(probe.status))">{{ statusLabel(probe.status) }}</span></td>
+                    <td class="small">{{ probe.httpStatus ?? '—' }}</td>
+                    <td class="small">{{ fmtMs(probe.latencyMs) }}</td>
+                    <td class="small">{{ probe.errorCode || '—' }}</td>
+                    <td class="small">{{ probe.heartbeatStatus || '—' }}</td>
+                  </tr>
+                } @empty {
+                  <tr><td colspan="8" class="small">Aucun relevé enregistré.</td></tr>
+                }
+              </tbody>
+            </table>
+          </div>
+          <p class="hint">
+            Lecture seule des manifestes non secrets <span class="mono">external-probe-*.json</span> déposés par la
+            sonde hors processus (<span class="mono">tools/supervision/cc-external-probe.sh</span>, timer systemd
+            <span class="mono">cc-external-probe.timer</span>). Aucune URL complète, requête ou jeton n’est exposé.
+            États : <span class="mono">UP</span>, <span class="mono">DOWN</span>, <span class="mono">STALE</span>,
+            <span class="mono">MISSING</span> (si <span class="mono">CC_EXTERNAL_SUPERVISION_REQUIRED=true</span>),
+            <span class="mono">NOT_CONFIGURED</span>.
+          </p>
+        } @else {
+          <p class="empty">{{ externalLoading() ? 'Chargement de la supervision externe…' : 'Supervision externe indisponible.' }}</p>
+        }
+        @if (externalError()) {
+          <p class="alert error" role="alert">{{ externalError() }}</p>
         }
       </section>
 
@@ -551,6 +619,9 @@ export class SloPage {
   readonly pra = signal<PraStatus | null>(null);
   readonly praLoading = signal(false);
   readonly praError = signal('');
+  readonly external = signal<ExternalSupervisionStatus | null>(null);
+  readonly externalLoading = signal(false);
+  readonly externalError = signal('');
 
   protected readonly fmtDateTime = fmtDateTime;
   protected readonly severityTone = severityTone;
@@ -569,6 +640,26 @@ export class SloPage {
 
   canAdmin(): boolean {
     return this.auth.permissions().includes('admin');
+  }
+
+  loadExternal(): void {
+    this.externalLoading.set(true);
+    this.externalError.set('');
+    this.api.externalSupervisionStatus().subscribe({
+      next: (status) => {
+        this.external.set(status);
+        this.externalLoading.set(false);
+      },
+      error: (err) => {
+        this.externalLoading.set(false);
+        if (isUnauthorized(err)) {
+          this.auth.clear();
+          void this.router.navigateByUrl('/login');
+          return;
+        }
+        this.externalError.set(problemMessage(err));
+      },
+    });
   }
 
   loadPra(): void {
@@ -733,6 +824,7 @@ export class SloPage {
     this.loading.set(true);
     this.error.set('');
     this.loadPra();
+    this.loadExternal();
     this.api.getSloOverview(this.windowKey()).subscribe({
       next: (overview) => {
         if (seq !== this.seq) {
@@ -767,12 +859,15 @@ export class SloPage {
   statusTone(status: string): string {
     switch (status) {
       case 'OK':
+      case 'UP':
         return 'ok';
       case 'WARN':
+      case 'STALE':
         return 'warn';
       case 'BREACH':
       case 'MISSING':
       case 'FAILED':
+      case 'DOWN':
         return 'danger';
       case 'DEGRADED':
       case 'LOCKED':
@@ -789,6 +884,12 @@ export class SloPage {
     switch (status) {
       case 'OK':
         return 'OK';
+      case 'UP':
+        return 'En ligne';
+      case 'DOWN':
+        return 'Hors ligne';
+      case 'STALE':
+        return 'Périmé';
       case 'WARN':
         return 'À surveiller';
       case 'BREACH':

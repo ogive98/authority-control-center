@@ -4,6 +4,7 @@ import com.authority.cc.agent.application.BootstrapDiagnosticsService;
 import com.authority.cc.agent.domain.BootstrapDiagnostics;
 import com.authority.cc.licensing.application.SigningKeyService;
 import com.authority.cc.metrics.infrastructure.persistence.MetricsStore;
+import com.authority.cc.slo.application.ExternalSupervisionService;
 import com.authority.cc.slo.application.SloService;
 import com.authority.cc.slo.domain.SloEndpoint;
 import io.micrometer.core.instrument.Gauge;
@@ -28,6 +29,7 @@ public class MetricsService {
     private final PrometheusMeterRegistry registry;
     private final MetricsStore store;
     private final SloService slo;
+    private final ExternalSupervisionService externalSupervision;
     private final BootstrapDiagnosticsService bootstrapDiagnostics;
     private final SigningKeyService signingKeys;
     private final String scrapeToken;
@@ -51,6 +53,9 @@ public class MetricsService {
     private final AtomicLong signingKeyOverlapActive;
 
     private final AtomicReference<Double> availabilityPercent = new AtomicReference<>(null);
+    private final AtomicReference<Double> externalProbeUp = new AtomicReference<>(null);
+    private final AtomicReference<Double> externalAvailabilityPercent = new AtomicReference<>(null);
+    private final AtomicReference<Double> externalProbeAgeSeconds = new AtomicReference<>(null);
     private final Map<SloEndpoint, AtomicLong> sloRequests = new EnumMap<>(SloEndpoint.class);
     private final Map<SloEndpoint, AtomicLong> sloErrors = new EnumMap<>(SloEndpoint.class);
     private final Map<SloEndpoint, AtomicLong> sloP95Ms = new EnumMap<>(SloEndpoint.class);
@@ -59,6 +64,7 @@ public class MetricsService {
             PrometheusMeterRegistry registry,
             MetricsStore store,
             SloService slo,
+            ExternalSupervisionService externalSupervision,
             BootstrapDiagnosticsService bootstrapDiagnostics,
             SigningKeyService signingKeys,
             @Value("${cc.metrics.scrape-token:}") String scrapeToken,
@@ -66,6 +72,7 @@ public class MetricsService {
         this.registry = registry;
         this.store = store;
         this.slo = slo;
+        this.externalSupervision = externalSupervision;
         this.bootstrapDiagnostics = bootstrapDiagnostics;
         this.signingKeys = signingKeys;
         this.scrapeToken = scrapeToken == null ? "" : scrapeToken.trim();
@@ -78,6 +85,24 @@ public class MetricsService {
                     return value == null ? Double.NaN : value;
                 })
                 .description("Disponibilité sur 24 h (pourcentage, cible SLO)")
+                .register(registry);
+        Gauge.builder("cc.slo.external.probe.up", externalProbeUp, ref -> {
+                    Double value = ref.get();
+                    return value == null ? Double.NaN : value;
+                })
+                .description("Sonde externe : 1 si UP, 0 si DOWN/STALE/MISSING")
+                .register(registry);
+        Gauge.builder("cc.slo.external.availability.percent", externalAvailabilityPercent, ref -> {
+                    Double value = ref.get();
+                    return value == null ? Double.NaN : value;
+                })
+                .description("Disponibilité externe sur 24 h (pourcentage)")
+                .register(registry);
+        Gauge.builder("cc.slo.external.probe.age.seconds", externalProbeAgeSeconds, ref -> {
+                    Double value = ref.get();
+                    return value == null ? Double.NaN : value;
+                })
+                .description("Âge du dernier relevé de la sonde externe (secondes)")
                 .register(registry);
         customersActive = gauge("cc.business.customers.active");
         instancesActive = gauge("cc.business.instances.active");
@@ -141,6 +166,22 @@ public class MetricsService {
             runtimeBootstrapStaleInstallations.set(stale);
         } catch (RuntimeException ex) {
             log.warn("Runtime bootstrap diagnostics metrics refresh failed");
+        }
+        try {
+            var external = externalSupervision.status(now);
+            if (!external.configured()) {
+                externalProbeUp.set(null);
+                externalAvailabilityPercent.set(null);
+                externalProbeAgeSeconds.set(null);
+            } else {
+                externalProbeUp.set("UP".equals(external.state()) ? 1.0 : 0.0);
+                externalAvailabilityPercent.set(external.availabilityPercent24h());
+                externalProbeAgeSeconds.set(external.latest() == null
+                        ? null
+                        : (double) Math.max(0, Duration.between(external.latest().checkedAt(), now).toSeconds()));
+            }
+        } catch (RuntimeException ex) {
+            log.warn("External supervision metrics refresh failed");
         }
         try {
             var rotation = signingKeys.rotationStatus();

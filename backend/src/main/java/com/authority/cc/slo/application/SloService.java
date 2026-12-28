@@ -96,6 +96,7 @@ public class SloService {
     private final SloStore store;
     private final SloRecorder recorder;
     private final OpsStatusReader opsStatus;
+    private final ExternalSupervisionService externalSupervision;
     private final SloTargets targets;
     private final Duration noDataAfter;
     private final int retentionDays;
@@ -104,12 +105,14 @@ public class SloService {
             SloStore store,
             SloRecorder recorder,
             OpsStatusReader opsStatus,
+            ExternalSupervisionService externalSupervision,
             SloTargets targets,
             @Value("${cc.slo.no-data-after:PT10M}") Duration noDataAfter,
             @Value("${cc.slo.retention-days:35}") int retentionDays) {
         this.store = store;
         this.recorder = recorder;
         this.opsStatus = opsStatus;
+        this.externalSupervision = externalSupervision;
         this.targets = targets;
         this.noDataAfter = noDataAfter;
         this.retentionDays = retentionDays;
@@ -198,7 +201,9 @@ public class SloService {
         OpsStatusReader.BackupStatus backup = opsStatus.backup(now);
         OpsStatusReader.RestoreStatus restore = opsStatus.restore(now);
         OpsStatusReader.BackupRunSummary backupRuns = opsStatus.backupRuns();
-        List<SloAlert> alerts = alerts(now, availabilityView, latencies, backup, restore, backupRuns);
+        ExternalSupervisionService.ExternalSupervisionStatus external = externalSupervision.status(now);
+        List<SloAlert> alerts =
+                alerts(now, availabilityView, latencies, backup, restore, backupRuns, external);
 
         WindowView windowView = new WindowView(window.key(), from, now, window.hours(), step);
         TargetsView targetsView = new TargetsView(
@@ -219,7 +224,8 @@ public class SloService {
             List<LatencyView> latencies,
             OpsStatusReader.BackupStatus backup,
             OpsStatusReader.RestoreStatus restore,
-            OpsStatusReader.BackupRunSummary backupRuns) {
+            OpsStatusReader.BackupRunSummary backupRuns,
+            ExternalSupervisionService.ExternalSupervisionStatus external) {
         List<SloAlert> alerts = new ArrayList<>();
         Instant latestHealth = latest(latestHealthBucket());
         if (latestHealth == null || latestHealth.isBefore(now.minus(noDataAfter))) {
@@ -349,6 +355,46 @@ public class SloService {
                         "Scheduled backup",
                         now,
                         "Last scheduled backup was skipped because a lock is held"));
+                default -> {}
+            }
+        }
+        if (external.configured()) {
+            switch (external.state()) {
+                case "MISSING" -> alerts.add(new SloAlert(
+                        "SLO_EXTERNAL_PROBE_MISSING",
+                        "WARN",
+                        "OPS",
+                        "external-probe",
+                        "External probe",
+                        now,
+                        "No external probe manifest found in CC_SLO_STATUS_DIR"));
+                case "DOWN" -> {
+                    String detail = external.latest() == null
+                            ? null
+                            : external.latest().errorCode() != null
+                                    ? external.latest().errorCode()
+                                    : external.latest().httpStatus() != null
+                                            ? "HTTP " + external.latest().httpStatus()
+                                            : null;
+                    alerts.add(new SloAlert(
+                            "SLO_EXTERNAL_PROBE_DOWN",
+                            "CRITICAL",
+                            "OPS",
+                            "external-probe",
+                            "External probe",
+                            now,
+                            detail == null
+                                    ? "External probe reported DOWN"
+                                    : "External probe reported DOWN (" + detail + ")"));
+                }
+                case "STALE" -> alerts.add(new SloAlert(
+                        "SLO_EXTERNAL_PROBE_STALE",
+                        "WARN",
+                        "OPS",
+                        "external-probe",
+                        "External probe",
+                        now,
+                        "No external probe result for more than " + external.maxAgeSeconds() + " s"));
                 default -> {}
             }
         }

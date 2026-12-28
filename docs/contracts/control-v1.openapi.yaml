@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: AUTHORITY PRO Control Center — Control API (draft Gate 1)
-  version: 0.23.0-draft
+  version: 0.24.0-draft
   description: >
     Contrat brouillon de la verticale pilote (gate 1). Endpoints agent et opérateur
     autour de la licence, des entitlements séparés, de l'enrôlement et du heartbeat.
@@ -136,6 +136,16 @@ info:
     RPO/RTO/exercice, contrôles BACKUP_FRESHNESS/SCHEDULED_BACKUP/RESTORE_DRILL,
     dix dernières exécutions), alertes SLO_BACKUP_RUN_FAILED et
     SLO_BACKUP_RUN_LOCKED ; aucune migration (V1–V19).
+    L24 (CC-ADR-034) : supervision externe de production — sonde hors processus
+    cc-external-probe.sh (URL de santé publique, délai borné, statut attendu,
+    manifeste non secret external-probe-*.json en écriture atomique, cible
+    nettoyée, chien de garde optionnel jamais journalisé), unités systemd
+    cc-external-probe.service/cc-external-probe.timer, API lecture seule
+    GET /operator/external-supervision/status (états NOT_CONFIGURED/MISSING/UP/
+    DOWN/STALE, disponibilité 24 h, échecs consécutifs, relevés récents),
+    alertes SLO_EXTERNAL_PROBE_MISSING/SLO_EXTERNAL_PROBE_STALE/
+    SLO_EXTERNAL_PROBE_DOWN et jauges cc_slo_external_* ; aucune migration
+    (V1–V19).
 servers:
   - url: /control/v1
 paths:
@@ -2857,6 +2867,26 @@ paths:
           content:
             application/json:
               schema: { $ref: '#/components/schemas/PraStatus' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+  /operator/external-supervision/status:
+    get:
+      summary: Supervision externe en lecture seule (L24, session opérateur, aucun audit)
+      description: >
+        Synthèse des relevés non secrets déposés par la sonde externe dans
+        CC_EXTERNAL_STATUS_DIR (repli CC_SLO_STATUS_DIR). États NOT_CONFIGURED,
+        MISSING (mode requis sans relevé valide), UP, DOWN ou STALE (relevé plus
+        vieux que CC_EXTERNAL_PROBE_MAX_AGE). Aucune URL de sonde, requête ou
+        jeton n'est exposé ; aucune écriture en base ni d'audit.
+      operationId: getExternalSupervisionStatus
+      security:
+        - operatorSession: []
+      responses:
+        '200':
+          description: État de la supervision externe calculé à la lecture
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ExternalSupervisionStatus' }
         '401': { $ref: '#/components/responses/Problem' }
         '403': { $ref: '#/components/responses/Problem' }
   /operator/marketplace/publishers:
@@ -5927,7 +5957,7 @@ components:
       properties:
         code:
           type: string
-          enum: [SLO_NO_DATA, SLO_AVAILABILITY_BREACH, SLO_AVAILABILITY_BUDGET_LOW, SLO_LATENCY_BREACH, SLO_BACKUP_MISSING, SLO_BACKUP_STALE, SLO_BACKUP_RUN_FAILED, SLO_BACKUP_RUN_LOCKED, SLO_RESTORE_NOT_MEASURED, SLO_RESTORE_STALE, SLO_RESTORE_SLOW]
+          enum: [SLO_NO_DATA, SLO_AVAILABILITY_BREACH, SLO_AVAILABILITY_BUDGET_LOW, SLO_LATENCY_BREACH, SLO_BACKUP_MISSING, SLO_BACKUP_STALE, SLO_BACKUP_RUN_FAILED, SLO_BACKUP_RUN_LOCKED, SLO_RESTORE_NOT_MEASURED, SLO_RESTORE_STALE, SLO_RESTORE_SLOW, SLO_EXTERNAL_PROBE_MISSING, SLO_EXTERNAL_PROBE_STALE, SLO_EXTERNAL_PROBE_DOWN]
         severity: { type: string, enum: [CRITICAL, WARN, INFO] }
         subjectType: { type: string, enum: [SLO, OPS] }
         subjectId: { type: string }
@@ -7812,3 +7842,36 @@ components:
         checks:
           type: array
           items: { $ref: '#/components/schemas/PraCheck' }
+    ExternalProbe:
+      type: object
+      required: [runId, probeId, checkedAt, status, heartbeatStatus]
+      properties:
+        runId: { type: string }
+        probeId: { type: string }
+        checkedAt: { type: string, format: date-time }
+        finishedAt: { type: string, format: date-time, nullable: true }
+        status: { type: string, enum: [UP, DOWN] }
+        httpStatus: { type: integer, nullable: true }
+        latencyMs: { type: integer, nullable: true }
+        errorCode: { type: string, nullable: true }
+        target: { type: string, nullable: true }
+        heartbeatStatus: { type: string, enum: [OK, FAILED, SKIPPED, DISABLED] }
+    ExternalSupervisionStatus:
+      type: object
+      required: [generatedAt, configured, state, maxAgeSeconds, loadedProbes, recent, probes24h, up24h, down24h, consecutiveFailures, stale]
+      properties:
+        generatedAt: { type: string, format: date-time }
+        configured: { type: boolean }
+        state: { type: string, enum: [NOT_CONFIGURED, MISSING, UP, DOWN, STALE] }
+        maxAgeSeconds: { type: integer }
+        loadedProbes: { type: integer }
+        latest: { $ref: '#/components/schemas/ExternalProbe' }
+        recent:
+          type: array
+          items: { $ref: '#/components/schemas/ExternalProbe' }
+        probes24h: { type: integer, format: int64 }
+        up24h: { type: integer, format: int64 }
+        down24h: { type: integer, format: int64 }
+        availabilityPercent24h: { type: number, nullable: true }
+        consecutiveFailures: { type: integer }
+        stale: { type: boolean }

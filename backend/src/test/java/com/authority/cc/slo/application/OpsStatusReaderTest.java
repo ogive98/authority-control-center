@@ -7,6 +7,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import com.authority.cc.slo.domain.SloTargets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.time.Duration;
 import java.time.Instant;
 import java.time.ZoneOffset;
 import java.time.format.DateTimeFormatter;
@@ -37,6 +38,10 @@ class OpsStatusReaderTest {
         assertEquals("NOT_CONFIGURED", runs.status());
         assertEquals(0, runs.totalRuns());
         assertTrue(runs.recent().isEmpty());
+        OpsStatusReader.ExternalProbeSummary external =
+                reader.externalProbes(Instant.now(), Duration.ofMinutes(5), true);
+        assertFalse(external.configured());
+        assertEquals("NOT_CONFIGURED", external.state());
     }
 
     @Test
@@ -151,6 +156,79 @@ class OpsStatusReaderTest {
         assertEquals("run-11", summary.latest().runId());
         assertEquals("run-11", summary.recent().get(0).runId());
         assertEquals("run-2", summary.recent().get(9).runId());
+    }
+
+
+    @Test
+    void externalProbesNotConfiguredAndMissingWhenRequired() {
+        Instant now = Instant.parse("2026-12-23T12:00:00Z");
+        OpsStatusReader blank = new OpsStatusReader("", TARGETS, new ObjectMapper());
+        OpsStatusReader.ExternalProbeSummary notConfigured = blank.externalProbes(now, Duration.ofMinutes(5), false);
+        assertFalse(notConfigured.configured());
+        assertEquals("NOT_CONFIGURED", notConfigured.state());
+        assertTrue(notConfigured.recent().isEmpty());
+
+        OpsStatusReader reader = new OpsStatusReader(directory.toString(), TARGETS, new ObjectMapper());
+        OpsStatusReader.ExternalProbeSummary optionalMissing = reader.externalProbes(now, Duration.ofMinutes(5), false);
+        assertFalse(optionalMissing.configured());
+        assertEquals("NOT_CONFIGURED", optionalMissing.state());
+        OpsStatusReader.ExternalProbeSummary requiredMissing = reader.externalProbes(now, Duration.ofMinutes(5), true);
+        assertTrue(requiredMissing.configured());
+        assertEquals("MISSING", requiredMissing.state());
+        assertEquals(0, requiredMissing.loadedProbes());
+        assertEquals(300, requiredMissing.maxAgeSeconds());
+    }
+
+    @Test
+    void externalProbesTrackOrderingAvailabilityFailuresAndIgnoreMalformed() throws Exception {
+        Instant now = Instant.parse("2026-12-23T12:00:00Z");
+        writeProbe("external-probe-c.json", "run-c", now.minusSeconds(300), "DOWN", "HTTP_STATUS", 503);
+        writeProbe("external-probe-b.json", "run-b", now.minusSeconds(600), "DOWN", "CONNECTION_FAILED", null);
+        writeProbe("external-probe-a.json", "run-a", now.minusSeconds(900), "UP", null, 200);
+        Files.writeString(directory.resolve("external-probe-broken.json"), "{not-json");
+        Files.writeString(
+                directory.resolve("external-probe-unknown.json"),
+                "{\"runId\":\"bad\",\"checkedAt\":\"2026-12-23T11:59:00Z\",\"status\":\"OTHER\"}");
+        OpsStatusReader reader = new OpsStatusReader(directory.toString(), TARGETS, new ObjectMapper());
+        OpsStatusReader.ExternalProbeSummary summary = reader.externalProbes(now, Duration.ofMinutes(10), true);
+        assertTrue(summary.configured());
+        assertEquals("DOWN", summary.state());
+        assertEquals(3, summary.loadedProbes());
+        assertEquals("run-c", summary.latest().runId());
+        assertEquals("HTTP_STATUS", summary.latest().errorCode());
+        assertEquals(503, summary.latest().httpStatus());
+        assertEquals(3, summary.probes24h());
+        assertEquals(1, summary.up24h());
+        assertEquals(2, summary.down24h());
+        assertEquals(33.33, summary.availabilityPercent24h());
+        assertEquals(2, summary.consecutiveFailures());
+        assertFalse(summary.stale());
+        assertEquals("run-c", summary.recent().get(0).runId());
+        assertEquals("run-a", summary.recent().get(2).runId());
+    }
+
+    @Test
+    void externalProbeStaleWhenOlderThanMaxAge() throws Exception {
+        Instant now = Instant.parse("2026-12-23T12:00:00Z");
+        writeProbe("external-probe-old.json", "run-old", now.minus(Duration.ofMinutes(10)), "UP", null, 200);
+        OpsStatusReader reader = new OpsStatusReader(directory.toString(), TARGETS, new ObjectMapper());
+        OpsStatusReader.ExternalProbeSummary summary = reader.externalProbes(now, Duration.ofMinutes(5), true);
+        assertEquals("STALE", summary.state());
+        assertTrue(summary.stale());
+        assertEquals("UP", summary.latest().status());
+        assertEquals(100.0, summary.availabilityPercent24h());
+    }
+
+    private void writeProbe(
+            String name, String runId, Instant checkedAt, String status, String errorCode, Integer httpStatus)
+            throws Exception {
+        Files.writeString(
+                directory.resolve(name),
+                "{\"runId\":\"" + runId + "\",\"probeId\":\"gate6\",\"checkedAt\":\"" + checkedAt
+                        + "\",\"status\":\"" + status + "\",\"errorCode\":"
+                        + (errorCode == null ? "null" : "\"" + errorCode + "\"")
+                        + ",\"httpStatus\":" + (httpStatus == null ? "null" : httpStatus)
+                        + ",\"latencyMs\":12,\"target\":\"https://example.test/control/v1/health\"}");
     }
 
     private void writeBackup(String name, Instant createdAt) throws Exception {

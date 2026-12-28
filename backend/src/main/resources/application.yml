@@ -122,8 +122,12 @@ cc:
     evaluate-initial-delay-ms: ${CC_SLO_EVALUATE_INITIAL_DELAY_MS:15000}
     no-data-after: ${CC_SLO_NO_DATA_AFTER:PT10M}
     retention-days: ${CC_SLO_RETENTION_DAYS:35}
-    # répertoire de manifestes non secrets cc-backup-*.json / restore-*.json (optionnel)
+    # répertoire de manifestes non secrets cc-backup-*.json / restore-*.json / external-probe-*.json (optionnel)
     ops-status-dir: ${CC_SLO_STATUS_DIR:}
+    # âge maximal d'un relevé de sonde externe avant STALE (L24)
+    external-max-age: ${CC_EXTERNAL_PROBE_MAX_AGE:PT5M}
+    # exige au moins un relevé externe (MISSING au lieu de NOT_CONFIGURED) — L24
+    external-required: ${CC_EXTERNAL_SUPERVISION_REQUIRED:false}
     targets:
       availability-percent: ${CC_SLO_AVAILABILITY_TARGET:99.5}
       login-p95-ms: ${CC_SLO_LOGIN_P95_MS:2000}

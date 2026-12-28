@@ -742,6 +742,35 @@ export interface PraStatus {
   checks: PraCheck[];
 }
 
+export interface ExternalProbe {
+  runId: string;
+  probeId: string;
+  checkedAt: string;
+  finishedAt?: string | null;
+  status: string;
+  httpStatus?: number | null;
+  latencyMs?: number | null;
+  errorCode?: string | null;
+  target?: string | null;
+  heartbeatStatus?: string | null;
+}
+
+export interface ExternalSupervisionStatus {
+  generatedAt: string;
+  configured: boolean;
+  state: string;
+  maxAgeSeconds: number;
+  loadedProbes: number;
+  latest?: ExternalProbe | null;
+  recent: ExternalProbe[];
+  probes24h: number;
+  up24h: number;
+  down24h: number;
+  availabilityPercent24h?: number | null;
+  consecutiveFailures: number;
+  stale: boolean;
+}
+
 export interface SloAlert {
   code: string;
   severity: string;
@@ -1328,6 +1357,10 @@ export class ControlApi {
 
   praStatus(): Observable<PraStatus> {
     return this.get<PraStatus>('/pra/status');
+  }
+
+  externalSupervisionStatus(): Observable<ExternalSupervisionStatus> {
+    return this.get<ExternalSupervisionStatus>('/external-supervision/status');
   }
 
   getSupervisionOverview(edition: string | null): Observable<SupervisionOverview> {
