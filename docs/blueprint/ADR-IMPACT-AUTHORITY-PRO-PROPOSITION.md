@@ -37,3 +37,5 @@
 ## 5. Ce qui est explicitement non appliqué ici
 
 Aucun fichier du dépôt `authority-pro` n'est modifié ; aucune migration ; aucun endpoint ; aucun ADR authority-pro. Ce document n'est qu'une entrée de discussion pour le Gate 1 du Control Center et un futur ADR côté socle.
+
+Voir aussi la proposition dédiée au **client runtime embarqué** (protection OS/TPM de la clé d'installation, UX d'enrôlement, cache atomique, ordre de démarrage et refus), livrée avec L25 et également non appliquée : [`ADR-IMPACT-CLIENT-RUNTIME-PROPOSITION.md`](ADR-IMPACT-CLIENT-RUNTIME-PROPOSITION.md).

@@ -771,6 +771,29 @@ export interface ExternalSupervisionStatus {
   stale: boolean;
 }
 
+export interface RuntimeClientPolicy {
+  version: number;
+  keyAlgorithm: string;
+  keyProtection: {
+    requirement: string;
+    acceptedProviders: string[];
+    softwareFallbackAllowed: boolean;
+  };
+  cache: {
+    version: number;
+    atomic: boolean;
+    fileMode: string;
+    directoryMode: string;
+    plaintextSecretsAllowed: boolean;
+  };
+  enrollment: {
+    tokenSingleUse: boolean;
+    requiresMachineFingerprint: boolean;
+    publicKeyOnly: boolean;
+    tokenTransport: string;
+  };
+}
+
 export interface SloAlert {
   code: string;
   severity: string;
@@ -1361,6 +1384,10 @@ export class ControlApi {
 
   externalSupervisionStatus(): Observable<ExternalSupervisionStatus> {
     return this.get<ExternalSupervisionStatus>('/external-supervision/status');
+  }
+
+  runtimeClientPolicy(): Observable<RuntimeClientPolicy> {
+    return this.get<RuntimeClientPolicy>('/runtime-client/policy');
   }
 
   getSupervisionOverview(edition: string | null): Observable<SupervisionOverview> {

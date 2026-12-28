@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: AUTHORITY PRO Control Center — Control API (draft Gate 1)
-  version: 0.24.0-draft
+  version: 0.25.0-draft
   description: >
     Contrat brouillon de la verticale pilote (gate 1). Endpoints agent et opérateur
     autour de la licence, des entitlements séparés, de l'enrôlement et du heartbeat.
@@ -146,6 +146,10 @@ info:
     alertes SLO_EXTERNAL_PROBE_MISSING/SLO_EXTERNAL_PROBE_STALE/
     SLO_EXTERNAL_PROBE_DOWN et jauges cc_slo_external_* ; aucune migration
     (V1–V19).
+    L25 (CC-ADR-035) : politique client runtime OS/TPM — EnrollResponse.clientPolicy
+    et GET /operator/runtime-client/policy (clé Ed25519 protégée par coffre OS/TPM,
+    aucun repli logiciel, cache atomique 0600/0700, jeton d'enrôlement à usage
+    unique par environnement ou fichier) ; aucune migration (V1–V19).
 servers:
   - url: /control/v1
 paths:
@@ -2889,6 +2893,26 @@ paths:
               schema: { $ref: '#/components/schemas/ExternalSupervisionStatus' }
         '401': { $ref: '#/components/responses/Problem' }
         '403': { $ref: '#/components/responses/Problem' }
+  /operator/runtime-client/policy:
+    get:
+      summary: Politique client runtime en lecture seule (L25, session opérateur, aucun audit)
+      description: >
+        Politique opposable aux éditions AUTHORITY : protection OS/TPM de la clé
+        d'installation (fournisseurs acceptés WINDOWS_DPAPI, MACOS_KEYCHAIN,
+        LINUX_SECRET_SERVICE, TPM2 ; aucun repli logiciel), cache atomique
+        0600/0700 sans secret et enrôlement à jeton unique avec empreinte machine
+        et clé publique seule. Aucun secret, aucune écriture d'audit.
+      operationId: getRuntimeClientPolicy
+      security:
+        - operatorSession: []
+      responses:
+        '200':
+          description: Politique client runtime versionnée
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/RuntimeClientPolicy' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
   /operator/marketplace/publishers:
     get:
       summary: Éditeurs Marketplace paginés (createdAt décroissant)
@@ -5034,6 +5058,7 @@ components:
         client: { type: object, properties: { id: { type: string, format: uuid }, name: { type: string } } }
         edition: { type: string, description: 'Édition de l''instance, à épingler localement pour la liaison du bundle de démarrage' }
         environment: { type: string, description: 'Environnement de l''instance, à épingler localement pour la liaison du bundle de démarrage' }
+        clientPolicy: { $ref: '#/components/schemas/RuntimeClientPolicy' }
     RotateInstallationKeyRequest:
       type: object
       required: [publicKey, reason]
@@ -7842,6 +7867,41 @@ components:
         checks:
           type: array
           items: { $ref: '#/components/schemas/PraCheck' }
+    RuntimeClientPolicy:
+      type: object
+      required: [version, keyAlgorithm, keyProtection, cache, enrollment]
+      properties:
+        version: { type: integer, enum: [1] }
+        keyAlgorithm: { type: string, enum: [ed25519] }
+        keyProtection: { $ref: '#/components/schemas/KeyProtectionPolicy' }
+        cache: { $ref: '#/components/schemas/RuntimeCachePolicy' }
+        enrollment: { $ref: '#/components/schemas/RuntimeEnrollmentPolicy' }
+    KeyProtectionPolicy:
+      type: object
+      required: [requirement, acceptedProviders, softwareFallbackAllowed]
+      properties:
+        requirement: { type: string, enum: [OS_KEYSTORE_OR_TPM] }
+        acceptedProviders:
+          type: array
+          items: { type: string, enum: [WINDOWS_DPAPI, MACOS_KEYCHAIN, LINUX_SECRET_SERVICE, TPM2] }
+        softwareFallbackAllowed: { type: boolean, enum: [false] }
+    RuntimeCachePolicy:
+      type: object
+      required: [version, atomic, fileMode, directoryMode, plaintextSecretsAllowed]
+      properties:
+        version: { type: integer, enum: [1] }
+        atomic: { type: boolean, enum: [true] }
+        fileMode: { type: string, enum: ['0600'] }
+        directoryMode: { type: string, enum: ['0700'] }
+        plaintextSecretsAllowed: { type: boolean, enum: [false] }
+    RuntimeEnrollmentPolicy:
+      type: object
+      required: [tokenSingleUse, requiresMachineFingerprint, publicKeyOnly, tokenTransport]
+      properties:
+        tokenSingleUse: { type: boolean, enum: [true] }
+        requiresMachineFingerprint: { type: boolean, enum: [true] }
+        publicKeyOnly: { type: boolean, enum: [true] }
+        tokenTransport: { type: string, enum: [ENV_OR_FILE] }
     ExternalProbe:
       type: object
       required: [runId, probeId, checkedAt, status, heartbeatStatus]

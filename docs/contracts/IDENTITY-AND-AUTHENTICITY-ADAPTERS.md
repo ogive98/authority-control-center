@@ -139,6 +139,13 @@ L'identité **machine** (installation) est distincte de l'identité **utilisateu
 - Effet immédiat : les requêtes signées avec l'ancienne clé sont refusées (`403 CC.SIGNATURE_INVALID`) ; le client passe à la nouvelle clé pour le bootstrap suivant et réécrit son cache après vérification complète. La liaison installation/instance/client/édition/environnement est inchangée.
 - La console opérateur **Instances** affiche `keyFingerprint` et expose l'action « Rotation clé ».
 
+### Politique de protection de clé et client de référence (L25, CC-ADR-035)
+
+- La politique serveur `GET ${issuer}/control/v1/operator/runtime-client/policy` (session opérateur, lecture seule, aucun audit) et le champ `clientPolicy` de la réponse d'enrôlement fixent la protection opposable : `keyProtection.requirement=OS_KEYSTORE_OR_TPM`, fournisseurs acceptés `WINDOWS_DPAPI|MACOS_KEYCHAIN|LINUX_SECRET_SERVICE|TPM2`, `softwareFallbackAllowed=false` ; cache version 1 atomique, fichiers `0600`, répertoire `0700`, aucun secret en clair ; enrôlement par jeton à usage unique, empreinte machine exigée, clé publique seule transmise, jeton par environnement ou fichier (`ENV_OR_FILE`).
+- `tools/runtime-client/cc-runtime-client.mjs` implémente cette politique : `enroll`, `pull`, `status`, `fingerprint`, jeton dans `CC_ENROLLMENT_TOKEN` ou `--token-file`, clé privée protégée par DPAPI `CurrentUser` (Windows) ou Secret Service (Linux) via stdin, jamais par argv ni fichier clair ; état `client-state.json` et cache `runtime-cache.json` atomiques (`0600`/`0700`), sans jeton ni clé privée.
+- macOS Keychain et TPM2 restent des adaptateurs natifs à fournir par l'édition : le client de référence échoue fermé (`KEYCHAIN_NATIVE_ADAPTER_REQUIRED`, `TPM_ADAPTER_REQUIRED`, `KEY_PROTECTION_UNAVAILABLE`, `KEY_PROTECTION_NOT_ACCEPTED`) plutôt que de dégrader vers un fichier PEM.
+- L'intégration embarquée dans `authority-pro` puis le legacy fait l'objet d'une proposition d'ADR d'impact séparée **non appliquée** : [`../blueprint/ADR-IMPACT-CLIENT-RUNTIME-PROPOSITION.md`](../blueprint/ADR-IMPACT-CLIENT-RUNTIME-PROPOSITION.md). Aucune migration : la chaîne reste V1–V19.
+
 ### Requête de bootstrap
 
 `GET ${issuer}/control/v1/installations/current/bootstrap` avec les en-têtes signés :
@@ -197,4 +204,4 @@ Pour un `GET`, le corps est vide (`sha256hex("")`). La réponse est `Cache-Contr
 - Variables CC : `CC_RUNTIME_BOOTSTRAP_REFRESH_AFTER` (défaut `PT15M`), `CC_RUNTIME_BOOTSTRAP_OFFLINE_TTL` (défaut `PT24H`) ; `refreshAfter` est toujours plafonné par `offlineCacheUntil`.
 - Audits : `RUNTIME_BOOTSTRAP_PULLED` (succès, métadonnées `licenseState`, `entitlementState`, `edition`, `keyId`, `offlineCacheUntil`) et `RUNTIME_BOOTSTRAP_REFUSED` (raison `INSTANCE_INACTIVE|CUSTOMER_INACTIVE`) ; les refus d'authentification de l'installation restent tracés par les contrôles agent existants (`INSTALLATION_AUTH_REJECTED`) ; rotation de clé : `INSTALLATION_KEY_ROTATED` + opération `INSTALLATION_KEY_ROTATE`.
 - Rotation de clé de signature : un bundle émis avant rotation reste vérifiable avec l'ancienne clé `RETIRED` de `/keys/history` ; les nouveaux bundles utilisent la clé `ACTIVE`.
-- Prérequis production (propriétaire) : domaine/TLS, sauvegarde des clés de signature, politique de conservation des audits ; l'intégration embarquée dans chaque édition (coffre OS/TPM de la clé privée, UX d'enrôlement et de refus) reste à livrer par dépôt, à partir du client de référence L17.
+- Prérequis production (propriétaire) : domaine/TLS, sauvegarde des clés de signature, politique de conservation des audits ; l'intégration embarquée dans chaque édition (coffre OS/TPM de la clé privée, UX d'enrôlement et de refus) reste à livrer par dépôt. Le client de référence L25 outille cette intégration côté Control Center et son ADR d'impact (non appliqué) cadre le travail d'`authority-pro` et du legacy.

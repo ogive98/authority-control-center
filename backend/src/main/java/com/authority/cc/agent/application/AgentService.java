@@ -45,6 +45,7 @@ public class AgentService {
     private final EntitlementService entitlements;
     private final AuditService audit;
     private final ObjectMapper json;
+    private final RuntimeClientPolicyService clientPolicy;
     private final Duration clockSkew;
 
     public AgentService(
@@ -55,6 +56,7 @@ public class AgentService {
             EntitlementService entitlements,
             AuditService audit,
             ObjectMapper json,
+            RuntimeClientPolicyService clientPolicy,
             @Value("${cc.security.agent-clock-skew:PT5M}") Duration clockSkew) {
         this.store = store;
         this.instances = instances;
@@ -63,6 +65,7 @@ public class AgentService {
         this.entitlements = entitlements;
         this.audit = audit;
         this.json = json;
+        this.clientPolicy = clientPolicy;
         this.clockSkew = clockSkew;
     }
 
@@ -130,7 +133,8 @@ public class AgentService {
                 instance.id(),
                 new ClientRef(customer.id(), customer.name()),
                 instance.editionCode(),
-                instance.environment());
+                instance.environment(),
+                clientPolicy.current());
     }
 
     @Transactional
@@ -284,5 +288,6 @@ public class AgentService {
             UUID instanceId,
             ClientRef client,
             String edition,
-            String environment) {}
+            String environment,
+            RuntimeClientPolicyService.RuntimeClientPolicy clientPolicy) {}
 }

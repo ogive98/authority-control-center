@@ -218,6 +218,10 @@ Le lot L23 (CC-ADR-033) n'ajoute **aucune migration, table ni colonne** : la cha
 - **API PRA** `GET /control/v1/operator/pra/status` (session opérateur, lecture seule, aucun audit) : `state` (`NOT_CONFIGURED|DEGRADED|OK|FAILED`), `plan` (RPO 24 h, RTO 14 400 s, âge maximal d'exercice 90 jours), `backup`, `restore`, `lastRun`, `recentRuns`, `checks` (`BACKUP_FRESHNESS`, `SCHEDULED_BACKUP`, `RESTORE_DRILL`).
 - **Alertes SLO** dérivées : `SLO_BACKUP_RUN_FAILED` (CRITICAL) et `SLO_BACKUP_RUN_LOCKED` (WARN), en complément de `SLO_BACKUP_MISSING`/`SLO_BACKUP_STALE`/`SLO_RESTORE_*`.
 
+### 2.6 septdecies Client runtime, protection de clé et cache (`runtime-client`, L25 — aucune migration)
+
+Le lot L25 (CC-ADR-035) n'ajoute **aucune migration, table ni colonne** : la chaîne Flyway reste à **V1–V19**. La protection de la clé d'installation est locale au poste ; le Control Center ne stocke ni ne reçoit de matériel privé. La politique `OS_KEYSTORE_OR_TPM` (fournisseurs acceptés, cache atomique `0600`/`0700`, jeton à usage unique `ENV_OR_FILE`) est calculée en mémoire par `RuntimeClientPolicyService` et renvoyée par `GET /control/v1/operator/runtime-client/policy` et dans `EnrollResponse.clientPolicy`. L'état `client-state.json` (installation, instance, client, édition, environnement, clé publique, empreinte SHA-256 SPKI, descripteur de coffre, liaison, chemin de cache) et le cache `runtime-cache.json` (documents publics signés, clés publiques, `lastIssuedAt`) vivent sur le poste, hors base ; aucun jeton d'enrôlement, aucune clé privée et aucun secret de signature n'y figurent. La rotation de clé continue d'utiliser `cc_installation.public_key` et les audits existants (`INSTALLATION_KEY_ROTATED`) ; aucun champ L25 en base.
+
 ### 2.7 Opérations, approbations, audit (`operations`, `audit`)
 
 | Table | Colonnes clés | Notes |

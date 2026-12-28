@@ -2,9 +2,9 @@
 // vérification du bundle de démarrage, cache local atomique et évaluation hors ligne.
 // Bibliothèque volontairement sans dépendance ni stockage de clé privée : elle sert
 // de modèle exécutable pour les éditions AUTHORITY et de base aux preuves Gate 6.
-import { createHash, createPublicKey, generateKeyPairSync, randomBytes, sign, verify } from 'node:crypto';
-import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
-import { dirname } from 'node:path';
+import { createHash, createPublicKey, generateKeyPairSync, sign, verify } from 'node:crypto';
+import { existsSync, readFileSync, rmSync } from 'node:fs';
+import { writeJsonAtomic } from '../runtime-client/atomic-store.mjs';
 
 export const BOOTSTRAP_PATH = '/control/v1/installations/current/bootstrap';
 export const KEYS_HISTORY_PATH = '/control/v1/keys/history';
@@ -383,15 +383,7 @@ export function readCache(cachePath) {
 }
 
 export function writeCacheAtomic(cachePath, cache) {
-  mkdirSync(dirname(cachePath), { recursive: true });
-  const temporary = `${cachePath}.${randomBytes(6).toString('hex')}.tmp`;
-  try {
-    writeFileSync(temporary, JSON.stringify(cache), { encoding: 'utf8', flag: 'w' });
-    renameSync(temporary, cachePath);
-  } catch (error) {
-    rmSync(temporary, { force: true });
-    throw error;
-  }
+  writeJsonAtomic(cachePath, cache);
 }
 
 export class RuntimeBootstrapClient {

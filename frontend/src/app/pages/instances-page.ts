@@ -11,6 +11,7 @@ import {
   InstanceTelemetryView,
   InstanceView,
   IssuedTokenView,
+  RuntimeClientPolicy,
   newIdempotencyKey,
 } from '../core/api.service';
 import { AuthService, problemMessage } from '../core/auth.service';
@@ -90,6 +91,30 @@ const EMPTY_ROTATE_KEY: RotateKeyForm = { publicKey: '', reason: '', stepUp: '' 
     }
     @if (info()) {
       <p class="alert success">{{ info() }}</p>
+    }
+    @if (clientPolicyError()) {
+      <p class="alert error" role="alert">{{ clientPolicyError() }}</p>
+    }
+
+    @if (clientPolicy(); as policy) {
+      <section class="card">
+        <h2>Client runtime — protection de clé</h2>
+        <p class="hint">
+          Chaque installation conserve sa clé privée dans le coffre OS/TPM. Aucun repli vers un fichier
+          en clair n’est autorisé ; le cache reste atomique et sans secret.
+        </p>
+        <div class="chips">
+          <span class="badge">{{ policy.keyProtection.requirement }}</span>
+          <span class="badge">repli logiciel : {{ policy.keyProtection.softwareFallbackAllowed ? 'autorisé' : 'refusé' }}</span>
+          <span class="badge">cache atomique {{ policy.cache.fileMode }}</span>
+          <span class="badge">jeton à usage unique</span>
+        </div>
+        <p class="hint">
+          Fournisseurs acceptés : {{ policy.keyProtection.acceptedProviders.join(' · ') }}.
+          Le client de référence se lance avec <span class="mono">tools/runtime-client/cc-runtime-client.mjs</span>
+          et le jeton d’enrôlement fourni par variable d’environnement ou fichier, jamais en clair dans l’état.
+        </p>
+      </section>
     }
 
     <section class="card">
@@ -943,6 +968,8 @@ export class InstancesPage {
   readonly registryLoading = signal(false);
   readonly diagnostics = signal<BootstrapDiagnostics | null>(null);
   readonly diagnosticsLoading = signal<string | null>(null);
+  readonly clientPolicy = signal<RuntimeClientPolicy | null>(null);
+  readonly clientPolicyError = signal('');
   readonly exporting = signal(false);
 
   readonly createForm = signal<CreateForm>({ ...EMPTY_CREATE });
@@ -999,6 +1026,19 @@ export class InstancesPage {
       });
     });
     this.loadCustomers();
+    this.loadClientPolicy();
+  }
+
+  private loadClientPolicy(): void {
+    this.api.runtimeClientPolicy().subscribe({
+      next: (policy) => {
+        this.clientPolicy.set(policy);
+        this.clientPolicyError.set('');
+      },
+      error: (err) => {
+        this.clientPolicyError.set(problemMessage(err));
+      },
+    });
   }
 
   badgeClass(toneClass: string): string {
