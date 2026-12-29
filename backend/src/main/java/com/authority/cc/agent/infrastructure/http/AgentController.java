@@ -1,5 +1,7 @@
 package com.authority.cc.agent.infrastructure.http;
 
+import com.authority.cc.agent.application.AgentPkiService;
+import com.authority.cc.agent.application.AgentPkiService.IssuedView;
 import com.authority.cc.agent.application.AgentService;
 import com.authority.cc.agent.application.AgentService.EnrollResult;
 import com.authority.cc.agent.application.AgentService.HeartbeatResult;
@@ -34,12 +36,17 @@ public class AgentController {
     private final AgentService agent;
     private final TelemetryService telemetry;
     private final RuntimeBootstrapService runtimeBootstrap;
+    private final AgentPkiService pki;
 
     public AgentController(
-            AgentService agent, TelemetryService telemetry, RuntimeBootstrapService runtimeBootstrap) {
+            AgentService agent,
+            TelemetryService telemetry,
+            RuntimeBootstrapService runtimeBootstrap,
+            AgentPkiService pki) {
         this.agent = agent;
         this.telemetry = telemetry;
         this.runtimeBootstrap = runtimeBootstrap;
+        this.pki = pki;
     }
 
     @PostMapping("/enroll")
@@ -66,6 +73,15 @@ public class AgentController {
             @RequestBody(required = false) byte[] rawBody, HttpServletRequest http) {
         Installation installation = agent.authenticate(http, rawBody);
         return telemetry.record(installation, rawBody);
+    }
+
+    @PostMapping("/current/agent-certificate")
+    public ResponseEntity<IssuedView> issueAgentCertificate(
+            @RequestBody(required = false) byte[] rawBody, HttpServletRequest http) {
+        Installation installation = agent.authenticate(http, rawBody);
+        return ResponseEntity.status(HttpStatus.CREATED)
+                .header("Cache-Control", "no-store")
+                .body(pki.issue(installation, rawBody));
     }
 
     @GetMapping("/current/license")

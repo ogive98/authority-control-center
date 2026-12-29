@@ -3,7 +3,7 @@
 // chien de garde sur UP uniquement, URL sans requête/secret), API lecture seule
 // /control/v1/operator/external-supervision/status, alertes SLO externes, jauges Prometheus,
 // mode requis/optionnel, manifestes mal formés ignorés, unités systemd et documentation alignées,
-// aucune migration (chaîne V1–V19 inchangée).
+// aucune migration (chaîne V1–V20 inchangée).
 // Usage : node tools/gate6/external-supervision-e2e.mjs
 import { spawn } from 'node:child_process';
 import http from 'node:http';
@@ -191,7 +191,7 @@ try {
   };
   const env = backendEnv({ database, secrets, port, extra: baseExtra });
 
-  await t.run('provisionnement et chaîne de migrations inchangée (V1–V19, aucun V20)', async () => {
+  await t.run('provisionnement et chaîne de migrations inchangée (V1–V20)', async () => {
     applyRoles(database);
     const provisioned = provisionOperator({ env, email, password });
     applyRoles(database);
@@ -200,14 +200,14 @@ try {
       database,
       "select string_agg(version, ',' order by installed_rank) from flyway_schema_history where success",
     );
-    t.check('migrations V1 à V19 appliquées (L24 sans migration)',
-      versions === '1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19', versions);
+    t.check('migrations V1 à V20 appliquées (L24 sans migration)',
+      versions === '1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20', versions);
     const count = psql(database, 'select count(*) from flyway_schema_history where success');
-    t.check('19 migrations réussies, pas de V20', count === '19', count);
+    t.check('20 migrations réussies', count === '20', count);
     const migrations = readdirSync('backend/src/main/resources/db/migration');
-    t.check('aucun fichier de migration V20 dans le dépôt',
-      !migrations.some((name) => name.startsWith('V20__')) && migrations.includes('V19__audit_anchoring.sql'),
-      migrations.filter((name) => name.startsWith('V20')).join(','));
+    t.check('V20 PKI agents présente, aucune migration V21',
+      !migrations.some((name) => name.startsWith('V21__')) && migrations.includes('V20__agent_pki_mtls.sql'),
+      migrations.filter((name) => name.startsWith('V21')).join(','));
   });
 
   await t.run('démarrage du backend et refus anonyme', async () => {
@@ -311,9 +311,9 @@ try {
       'script incomplet');
     const adrPath = 'docs/adr/CC-ADR-034-external-supervision-production.md';
     const adr = existsSync(adrPath) ? readFileSync(adrPath, 'utf8') : '';
-    t.check('ADR-034 présente et alignée (sonde, API, alertes, V1–V19, mode requis)',
+    t.check('ADR-034 présente et alignée (sonde, API, alertes, V1–V20, mode requis)',
       adr.includes('cc-external-probe.sh') && adr.includes('/control/v1/operator/external-supervision/status')
-        && adr.includes('SLO_EXTERNAL_PROBE_DOWN') && adr.includes('V1–V19')
+        && adr.includes('SLO_EXTERNAL_PROBE_DOWN') && adr.includes('V1–V20')
         && adr.includes('CC_EXTERNAL_SUPERVISION_REQUIRED'),
       'ADR-034 absente ou incomplète');
     const runbookPath = 'docs/runbooks/EXTERNAL-SUPERVISION.md';

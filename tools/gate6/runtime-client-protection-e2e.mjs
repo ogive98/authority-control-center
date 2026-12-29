@@ -93,15 +93,15 @@ recreateDatabase(database);
 applyRoles(database);
 const env = backendEnv({ database, secrets, port: 8124 });
 
-await t.run('provisionnement et migrations V1–V19 sans migration L25', async () => {
+await t.run('provisionnement et migrations V1–V20 sans migration L25', async () => {
   applyRoles(database);
   const provisioned = provisionOperator({ env, email, password });
   applyRoles(database);
   state.totpSecret = provisioned.totpSecret;
   const versions = psql(database,
     "select string_agg(version, ',' order by installed_rank) from flyway_schema_history where success");
-  t.check('migrations V1 à V19 appliquées, aucune V20',
-    versions === '1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19', versions);
+  t.check('migrations V1 à V20 appliquées',
+    versions === '1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20', versions);
 });
 
 let server;

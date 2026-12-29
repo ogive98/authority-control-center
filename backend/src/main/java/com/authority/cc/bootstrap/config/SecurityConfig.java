@@ -54,6 +54,7 @@ public class SecurityConfig {
                                 "/control/v1/installations/heartbeat",
                                 "/control/v1/installations/telemetry",
                                 "/control/v1/installations/registry",
+                                "/control/v1/installations/current/agent-certificate",
                                 "/control/v1/installations/current/commands/*/result")
                         .permitAll()
                         .requestMatchers("/control/v1/public/**", "/control/v1/account/**", "/control/v1/oidc/**")
@@ -63,6 +64,8 @@ public class SecurityConfig {
                                 "/control/v1/keys/license",
                                 "/control/v1/keys/release",
                                 "/control/v1/keys/history",
+                                "/control/v1/agents/ca",
+                                "/control/v1/agents/current/identity",
                                 "/control/v1/installations/current/license",
                                 "/control/v1/installations/current/entitlements",
                                 "/control/v1/installations/current/bootstrap",

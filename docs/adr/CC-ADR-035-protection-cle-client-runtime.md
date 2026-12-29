@@ -7,7 +7,7 @@
 ## Contexte et choix de périmètre
 
 - La tranche est livrée **dans le Control Center** : politique serveur, console, client de référence, runbook, preuves Gate 6 et ADR d'impact documentaire. Aucun fichier de `authority-pro` ni du legacy n'est créé ou modifié.
-- **Aucune migration** : la chaîne Flyway reste à **V1–V19**. La protection de clé est locale au poste ; le Control Center n'a besoin ni de stocker ni de recevoir de matériel privé.
+- **Aucune migration** : la chaîne Flyway reste à **V1–V19** (L26 la porte ensuite à V1–V20 via `cc_agent_certificate`, CC-ADR-036). La protection de clé est locale au poste ; le Control Center n'a besoin ni de stocker ni de recevoir de matériel privé.
 - **Pas de repli logiciel** : une édition qui ne peut pas utiliser un coffre OS/TPM doit refuser le démarrage, jamais écrire la clé privée en clair.
 - Les adaptateurs natifs macOS Keychain et TPM2 restent à implémenter dans chaque édition ; la politique les accepte, mais le client de référence échoue fermé avec un code explicite plutôt que de simuler leur présence.
 
@@ -60,7 +60,7 @@
 
 - OpenAPI passe en `0.25.0-draft` : `EnrollResponse.clientPolicy`, route `GET /operator/runtime-client/policy`, schémas `RuntimeClientPolicy`, `KeyProtectionPolicy`, `RuntimeCachePolicy`, `RuntimeEnrollmentPolicy`.
 - `CONTRACTS-CONTROL-V1.md` §3.24, `IDENTITY-AND-AUTHENTICITY-ADAPTERS.md` §7, blueprint architecture/modèle de données/menaces (`T-45`), registre des risques (`R-26`), plan des lots, Gate 6, runbook `docs/runbooks/RUNTIME-CLIENT.md` et `.env.example`.
-- Aucune migration ; la chaîne reste V1–V19.
+- Aucune migration ; la chaîne reste V1–V19 (portée à V1–V20 par le lot suivant, CC-ADR-036).
 
 ## Conséquences
 

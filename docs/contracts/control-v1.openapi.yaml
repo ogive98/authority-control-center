@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: AUTHORITY PRO Control Center — Control API (draft Gate 1)
-  version: 0.25.0-draft
+  version: 0.26.0-draft
   description: >
     Contrat brouillon de la verticale pilote (gate 1). Endpoints agent et opérateur
     autour de la licence, des entitlements séparés, de l'enrôlement et du heartbeat.
@@ -292,6 +292,70 @@ paths:
               schema: { $ref: '#/components/schemas/RuntimeBootstrapResponse' }
         '401': { $ref: '#/components/responses/Problem' }
         '403': { $ref: '#/components/responses/Problem' }
+  /agents/ca:
+    get:
+      summary: Certificat public de la CA agents (L26, aucune clé privée)
+      description: >
+        Certificat de la CA du Control Center qui signe les certificats clients
+        des installations agents. Cache-Control no-store. 503 CC.AGENT_PKI_DISABLED
+        si la PKI n'est pas active.
+      operationId: getAgentCa
+      security: []
+      responses:
+        '200':
+          description: Certificat de la CA agents
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AgentCa' }
+        '503': { $ref: '#/components/responses/Problem' }
+  /agents/current/identity:
+    get:
+      summary: Identité mTLS de l'installation courante (L26, révocation relue à chaque requête)
+      description: >
+        Réservé au connecteur mTLS (CC_AGENT_PKI_MTLS_PORT). Le certificat client
+        présenté est retrouvé en base par empreinte SHA-256, vérifié (statut ACTIVE,
+        expiration, installation active, instance non inactive) puis audité
+        AGENT_MTLS_AUTHENTICATED ; les refus sont audités AGENT_CERTIFICATE_REJECTED.
+        Sur le port HTTP classique la route répond 404.
+      operationId: getAgentIdentity
+      security:
+        - agentMtls: []
+      responses:
+        '200':
+          description: Identité vérifiée de l'installation
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AgentIdentity' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+  /installations/current/agent-certificate:
+    post:
+      summary: Émet ou rotationne le certificat client d'une installation (L26)
+      description: >
+        Authentification par signature d'installation. Le corps porte une clé
+        publique EC P-256 (SPKI base64 DER) ; le certificat est signé par la CA
+        agents (clientAuth, digitalSignature, SAN urn:authority:installation:<uuid>).
+        Une nouvelle émission révoque l'ancien certificat ACTIVE avec le motif
+        ROTATED dans la même transaction (rotatedCertificateId). 400 sur clé
+        absente/non EC/non P-256, 403 installation révoquée ou instance inactive.
+      operationId: issueAgentCertificate
+      security:
+        - installationSignature: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/AgentCertificateRequest' }
+      responses:
+        '201':
+          description: Certificat émis (aucune clé privée dans la réponse)
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AgentCertificateIssued' }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '503': { $ref: '#/components/responses/Problem' }
   /installations/telemetry:
     post:
       summary: Télémétrie passive signée d'une installation (charge utile fermée)
@@ -1026,6 +1090,70 @@ paths:
               schema: { $ref: '#/components/schemas/BootstrapDiagnostics' }
         '401': { $ref: '#/components/responses/Problem' }
         '404': { $ref: '#/components/responses/Problem' }
+  /operator/installations/{id}/agent-certificates:
+    get:
+      summary: Liste les certificats agents d'une installation (L26, lecture seule, aucun audit)
+      operationId: listAgentCertificates
+      security:
+        - operatorSession: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        '200':
+          description: Certificats agents (aucune clé privée)
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/AgentCertificate' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+  /operator/installations/{id}/agent-certificates/{certificateId}/revoke:
+    post:
+      summary: Révoque immédiatement un certificat agent (L26, idempotent via Idempotency-Key)
+      operationId: revokeAgentCertificate
+      security:
+        - operatorSession: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+        - name: certificateId
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+        - name: Idempotency-Key
+          in: header
+          required: true
+          schema: { type: string }
+        - name: X-Step-Up-Code
+          in: header
+          required: true
+          schema: { type: string, pattern: '^\d{6}$' }
+        - name: X-CSRF-Token
+          in: header
+          required: true
+          schema: { type: string }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/AgentCertificateRevocationRequest' }
+      responses:
+        '200':
+          description: Certificat révoqué (statut REVOKED, motif OPERATOR)
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AgentCertificate' }
+        '400': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
   /operator/licenses:
     get:
       summary: Liste paginée des licences (filtre optionnel par édition)
@@ -4937,6 +5065,12 @@ components:
       description: >
         Signature Ed25519 de METHOD\npathWithQuery\ntimestampMs\nsha256hex(rawBody)
         avec X-Installation-Id et X-Request-Timestamp (±5 min) ; mTLS en complément (L6.1)
+    agentMtls:
+      type: mutualTLS
+      description: >
+        Certificat client émis par la CA du Control Center (POST
+        /installations/current/agent-certificate), présenté sur le connecteur
+        dédié CC_AGENT_PKI_MTLS_PORT ; révocation relue en base à chaque requête (L26)
   responses:
     Problem:
       description: Erreur RFC 9457
@@ -7935,3 +8069,68 @@ components:
         availabilityPercent24h: { type: number, nullable: true }
         consecutiveFailures: { type: integer }
         stale: { type: boolean }
+    AgentCa:
+      type: object
+      required: [certificatePem, fingerprintSha256, subjectDn, notBefore, notAfter]
+      properties:
+        certificatePem: { type: string }
+        fingerprintSha256: { type: string, pattern: '^[0-9a-f]{64}$' }
+        subjectDn: { type: string }
+        notBefore: { type: string, format: date-time }
+        notAfter: { type: string, format: date-time }
+    AgentCertificateRequest:
+      type: object
+      required: [publicKeySpki]
+      additionalProperties: false
+      properties:
+        publicKeySpki:
+          type: string
+          description: SubjectPublicKeyInfo DER encodé base64, courbe EC P-256 exigée
+    AgentCertificate:
+      type: object
+      required: [id, installationId, serialNumber, subjectDn, fingerprintSha256, status, issuedAt, expiresAt]
+      properties:
+        id: { type: string, format: uuid }
+        installationId: { type: string, format: uuid }
+        serialNumber: { type: string }
+        subjectDn: { type: string }
+        certificatePem: { type: string }
+        fingerprintSha256: { type: string, pattern: '^[0-9a-f]{64}$' }
+        status: { type: string, enum: [ACTIVE, REVOKED, EXPIRED] }
+        issuedAt: { type: string, format: date-time }
+        expiresAt: { type: string, format: date-time }
+        revokedAt: { type: string, format: date-time, nullable: true }
+        revocationReason: { type: string, nullable: true, enum: [ROTATED, OPERATOR, null] }
+    AgentCertificateIssued:
+      type: object
+      required: [certificateId, installationId, instanceId, serialNumber, subjectDn, certificatePem, fingerprintSha256, issuedAt, expiresAt, ca]
+      properties:
+        certificateId: { type: string, format: uuid }
+        installationId: { type: string, format: uuid }
+        instanceId: { type: string, format: uuid }
+        serialNumber: { type: string }
+        subjectDn: { type: string }
+        certificatePem: { type: string }
+        fingerprintSha256: { type: string, pattern: '^[0-9a-f]{64}$' }
+        issuedAt: { type: string, format: date-time }
+        expiresAt: { type: string, format: date-time }
+        rotatedCertificateId: { type: string, format: uuid, nullable: true }
+        ca: { $ref: '#/components/schemas/AgentCa' }
+    AgentCertificateRevocationRequest:
+      type: object
+      required: [reason]
+      additionalProperties: false
+      properties:
+        reason: { type: string, minLength: 8, maxLength: 500 }
+    AgentIdentity:
+      type: object
+      required: [installationId, instanceId, certificateId, serialNumber, fingerprintSha256, expiresAt, certificateStatus, installationStatus]
+      properties:
+        installationId: { type: string, format: uuid }
+        instanceId: { type: string, format: uuid }
+        certificateId: { type: string, format: uuid }
+        serialNumber: { type: string }
+        fingerprintSha256: { type: string, pattern: '^[0-9a-f]{64}$' }
+        expiresAt: { type: string, format: date-time }
+        certificateStatus: { type: string, enum: [ACTIVE] }
+        installationStatus: { type: string, enum: [ACTIVE] }

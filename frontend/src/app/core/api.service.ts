@@ -47,6 +47,20 @@ export interface InstallationView {
   revokedReason?: string | null;
 }
 
+export interface AgentCertificateView {
+  id: string;
+  installationId: string;
+  serialNumber: string;
+  subjectDn: string;
+  certificatePem: string;
+  fingerprintSha256: string;
+  status: string;
+  issuedAt: string;
+  expiresAt: string;
+  revokedAt?: string | null;
+  revocationReason?: string | null;
+}
+
 export interface BootstrapDiagnostics {
   generatedAt: string;
   installation: {
@@ -1181,6 +1195,24 @@ export class ControlApi {
     idempotencyKey: string,
   ): Observable<InstallationView> {
     return this.post<InstallationView>(`/installations/${id}/rotate-key`, body, { stepUp, idempotencyKey });
+  }
+
+  agentCertificates(installationId: string): Observable<AgentCertificateView[]> {
+    return this.get<AgentCertificateView[]>(`/installations/${installationId}/agent-certificates`);
+  }
+
+  revokeAgentCertificate(
+    installationId: string,
+    certificateId: string,
+    reason: string,
+    stepUp: string,
+    idempotencyKey: string,
+  ): Observable<AgentCertificateView> {
+    return this.post<AgentCertificateView>(
+      `/installations/${installationId}/agent-certificates/${certificateId}/revoke`,
+      { reason },
+      { stepUp, idempotencyKey },
+    );
   }
 
   bootstrapDiagnostics(installationId: string): Observable<BootstrapDiagnostics> {

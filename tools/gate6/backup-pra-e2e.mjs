@@ -3,7 +3,7 @@
 // contrôle d'empreinte, rétention bornée, manifestes backup-run-*.json), API lecture seule
 // /control/v1/operator/pra/status, alertes SLO d'exécution, restauration par fichier de phrase
 // secrète sur base jetable, refus base non vide / archive altérée, retour arrière prouvé, aucune
-// migration (chaîne V1–V19 inchangée), unités systemd et documentation alignées.
+// migration (chaîne V1–V20 inchangée), unités systemd et documentation alignées.
 // Usage : node tools/gate6/backup-pra-e2e.mjs
 import { spawnSync } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
@@ -157,7 +157,7 @@ try {
     },
   });
 
-  await t.run('provisionnement et chaîne de migrations inchangée (V1–V19, aucun V20)', async () => {
+  await t.run('provisionnement et chaîne de migrations inchangée (V1–V20)', async () => {
     applyRoles(database);
     const provisioned = provisionOperator({ env, email, password });
     applyRoles(database);
@@ -166,14 +166,14 @@ try {
       database,
       "select string_agg(version, ',' order by installed_rank) from flyway_schema_history where success",
     );
-    t.check('migrations V1 à V19 appliquées (L23 sans migration)',
-      versions === '1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19', versions);
+    t.check('migrations V1 à V20 appliquées (L23 sans migration)',
+      versions === '1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20', versions);
     const count = psql(database, 'select count(*) from flyway_schema_history where success');
-    t.check('19 migrations réussies, pas de V20', count === '19', count);
+    t.check('20 migrations réussies', count === '20', count);
     const migrations = readdirSync('backend/src/main/resources/db/migration');
-    t.check('aucun fichier de migration V20 dans le dépôt',
-      !migrations.some((name) => name.startsWith('V20__')) && migrations.includes('V19__audit_anchoring.sql'),
-      migrations.filter((name) => name.startsWith('V20')).join(','));
+    t.check('V20 PKI agents présente, aucune migration V21',
+      !migrations.some((name) => name.startsWith('V21__')) && migrations.includes('V20__agent_pki_mtls.sql'),
+      migrations.filter((name) => name.startsWith('V21')).join(','));
   });
 
   await t.run('démarrage du backend et refus anonyme', async () => {
@@ -302,7 +302,7 @@ try {
     success1 = runScheduled({ CC_BACKUP_PASSPHRASE_FILE: passphraseFile });
     t.check('code de sortie 0 et BACKUP_RUN_OK complet',
       success1.status === 0
-        && /BACKUP_RUN_OK run=\S+ archive=\S+ sha256=[0-9a-f]{64} schema=19 auditHead=\d+ retained=\d+ pruned=\d+/.test(success1.output),
+        && /BACKUP_RUN_OK run=\S+ archive=\S+ sha256=[0-9a-f]{64} schema=20 auditHead=\d+ retained=\d+ pruned=\d+/.test(success1.output),
       `exit ${success1.status} ${success1.output.trim().slice(0, 300)}`);
     const manifest = success1.manifest;
     const archiveName = manifest?.archiveFile ?? '';
@@ -317,25 +317,25 @@ try {
     const declaredSha = readFileSync(`${archivePath}.sha256`, 'utf8').split(/\s+/)[0];
     const actualSize = statSync(archivePath).size;
     const auditHead = Number(psql(database, "select coalesce(max(sequence)::text, '0') from cc_audit_event"));
-    t.check('manifeste d’exécution : OK, exitCode 0, empreinte vérifiée, schéma 19, tête d’audit et taille exacts',
+    t.check('manifeste d’exécution : OK, exitCode 0, empreinte vérifiée, schéma 20, tête d’audit et taille exacts',
       manifest?.status === 'OK' && manifest?.exitCode === 0 && manifest?.errorCode === null
-        && manifest?.checksumVerified === true && manifest?.schemaVersion === 19
+        && manifest?.checksumVerified === true && manifest?.schemaVersion === 20
         && manifest?.auditHeadSequence === auditHead && manifest?.sizeBytes === actualSize
         && manifest?.sha256 === actualSha && manifest?.archiveFile === archiveName
         && manifest?.retainedArchives === 1 && manifest?.prunedArchives === 0
         && Number.isInteger(manifest?.durationMs) && manifest.durationMs >= 0
         && Date.parse(manifest.finishedAt) >= Date.parse(manifest.startedAt),
       JSON.stringify(manifest));
-    t.check('archive conforme : empreinte identique dans .sha256 et le manifeste, schéma 19, tête identique',
+    t.check('archive conforme : empreinte identique dans .sha256 et le manifeste, schéma 20, tête identique',
       declaredSha === actualSha && archiveManifest.sha256 === actualSha
-        && archiveManifest.schemaVersion === '19' && Number(archiveManifest.auditHeadSequence) === auditHead
+        && archiveManifest.schemaVersion === '20' && Number(archiveManifest.auditHeadSequence) === auditHead
         && archiveManifest.file === archiveName && Number(archiveManifest.sizeBytes) === actualSize
         && /^[0-9a-f]{64}$/.test(archiveManifest.auditHeadHash ?? ''),
       JSON.stringify(archiveManifest));
-    t.check('manifeste cc-backup-*.json exposé au répertoire de statut avec schéma 19 et fichier',
+    t.check('manifeste cc-backup-*.json exposé au répertoire de statut avec schéma 20 et fichier',
       listFiles(statusDir, 'cc-backup-', '.json').some((name) => {
         const copy = readJson(`${statusDir}/${name}`);
-        return copy.file === archiveName && copy.schemaVersion === '19';
+        return copy.file === archiveName && copy.schemaVersion === '20';
       }), listFiles(statusDir, 'cc-backup-', '.json').join(','));
     const bytes = readFileSync(archivePath);
     t.check('archive chiffrée : ni PGDMP, ni données client, ni table d’audit en clair',
@@ -344,7 +344,7 @@ try {
     t.check('aucun verrou résiduel après succès', !existsSync(`${backupDir}/.cc-backup.lock`), '.cc-backup.lock présent');
     const pra = await getPra();
     t.check('PRA DEGRADED après sauvegarde : sauvegarde et run OK, restauration toujours absente',
-      pra.state === 'DEGRADED' && pra.backup?.status === 'OK' && pra.backup?.schemaVersion === 19
+      pra.state === 'DEGRADED' && pra.backup?.status === 'OK' && pra.backup?.schemaVersion === 20
         && pra.restore?.status === 'MISSING'
         && pra.lastRun?.status === 'OK' && pra.lastRun?.archiveFile === archiveName
         && pra.checks?.some((item) => item.key === 'BACKUP_FRESHNESS' && item.status === 'OK')
@@ -450,8 +450,8 @@ try {
     const started = Date.now();
     const result = runRestore(archive, restoredDatabase, { CC_BACKUP_PASSPHRASE_FILE: passphraseFile });
     const elapsedMs = Date.now() - started;
-    t.check('restauration : code 0, empreinte vérifiée, schéma 19 et tête d’audit ancrée',
-      result.status === 0 && result.output.includes('CHECKSUM_OK') && result.output.includes('schema=19')
+    t.check('restauration : code 0, empreinte vérifiée, schéma 20 et tête d’audit ancrée',
+      result.status === 0 && result.output.includes('CHECKSUM_OK') && result.output.includes('schema=20')
         && result.output.includes('AUDIT_HEAD_ANCHORED'),
       `exit ${result.status} ${result.output.trim().slice(-300)}`);
     applyRoles(restoredDatabase);

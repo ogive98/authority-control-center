@@ -80,7 +80,8 @@ class MigrationQualificationTest {
                 "cc_oidc_refresh_token",
                 "cc_alert_delivery",
                 "cc_support_remote_session",
-                "cc_support_remote_action"
+                "cc_support_remote_action",
+                "cc_agent_certificate"
             }) {
                 try (ResultSet rs = statement.executeQuery(
                         "SELECT count(*) FROM information_schema.tables WHERE table_name = '" + table + "'")) {

@@ -2,6 +2,7 @@ import { Component, computed, effect, inject, signal, untracked, ChangeDetection
 import { FormsModule } from '@angular/forms';
 import { Router, RouterLink } from '@angular/router';
 import {
+  AgentCertificateView,
   BootstrapDiagnostics,
   ControlApi,
   Customer,
@@ -569,6 +570,14 @@ const EMPTY_ROTATE_KEY: RotateKeyForm = { publicKey: '', reason: '', stepUp: '' 
                           Révoquer
                         </button>
                       }
+                      <button
+                        class="btn ghost small"
+                        type="button"
+                        (click)="loadCertificates(inst.id)"
+                        [disabled]="certificatesLoading()"
+                      >
+                        Certificats
+                      </button>
                     </td>
                   </tr>
                 }
@@ -665,6 +674,123 @@ const EMPTY_ROTATE_KEY: RotateKeyForm = { publicKey: '', reason: '', stepUp: '' 
               <button class="btn ghost" type="button" (click)="installationRotateTarget.set(null)">Annuler</button>
             </div>
           </form>
+        }
+
+        @if (certificatesInstallation(); as certInstallation) {
+          <div class="diag-panel">
+            <div class="ops-head">
+              <div>
+                <h3>Certificats mTLS — {{ hostnameOf(certInstallation) }}</h3>
+                <p class="hint">
+                  Certificats X.509 émis par la CA du Control Center pour cette installation. La rotation
+                  révoque l’ancien certificat ; la révocation opérateur est immédiate sur le connecteur mTLS.
+                </p>
+              </div>
+              <div class="ops-actions">
+                <button
+                  class="btn ghost small"
+                  type="button"
+                  (click)="loadCertificates(certInstallation)"
+                  [disabled]="certificatesLoading()"
+                >
+                  Actualiser
+                </button>
+                <button class="btn ghost small" type="button" (click)="closeCertificates()">Fermer</button>
+              </div>
+            </div>
+            @if (certificatesLoading()) {
+              <p class="empty">Chargement…</p>
+            } @else if (certificates().length === 0) {
+              <p class="empty">
+                Aucun certificat. L’agent demande son certificat après enrôlement
+                (<span class="mono">POST /control/v1/installations/current/agent-certificate</span>).
+              </p>
+            } @else {
+              <div class="table-wrap">
+                <table class="ops-table">
+                  <thead>
+                    <tr>
+                      <th>Série</th>
+                      <th>Empreinte</th>
+                      <th>Émis</th>
+                      <th>Expire</th>
+                      <th>Statut</th>
+                      <th></th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    @for (cert of certificates(); track cert.id) {
+                      <tr>
+                        <td><span class="mono">{{ cert.serialNumber }}</span></td>
+                        <td class="mono muted small" [attr.title]="cert.fingerprintSha256">
+                          {{ cert.fingerprintSha256.slice(0, 16) }}…
+                        </td>
+                        <td>{{ fmtDateTime(cert.issuedAt) }}</td>
+                        <td>{{ fmtDateTime(cert.expiresAt) }}</td>
+                        <td>
+                          <span [class]="badgeClass(installationTone(cert.status))">{{ cert.status }}</span>
+                          @if (cert.revocationReason) {
+                            <div class="muted small">{{ cert.revocationReason }}</div>
+                          }
+                        </td>
+                        <td class="actions">
+                          @if (cert.status === 'ACTIVE') {
+                            <button
+                              class="btn danger small"
+                              type="button"
+                              (click)="pickCertificate(cert.id)"
+                              [disabled]="certificateTarget() === cert.id"
+                            >
+                              Révoquer
+                            </button>
+                          }
+                        </td>
+                      </tr>
+                    }
+                  </tbody>
+                </table>
+              </div>
+            }
+            @if (certificateTarget()) {
+              <form class="ops-form" (ngSubmit)="revokeCertificate()">
+                <div class="field">
+                  <label>Révocation du certificat {{ shortId(certificateTarget()) }}</label>
+                  <span class="hint">
+                    Opération L2 idempotente : le certificat est refusé dès la révocation, à la requête
+                    suivante sur le connecteur mTLS.
+                  </span>
+                </div>
+                <div class="field">
+                  <label for="cert-reason">Motif *</label>
+                  <input
+                    id="cert-reason"
+                    name="certificateRevokeReason"
+                    maxlength="500"
+                    required
+                    [ngModel]="certificateRevoke().reason"
+                    (ngModelChange)="patchCertificateRevoke('reason', $event)"
+                  />
+                </div>
+                <div class="field">
+                  <label for="cert-stepup">Code TOTP *</label>
+                  <input
+                    id="cert-stepup"
+                    name="certificateRevokeStepUp"
+                    inputmode="numeric"
+                    maxlength="6"
+                    autocomplete="one-time-code"
+                    required
+                    [ngModel]="certificateRevoke().stepUp"
+                    (ngModelChange)="patchCertificateRevoke('stepUp', $event)"
+                  />
+                </div>
+                <div class="form-actions">
+                  <button class="btn danger" type="submit" [disabled]="busy()">Confirmer la révocation</button>
+                  <button class="btn ghost" type="button" (click)="certificateTarget.set(null)">Annuler</button>
+                </div>
+              </form>
+            }
+          </div>
         }
 
         @if (diagnostics(); as diag) {
@@ -980,10 +1106,16 @@ export class InstancesPage {
   readonly installationRevoke = signal<SecureForm>({ ...EMPTY_SECURE });
   readonly installationRotateTarget = signal<string | null>(null);
   readonly installationRotate = signal<RotateKeyForm>({ ...EMPTY_ROTATE_KEY });
+  readonly certificates = signal<AgentCertificateView[]>([]);
+  readonly certificatesInstallation = signal<string | null>(null);
+  readonly certificatesLoading = signal(false);
+  readonly certificateTarget = signal<string | null>(null);
+  readonly certificateRevoke = signal<SecureForm>({ ...EMPTY_SECURE });
   readonly statusAction = signal<'DISABLE' | 'ENABLE' | null>(null);
   readonly statusForm = signal<SecureForm>({ ...EMPTY_SECURE });
   private installationKey = '';
   private installationRotateKeyValue = '';
+  private certificateKey = '';
 
   readonly scopeLabel = computed(() => this.editions.label(this.editions.selected() || null));
   readonly selectedCustomerTenants = computed(
@@ -1424,6 +1556,70 @@ export class InstancesPage {
     this.installationRotateTarget.set(id);
     this.installationRotate.set({ ...EMPTY_ROTATE_KEY });
     this.installationRotateKeyValue = newIdempotencyKey();
+  }
+
+  loadCertificates(installationId: string): void {
+    this.certificatesInstallation.set(installationId);
+    this.certificatesLoading.set(true);
+    this.api.agentCertificates(installationId).subscribe({
+      next: (rows) => {
+        this.certificates.set(rows);
+        this.certificatesLoading.set(false);
+      },
+      error: (err) => {
+        this.certificatesLoading.set(false);
+        this.certificates.set([]);
+        this.fail(err);
+      },
+    });
+  }
+
+  closeCertificates(): void {
+    this.certificatesInstallation.set(null);
+    this.certificates.set([]);
+    this.certificateTarget.set(null);
+    this.certificateKey = '';
+  }
+
+  pickCertificate(id: string): void {
+    this.certificateTarget.set(id);
+    this.certificateRevoke.set({ ...EMPTY_SECURE });
+    this.certificateKey = newIdempotencyKey();
+  }
+
+  patchCertificateRevoke(field: keyof SecureForm, value: string): void {
+    this.certificateRevoke.update((f) => ({ ...f, [field]: value }));
+  }
+
+  revokeCertificate(): void {
+    const installationId = this.certificatesInstallation();
+    const certificateId = this.certificateTarget();
+    const f = this.certificateRevoke();
+    if (!installationId || !certificateId || this.busy()) {
+      return;
+    }
+    if (f.reason.trim().length < 8 || !/^\d{6}$/.test(f.stepUp.trim())) {
+      this.error.set('Renseignez un motif (8 caractères min.) et le code TOTP à 6 chiffres.');
+      return;
+    }
+    this.busy.set(true);
+    this.error.set('');
+    this.info.set('');
+    this.api
+      .revokeAgentCertificate(installationId, certificateId, f.reason.trim(), f.stepUp.trim(), this.certificateKey)
+      .subscribe({
+        next: () => {
+          this.busy.set(false);
+          this.certificateTarget.set(null);
+          this.certificateKey = '';
+          this.info.set('Certificat mTLS révoqué : les requêtes agent sont refusées immédiatement.');
+          this.loadCertificates(installationId);
+        },
+        error: (err) => {
+          this.busy.set(false);
+          this.fail(err);
+        },
+      });
   }
 
   rotateInstallationKey(): void {

@@ -10,7 +10,9 @@ Procédures d'exploitation établies au lot L10 (Gate 6, [CC-ADR-016](../adr/CC-
 | [`KEY-ROTATION.md`](KEY-ROTATION.md) | rotation de la clé maîtresse de signature et des autres clés |
 | [`AUDIT-ANCHORING.md`](AUDIT-ANCHORING.md) | ancrage signé du journal d'audit et vérification hors ligne |
 | [`SECRET-VAULT.md`](SECRET-VAULT.md) | coffre de secrets à références opaques, statut et rotation en ligne |
-| [`EXTERNAL-SUPERVISION.md`](EXTERNAL-SUPERVISION.md) | sonde de santé externe, timer systemd, alertes `DOWN`/`STALE`/`MISSING` et chien de garde || [`RUNTIME-CLIENT.md`](RUNTIME-CLIENT.md) | enrôlement outillé, protection OS/TPM de la clé d'installation, tirage du bundle signé, diagnostic des refus et codes stables |
+| [`EXTERNAL-SUPERVISION.md`](EXTERNAL-SUPERVISION.md) | sonde de santé externe, timer systemd, alertes `DOWN`/`STALE`/`MISSING` et chien de garde |
+| [`RUNTIME-CLIENT.md`](RUNTIME-CLIENT.md) | enrôlement outillé, protection OS/TPM de la clé d'installation, tirage du bundle signé, diagnostic des refus et codes stables |
+| [`AGENT-MTLS.md`](AGENT-MTLS.md) | CA fichier, connecteur mTLS agents, émission/rotation de certificat, révocation immédiate et diagnostic des refus |
 
 
 Conventions communes :
