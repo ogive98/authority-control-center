@@ -1,6 +1,7 @@
 #!/usr/bin/env node
-// Client runtime de référence L25 (CC-ADR-035) : enrôlement avec clé protégée
-// par le coffre OS/TPM, état et cache atomiques, tirage du bundle et statut hors ligne.
+// Client runtime de référence L25 (CC-ADR-035) et L28 (CC-ADR-038) : enrôlement avec
+// clé protégée par le coffre OS/TPM, état et cache atomiques, tirage du bundle,
+// statut hors ligne, consommation des commandes allowlistées signées et télémétrie.
 // Aucun secret n'est écrit en clair ni affiché : le jeton vient de l'environnement
 // ou d'un fichier, la clé privée reste dans le coffre OS.
 import { createPrivateKey, createPublicKey } from 'node:crypto';
@@ -8,13 +9,17 @@ import { existsSync, readFileSync } from 'node:fs';
 import { hostname as osHostname } from 'node:os';
 import { join, resolve } from 'node:path';
 import {
+  PURGE_CODES,
   RuntimeBootstrapClient,
   evaluateCache,
   fingerprint,
   generateInstallationKeys,
+  instantNanos,
+  nowNanos,
   publicKeyBase64,
   readCache,
   sha256Hex,
+  verifyEnvelope,
 } from '../gate6/runtime-client.mjs';
 import { ensurePrivateDir, writeJsonAtomic } from './atomic-store.mjs';
 import {
@@ -29,8 +34,14 @@ import {
 const STATE_VERSION = 1;
 const STATE_FILE = 'client-state.json';
 const CACHE_FILE = 'runtime-cache.json';
+const LEDGER_FILE = 'commands-ledger.json';
+const LEDGER_VERSION = 1;
 const DEFAULT_APP_VERSION = '0.1.0';
 const ENROLL_PATH = '/control/v1/installations/enroll';
+const COMMANDS_PATH = '/control/v1/installations/current/commands';
+const TELEMETRY_PATH = '/control/v1/installations/telemetry';
+const ALLOWED_COMMAND_TYPES = new Set(['HEALTH_CHECK', 'SYNC_NOW', 'COLLECT_TELEMETRY']);
+const SYNC_SCOPES = new Set(['ALL', 'LICENSE', 'ENTITLEMENTS']);
 
 class CliError extends Error {
   constructor(code, message, exit = 2) {
@@ -42,13 +53,15 @@ class CliError extends Error {
 }
 
 function usage() {
-  return `Client runtime de référence AUTHORITY (L25)
+  return `Client runtime de référence AUTHORITY (L25, L28)
 
 Usage :
   cc-runtime-client.mjs enroll --base-url <url> --state-dir <dir> [options]
   cc-runtime-client.mjs pull --state-dir <dir> [--json]
   cc-runtime-client.mjs status --state-dir <dir> [--json] [--require-usable]
   cc-runtime-client.mjs fingerprint --state-dir <dir> [--json]
+  cc-runtime-client.mjs commands --state-dir <dir> [--json]
+  cc-runtime-client.mjs telemetry --state-dir <dir> [--json]
 
 Options enroll :
   --base-url <url>          URL du Control Center (ex. https://control.example)
@@ -60,6 +73,11 @@ Options enroll :
   --hostname <value>        Nom d'hôte déclaré (défaut : hôte local)
   --machine-fingerprint <value>  Empreinte machine explicite (tests)
   --json                    Sortie JSON sans secret
+
+commands : tire les commandes allowlistées signées, vérifie signature, liaison,
+expiration et type, exécute localement sans shell, mémorise le résultat dans
+commands-ledger.json puis le transmet de façon idempotente.
+telemetry : envoie un instantané de télémétrie fermé (santé, version, métriques).
 
 Le jeton n'est jamais affiché. Le client échoue fermé si aucun coffre OS/TPM
 n'est disponible : aucun repli vers une clé en clair.
@@ -124,6 +142,7 @@ function statePaths(stateDir) {
     directory,
     statePath: join(directory, STATE_FILE),
     cachePath: join(directory, CACHE_FILE),
+    ledgerPath: join(directory, LEDGER_FILE),
   };
 }
 
@@ -230,15 +249,16 @@ async function enroll(options) {
       ? options.hostname.trim()
       : osHostname();
     const platform = `${process.platform}-${process.arch}`;
+    const appVersion = typeof options['app-version'] === 'string' && options['app-version'].trim() !== ''
+      ? options['app-version'].trim()
+      : DEFAULT_APP_VERSION;
     const response = await postEnrollment(baseUrl, {
       token,
       machineFingerprint: typeof options['machine-fingerprint'] === 'string' && options['machine-fingerprint'].trim() !== ''
         ? options['machine-fingerprint'].trim()
         : machineFingerprint({ hostname, platform, arch: process.arch }),
       publicKey,
-      appVersion: typeof options['app-version'] === 'string' && options['app-version'].trim() !== ''
-        ? options['app-version'].trim()
-        : DEFAULT_APP_VERSION,
+      appVersion,
       platform,
       hostname,
     });
@@ -261,6 +281,7 @@ async function enroll(options) {
       edition: response.body.edition,
       environment: response.body.environment,
       publicKey,
+      appVersion,
       keyFingerprint: fingerprint(publicKey),
       keyProtection: descriptor,
       expected: {
@@ -290,9 +311,7 @@ async function enroll(options) {
   }
 }
 
-async function pull(options) {
-  const stateDir = requireOption(options, 'state-dir');
-  const { state, paths } = loadState(stateDir);
+function openAgent(state, paths) {
   let privatePem;
   try {
     privatePem = unprotectPrivateKey(state.keyProtection, { stateDir: paths.directory });
@@ -304,13 +323,19 @@ async function pull(options) {
   }
   const privateKey = createPrivateKey(privatePem);
   const keys = { privateKey, publicKey: createPublicKey(privateKey) };
-  const client = new RuntimeBootstrapClient({
+  return new RuntimeBootstrapClient({
     baseUrl: state.baseUrl,
     installationId: state.installationId,
     keys,
     cachePath: state.cachePath,
     expected: state.expected,
   });
+}
+
+async function pull(options) {
+  const stateDir = requireOption(options, 'state-dir');
+  const { state, paths } = loadState(stateDir);
+  const client = openAgent(state, paths);
   const result = await client.refresh();
   if (!result.ok) {
     return {
@@ -375,6 +400,345 @@ function showFingerprint(options) {
   };
 }
 
+function loadLedger(paths) {
+  if (!existsSync(paths.ledgerPath)) {
+    return { v: LEDGER_VERSION, entries: {} };
+  }
+  let ledger;
+  try {
+    ledger = JSON.parse(readFileSync(paths.ledgerPath, 'utf8'));
+  } catch {
+    throw new CliError('LEDGER_INVALID', 'Registre des commandes illisible.');
+  }
+  if (!ledger || ledger.v !== LEDGER_VERSION || !ledger.entries
+    || typeof ledger.entries !== 'object' || Array.isArray(ledger.entries)) {
+    throw new CliError('LEDGER_INVALID', 'Registre des commandes incompatible.');
+  }
+  return ledger;
+}
+
+function saveLedger(paths, ledger) {
+  writeJsonAtomic(paths.ledgerPath, ledger);
+}
+
+async function safeCall(promise) {
+  try {
+    return { ok: true, response: await promise };
+  } catch (error) {
+    return { ok: false, reason: 'NETWORK_ERROR', detail: error?.message ?? 'network error' };
+  }
+}
+
+function handleRejected(name, client, response) {
+  if (response.status === 403) {
+    const reason = typeof response.body?.code === 'string' ? response.body.code : 'FORBIDDEN';
+    const purged = PURGE_CODES.has(reason);
+    if (purged) {
+      client.purgeCache();
+    }
+    return {
+      exit: 3,
+      output: { ok: false, reason, status: 403, purged },
+      text: `${name}_REFUSED code=${reason} status=403 purged=${purged}`,
+    };
+  }
+  const reason = `HTTP_${response.status}`;
+  return {
+    exit: 3,
+    output: { ok: false, reason, status: response.status, purged: false },
+    text: `${name}_REFUSED code=${reason} status=${response.status} purged=false`,
+  };
+}
+
+function verifyDeliveredCommand(delivered, { trustedKeys, state, now }) {
+  const envelope = delivered?.document;
+  if (!envelope || typeof envelope !== 'object' || envelope.v !== 1 || envelope.alg !== 'ed25519'
+    || typeof envelope.keyId !== 'string' || typeof envelope.signature !== 'string'
+    || !envelope.payload || typeof envelope.payload !== 'object') {
+    return { ok: false, code: 'COMMAND_FORMAT_INVALID' };
+  }
+  const anchor = trustedKeys.find((entry) => entry.keyId === envelope.keyId);
+  if (!anchor) {
+    return { ok: false, code: 'COMMAND_KEY_UNKNOWN' };
+  }
+  if (!verifyEnvelope(envelope, anchor.publicKey)) {
+    return { ok: false, code: 'COMMAND_SIGNATURE_INVALID' };
+  }
+  const payload = envelope.payload;
+  if (typeof payload.commandId !== 'string'
+    || !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(payload.commandId)
+    || payload.commandId !== delivered.commandId
+    || payload.agentId !== state.installationId
+    || payload.targetInstanceId !== state.expected.instanceId
+    || payload.commandType !== delivered.commandType
+    || payload.schemaVersion !== 1
+    || typeof payload.idempotencyKey !== 'string' || payload.idempotencyKey.trim() === ''
+    || (payload.parameters !== undefined && payload.parameters !== null
+      && (typeof payload.parameters !== 'object' || Array.isArray(payload.parameters)))) {
+    return { ok: false, code: 'COMMAND_BINDING_MISMATCH' };
+  }
+  if (!ALLOWED_COMMAND_TYPES.has(payload.commandType)) {
+    return { ok: false, code: 'COMMAND_UNKNOWN_TYPE' };
+  }
+  const expiresAt = instantNanos(payload.expiresAt);
+  if (expiresAt === null) {
+    return { ok: false, code: 'COMMAND_FORMAT_INVALID' };
+  }
+  if (now >= expiresAt) {
+    return { ok: false, code: 'COMMAND_EXPIRED' };
+  }
+  return { ok: true, payload };
+}
+
+function collectTelemetry(state, nowMs = Date.now()) {
+  const cache = readCache(state.cachePath);
+  const rights = evaluateCache(cache, { expected: state.expected, now: BigInt(nowMs) * 1_000_000n });
+  const usable = Boolean(rights.usable);
+  const payload = {
+    appVersion: String(state.appVersion ?? DEFAULT_APP_VERSION).slice(0, 64),
+    health: usable ? 'OK' : 'DEGRADED',
+    collectedAt: new Date(nowMs).toISOString(),
+    components: [{ name: 'runtime', status: usable ? 'UP' : 'DEGRADED' }],
+    metrics: {
+      cache_present: cache ? 1 : 0,
+      rights_usable: usable ? 1 : 0,
+    },
+  };
+  return {
+    payload,
+    summary: {
+      health: payload.health,
+      usable,
+      cachePresent: Boolean(cache),
+      rights: rights.ok ? rights.licenseState : rights.reason,
+    },
+  };
+}
+
+async function executeCommand(payload, { client, state }) {
+  const parameters = payload.parameters && typeof payload.parameters === 'object' ? payload.parameters : {};
+  if (payload.commandType === 'HEALTH_CHECK') {
+    const { summary } = collectTelemetry(state);
+    return {
+      status: 'SUCCEEDED',
+      summary: summary.usable ? 'Runtime healthy' : `Runtime degraded: ${summary.rights}`.slice(0, 500),
+      data: {
+        cache_present: summary.cachePresent,
+        usable: summary.usable,
+        rights: String(summary.rights).slice(0, 200),
+        key_protection: state.keyProtection.provider,
+      },
+    };
+  }
+  if (payload.commandType === 'SYNC_NOW') {
+    const scope = typeof parameters.scope === 'string' ? parameters.scope : 'ALL';
+    if (!SYNC_SCOPES.has(scope)) {
+      return {
+        status: 'FAILED',
+        summary: `Unsupported sync scope: ${String(scope).slice(0, 64)}`,
+      };
+    }
+    const refreshed = await client.refresh();
+    if (!refreshed.ok) {
+      return {
+        status: 'FAILED',
+        summary: `Sync refused: ${refreshed.reason}`.slice(0, 500),
+        data: { scope },
+      };
+    }
+    const rights = client.evaluateOffline();
+    return {
+      status: 'SUCCEEDED',
+      summary: `Sync completed (scope=${scope})`,
+      data: {
+        scope,
+        license: refreshed.license?.state ?? 'NONE',
+        entitlement: refreshed.entitlement?.state ?? 'NONE',
+        usable: Boolean(rights.usable),
+      },
+    };
+  }
+  if (payload.commandType === 'COLLECT_TELEMETRY') {
+    const { payload: telemetryBody, summary } = collectTelemetry(state);
+    const posted = await safeCall(client.signedPost(TELEMETRY_PATH, telemetryBody));
+    const sent = posted.ok && posted.response.status === 200;
+    return {
+      status: sent ? 'SUCCEEDED' : 'FAILED',
+      summary: sent
+        ? 'Telemetry collected'
+        : `Telemetry refused${posted.ok ? `: HTTP ${posted.response.status}` : ': NETWORK_ERROR'}`,
+      data: {
+        health: summary.health,
+        sent,
+        cache_present: summary.cachePresent,
+      },
+    };
+  }
+  return { status: 'FAILED', summary: 'Unsupported command type' };
+}
+
+async function commands(options) {
+  const stateDir = requireOption(options, 'state-dir');
+  const { state, paths } = loadState(stateDir);
+  const client = openAgent(state, paths);
+  const pulled = await safeCall(client.signedGet(COMMANDS_PATH));
+  if (!pulled.ok) {
+    return {
+      exit: 3,
+      output: { ok: false, reason: 'NETWORK_ERROR' },
+      text: 'COMMANDS_REFUSED code=NETWORK_ERROR',
+    };
+  }
+  const response = pulled.response;
+  if (response.status !== 200) {
+    return handleRejected('COMMANDS', client, response);
+  }
+  const list = Array.isArray(response.body?.commands) ? response.body.commands : [];
+  const trustedKeys = await client.fetchKeyHistory();
+  if (!trustedKeys) {
+    return {
+      exit: 3,
+      output: { ok: false, reason: 'KEY_HISTORY_UNAVAILABLE' },
+      text: 'COMMANDS_REFUSED code=KEY_HISTORY_UNAVAILABLE',
+    };
+  }
+  const ledger = loadLedger(paths);
+  const results = [];
+  const skipped = [];
+  let reported = 0;
+  for (const delivered of list) {
+    const deliveredId = typeof delivered?.commandId === 'string' ? delivered.commandId : 'unknown';
+    const verified = verifyDeliveredCommand(delivered, { trustedKeys, state, now: nowNanos() });
+    if (!verified.ok) {
+      skipped.push({ commandId: deliveredId, code: verified.code });
+      continue;
+    }
+    const payload = verified.payload;
+    let entry = ledger.entries[payload.commandId];
+    if (entry && entry.idempotencyKey !== payload.idempotencyKey) {
+      skipped.push({ commandId: payload.commandId, code: 'COMMAND_IDEMPOTENCY_MISMATCH' });
+      continue;
+    }
+    if (entry && entry.reportedAt) {
+      skipped.push({ commandId: payload.commandId, code: 'COMMAND_ALREADY_REPORTED' });
+      continue;
+    }
+    if (!entry) {
+      let result;
+      try {
+        result = await executeCommand(payload, { client, state });
+      } catch (error) {
+        result = {
+          status: 'FAILED',
+          summary: `Execution error: ${error?.message ?? 'unknown'}`.slice(0, 500),
+        };
+      }
+      entry = {
+        idempotencyKey: payload.idempotencyKey,
+        executedAt: new Date().toISOString(),
+        result,
+        reportedAt: null,
+        outcome: 'PENDING',
+      };
+      ledger.entries[payload.commandId] = entry;
+      saveLedger(paths, ledger);
+    }
+    const submitted = await safeCall(
+      client.signedPost(`${COMMANDS_PATH}/${payload.commandId}/result`, entry.result),
+    );
+    if (!submitted.ok) {
+      results.push({
+        commandId: payload.commandId,
+        commandType: payload.commandType,
+        status: entry.result.status,
+        reported: false,
+        replayed: false,
+        code: 'RESULT_NOT_REPORTED',
+      });
+      continue;
+    }
+    const submitResponse = submitted.response;
+    const nowIso = new Date().toISOString();
+    if (submitResponse.status === 200) {
+      const replayed = Boolean(submitResponse.body?.replayed);
+      entry.reportedAt = nowIso;
+      entry.outcome = replayed ? 'REPLAYED' : 'REPORTED';
+      reported += 1;
+      results.push({
+        commandId: payload.commandId,
+        commandType: payload.commandType,
+        status: entry.result.status,
+        reported: true,
+        replayed,
+        code: null,
+      });
+    } else {
+      const code = typeof submitResponse.body?.code === 'string'
+        ? submitResponse.body.code
+        : `HTTP_${submitResponse.status}`;
+      if (submitResponse.status === 409 && (code === 'CC.COMMAND_EXPIRED' || code === 'CC.CONFLICT')) {
+        entry.reportedAt = nowIso;
+        entry.outcome = code;
+      } else {
+        entry.outcome = 'RESULT_REJECTED';
+      }
+      results.push({
+        commandId: payload.commandId,
+        commandType: payload.commandType,
+        status: entry.result.status,
+        reported: false,
+        replayed: false,
+        code,
+      });
+    }
+    saveLedger(paths, ledger);
+  }
+  saveLedger(paths, ledger);
+  return {
+    exit: 0,
+    output: {
+      ok: true,
+      installationId: state.installationId,
+      pulled: list.length,
+      reported,
+      skipped,
+      results,
+    },
+    text: `COMMANDS_PROCESSED installation=${state.installationId} pulled=${list.length} reported=${reported} skipped=${skipped.length}`,
+  };
+}
+
+async function telemetry(options) {
+  const stateDir = requireOption(options, 'state-dir');
+  const { state, paths } = loadState(stateDir);
+  const client = openAgent(state, paths);
+  const snapshot = collectTelemetry(state);
+  const posted = await safeCall(client.signedPost(TELEMETRY_PATH, snapshot.payload));
+  if (!posted.ok) {
+    return {
+      exit: 3,
+      output: { ok: false, reason: 'NETWORK_ERROR' },
+      text: 'TELEMETRY_REFUSED code=NETWORK_ERROR',
+    };
+  }
+  const response = posted.response;
+  if (response.status !== 200) {
+    return handleRejected('TELEMETRY', client, response);
+  }
+  return {
+    exit: 0,
+    output: {
+      ok: true,
+      installationId: state.installationId,
+      health: snapshot.summary.health,
+      usable: snapshot.summary.usable,
+      cachePresent: snapshot.summary.cachePresent,
+      collectedAt: snapshot.payload.collectedAt,
+    },
+    text: `TELEMETRY_SENT installation=${state.installationId} health=${snapshot.summary.health}`,
+  };
+}
+
 function print(result, json) {
   if (json) {
     process.stdout.write(`${JSON.stringify(result.output)}\n`);
@@ -404,6 +768,10 @@ async function main() {
     result = status(options);
   } else if (command === 'fingerprint') {
     result = showFingerprint(options);
+  } else if (command === 'commands') {
+    result = await commands(options);
+  } else if (command === 'telemetry') {
+    result = await telemetry(options);
   } else {
     throw new CliError('CLI_USAGE', `Commande inconnue : ${command}`);
   }

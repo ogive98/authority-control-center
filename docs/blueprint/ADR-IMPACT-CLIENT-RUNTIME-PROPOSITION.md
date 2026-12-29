@@ -52,6 +52,14 @@
 - Si le legacy ne peut pas utiliser un coffre natif, il doit rester en dehors du démarrage automatique plutôt que dégrader la protection.
 - Toute compatibilité de format ou de message doit être décidée dans un ADR legacy séparé, avec ses propres preuves.
 
+### 2.6 Consommation des commandes allowlistées signées et télémétrie (proposée par L28, CC-ADR-038)
+
+- Tirer périodiquement les commandes signées via `GET /control/v1/installations/current/commands` (requête signée par la clé d'installation protégée) et vérifier avant toute action : enveloppe `{v, alg, keyId, payload, signature}`, clé connue via `/control/v1/keys/history`, signature Ed25519 sur JSON canonique, liaison à l'installation et à l'instance (`commandId`, `agentId`, `targetInstanceId`, `commandType`, `schemaVersion`, clé d'idempotence), allowlist `HEALTH_CHECK|SYNC_NOW|COLLECT_TELEMETRY`, expiration. Toute commande non conforme doit être ignorée sans exécution ni rapport.
+- N'exécuter que les trois actions allowlistées, **sans shell, sans script ni téléchargement de code** : évaluation locale de santé, rafraîchissement signé du bundle, envoi d'un instantané de télémétrie fermé (`appVersion`, `health`, `collectedAt`, `components`, `metrics`). Le résultat est borné (résumé ≤ 500 caractères, données bornées) et posté sur `POST /control/v1/installations/current/commands/{id}/result`.
+- Tenir un registre local atomique et sans secret (`commands-ledger.json`) : résultat par `commandId`, clé d'idempotence, horodatage de rapport ; ne jamais réexécuter une commande déjà exécutée, rejouer le résultat mémorisé en cas d'accusé perdu (`replayed=true`).
+- Envoyer la télémétrie sur `POST /control/v1/installations/telemetry` avec une version applicative réelle de l'édition, en distinguant `OK` et `DEGRADED` ; purger le cache sur révocation et refuser toute commande/télémétrie ensuite.
+- Émettre les codes stables (`COMMAND_FORMAT_INVALID`, `COMMAND_KEY_UNKNOWN`, `COMMAND_SIGNATURE_INVALID`, `COMMAND_BINDING_MISMATCH`, `COMMAND_UNKNOWN_TYPE`, `COMMAND_EXPIRED`, `COMMANDS_REFUSED`, `TELEMETRY_REFUSED`) dans le journal local sans secret.
+
 ## 3. Contrats et tests attendus côté éditions
 
 | Contrat / changement | Nature | Test attendu |
@@ -63,6 +71,8 @@
 | Purge sur révocation | client | cache supprimé, `NO_CACHE` ensuite |
 | Ordre de démarrage | intégration | aucune capacité métier avant bundle et droits valides |
 | Rotation de clé | opérateur + client | ancienne clé `403 CC.SIGNATURE_INVALID`, nouvelle clé acceptée |
+| Consommation des commandes allowlistées signées | client | refus avant exécution sur clé inconnue, signature altérée, liaison rompue, type hors allowlist, expiration ; exécution locale sans shell ; registre idempotent ; aucun `POST` pour une commande forgée |
+| Télémétrie fermée et vue opérateur | client + serveur | instantané borné (`appVersion`, `health`, `components`, `metrics`), audit `TELEMETRY_RECEIVED`, fraîcheur opérateur |
 
 ## 4. Questions pour les propriétaires des socles
 
@@ -74,4 +84,4 @@
 
 ## 5. Ce qui est explicitement non appliqué ici
 
-Aucun fichier de `authority-pro` ou du legacy n'est modifié ; aucune migration ; aucun endpoint ; aucun écran ; aucun ADR dans ces dépôts. Ce document est une entrée de discussion pour leurs propriétaires, alignée sur le client de référence et la politique L25 du Control Center.
+Aucun fichier de `authority-pro` ou du legacy n'est modifié ; aucune migration ; aucun endpoint ; aucun écran ; aucun ADR dans ces dépôts. Ce document est une entrée de discussion pour leurs propriétaires, alignée sur le client de référence et les politiques L25 (CC-ADR-035) et L28 (CC-ADR-038 — consommation des commandes allowlistées signées et télémétrie) du Control Center.

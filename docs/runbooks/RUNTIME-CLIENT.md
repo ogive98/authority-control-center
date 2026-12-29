@@ -1,8 +1,8 @@
 # RUNBOOK — Client runtime, enrôlement et protection de clé
 
-- **Objet** : enrôler un poste avec le client runtime de référence, protéger la clé d'installation dans le coffre OS/TPM, tirer le bundle signé et diagnostiquer les refus.
-- **Outils** : `tools/runtime-client/cc-runtime-client.mjs`, `tools/runtime-client/key-store.mjs`, `tools/runtime-client/atomic-store.mjs`, bibliothèque `tools/gate6/runtime-client.mjs` (CC-ADR-035, preuve `tools/gate6/runtime-client-protection-e2e.mjs`).
-- **Référence** : politique `GET /control/v1/operator/runtime-client/policy`, ADR d'impact [`../blueprint/ADR-IMPACT-CLIENT-RUNTIME-PROPOSITION.md`](../blueprint/ADR-IMPACT-CLIENT-RUNTIME-PROPOSITION.md).
+- **Objet** : enrôler un poste avec le client runtime de référence, protéger la clé d'installation dans le coffre OS/TPM, tirer le bundle signé, consommer les commandes allowlistées signées, envoyer la télémétrie et diagnostiquer les refus.
+- **Outils** : `tools/runtime-client/cc-runtime-client.mjs`, `tools/runtime-client/key-store.mjs`, `tools/runtime-client/atomic-store.mjs`, bibliothèque `tools/gate6/runtime-client.mjs` (CC-ADR-035 et CC-ADR-038, preuves `tools/gate6/runtime-client-protection-e2e.mjs` et `tools/gate6/runtime-client-commands-e2e.mjs`).
+- **Référence** : politique `GET /control/v1/operator/runtime-client/policy`, commandes allowlistées CC-ADR-012, ADR d'impact [`../blueprint/ADR-IMPACT-CLIENT-RUNTIME-PROPOSITION.md`](../blueprint/ADR-IMPACT-CLIENT-RUNTIME-PROPOSITION.md).
 
 ## 1. Prérequis et principe
 
@@ -60,7 +60,46 @@ node tools/runtime-client/cc-runtime-client.mjs fingerprint --state-dir "$HOME/.
 
 Codes de sortie : `0` succès ; `2` usage ou configuration ; `3` refus runtime, coffre indisponible ou droits absents ; `1` erreur inattendue.
 
-## 4. Diagnostic
+## 4. Commandes allowlistées signées
+
+```bash
+node tools/runtime-client/cc-runtime-client.mjs commands --state-dir "$HOME/.authority-runtime"
+node tools/runtime-client/cc-runtime-client.mjs commands --state-dir "$HOME/.authority-runtime" --json
+```
+
+- Tirage signé de `GET /control/v1/installations/current/commands` puis ancres `GET /control/v1/keys/history`.
+- Chaque commande livrée est vérifiée avant toute action : enveloppe `{v, alg, keyId, payload, signature}`, clé connue, signature Ed25519 sur le JSON canonique, liaison à l'installation et à l'instance (`commandId`, `agentId`, `targetInstanceId`, `commandType`, `schemaVersion=1`, clé d'idempotence), allowlist, expiration. Une commande refusée est ignorée (`skipped`) sans exécution ni rapport.
+- Types allowlistés uniquement : `HEALTH_CHECK` (évaluation locale du cache), `SYNC_NOW` (tirage signé du bundle, `scope` `ALL|LICENSE|ENTITLEMENTS`), `COLLECT_TELEMETRY` (envoi de l'instantané de télémétrie). **Aucun shell, aucun script, aucune action arbitraire.**
+- Registre local `commands-ledger.json` (répertoire d'état, `0600`, écriture atomique) : résultat mémorisé par `commandId`, `idempotencyKey`, `reportedAt`, `outcome` (`PENDING`, `REPORTED`, `REPLAYED`, `CC.COMMAND_EXPIRED`, `CC.CONFLICT`, `RESULT_REJECTED`). Il ne contient jamais le jeton ni de clé privée.
+- Redélivrance : une commande déjà rapportée est ignorée sans `POST` (`COMMAND_ALREADY_REPORTED`) ; si l'accusé s'est perdu (`reportedAt` nul), le résultat mémorisé est rejoué sans réexécuter la commande et le serveur répond `replayed=true` (`outcome=REPLAYED`).
+- Sortie texte : `COMMANDS_PROCESSED installation=<id> pulled=<n> reported=<n> skipped=<n>` ; JSON : `{ok, installationId, pulled, reported, skipped[], results[]}`.
+
+Codes de refus vérifiés avant exécution :
+
+| Code | Signification | Action |
+|---|---|---|
+| `COMMAND_FORMAT_INVALID` | enveloppe ou horodatage d'expiration invalide | signaler l'opérateur ; ne pas exécuter |
+| `COMMAND_KEY_UNKNOWN` | `keyId` absent de `/keys/history` | vérifier la rotation de clé ; ne pas exécuter |
+| `COMMAND_SIGNATURE_INVALID` | signature Ed25519 invalide | incident ; ne pas exécuter |
+| `COMMAND_BINDING_MISMATCH` | commande non liée à cette installation/instance | ne pas exécuter ; vérifier la source |
+| `COMMAND_UNKNOWN_TYPE` | type hors allowlist (ex. `EXEC_SHELL`) | refuser ; aucun script n'est exécuté |
+| `COMMAND_EXPIRED` | `expiresAt` atteint avant consommation | ignorer ; l'opérateur réémet une commande |
+
+Refus globaux : `COMMANDS_REFUSED code=NETWORK_ERROR` (réseau), `COMMANDS_REFUSED code=<code> status=403 purged=<bool>` sur révocation ou instance/client inactif (le cache est purgé pour `CC.INSTALLATION_REVOKED`, `CC.INSTALLATION_UNKNOWN`, `CC.INSTANCE_INACTIVE`, `CC.CUSTOMER_INACTIVE`), `COMMANDS_REFUSED code=HTTP_<statut>`, `COMMANDS_REFUSED code=KEY_HISTORY_UNAVAILABLE`.
+
+## 5. Télémétrie
+
+```bash
+node tools/runtime-client/cc-runtime-client.mjs telemetry --state-dir "$HOME/.authority-runtime"
+node tools/runtime-client/cc-runtime-client.mjs telemetry --state-dir "$HOME/.authority-runtime" --json
+```
+
+- Envoi signé `POST /control/v1/installations/telemetry` d'un instantané fermé : `appVersion` (déclarée à l'enrôlement via `--app-version`, défaut `0.1.0`), `health` (`OK` si des droits sont utilisables, `DEGRADED` sinon), `collectedAt`, `components [{name:"runtime", status}]`, `metrics {cache_present, rights_usable}`.
+- Sortie : `TELEMETRY_SENT installation=<id> health=<santé>` ou `TELEMETRY_REFUSED code=<raison> status=<statut> purged=<bool>` (même règle de purge sur révocation que `commands`).
+- La commande `COLLECT_TELEMETRY` réutilise le même instantané et la même route ; `HEALTH_CHECK` réutilise la même évaluation locale.
+- Vue opérateur : `GET /control/v1/operator/instances/{instanceId}/telemetry` (dernier instantané, fraîcheur `FRESH|STALE|OFFLINE|NONE`, audit `TELEMETRY_RECEIVED`).
+
+## 6. Diagnostic
 
 | Symptôme | Vérifier | Action |
 |---|---|---|
@@ -74,13 +113,13 @@ Codes de sortie : `0` succès ; `2` usage ou configuration ; `3` refus runtime, 
 | `RUNTIME_STATUS … NO_CACHE` | premier démarrage ou purge | lancer `pull` en ligne ; vérifier le réseau |
 | `BUNDLE_STALE` / cache expiré | horloge, `offlineCacheUntil` | rétablir le réseau et tirer ; ne pas prolonger localement |
 
-## 5. Rotation et révocation
+## 7. Rotation et révocation
 
 - **Rotation** : l'opérateur appelle `POST /control/v1/operator/installations/{id}/rotate-key` avec la nouvelle clé publique. L'édition génère la nouvelle paire dans le coffre et remplace l'ancienne ; l'ancienne clé reçoit immédiatement `403 CC.SIGNATURE_INVALID`.
 - **Révocation** : l'opérateur révoque l'installation. Le prochain `pull` reçoit `CC.INSTALLATION_REVOKED`, purge le cache et `status` renvoie `NO_CACHE`.
 - **Perte de clé** : ré-enrôlement avec un nouveau jeton ; ne jamais restaurer un blob DPAPI d'un autre utilisateur ou d'une autre machine.
 
-## 6. Sécurité et limites
+## 8. Sécurité et limites
 
 - Le client de référence ne transmet jamais la clé privée, le jeton ou un secret de signature au Control Center ; la réponse d'enrôlement est contrôlée pour détecter toute fuite de matériel privé.
 - DPAPI lie le blob à l'utilisateur Windows ; une copie vers un autre profil échoue. La liaison TPM dépend de la politique OS (DPAPI/CNG), elle n'est pas simulée par le client.

@@ -421,17 +421,23 @@ export class RuntimeBootstrapClient {
     }
   }
 
-  async signedGet(path) {
+  async signedRequest(method, path, rawBody = '') {
+    const upper = method.toUpperCase();
     const timestamp = this.clock();
-    const message = `GET\n${path}\n${timestamp}\n${sha256Hex('')}`;
+    const message = `${upper}\n${path}\n${timestamp}\n${sha256Hex(rawBody)}`;
     const signature = sign(null, Buffer.from(message, 'utf8'), this.keys.privateKey).toString('base64');
+    const headers = {
+      'X-Installation-Id': this.installationId,
+      'X-Request-Timestamp': String(timestamp),
+      'X-Request-Signature': signature,
+    };
+    if (upper !== 'GET') {
+      headers['Content-Type'] = 'application/json';
+    }
     const response = await this.fetchImpl(`${this.baseUrl}${path}`, {
-      method: 'GET',
-      headers: {
-        'X-Installation-Id': this.installationId,
-        'X-Request-Timestamp': String(timestamp),
-        'X-Request-Signature': signature,
-      },
+      method: upper,
+      headers,
+      body: upper === 'GET' ? undefined : rawBody,
     });
     const text = await response.text();
     let body;
@@ -441,6 +447,14 @@ export class RuntimeBootstrapClient {
       body = {};
     }
     return { status: response.status, body };
+  }
+
+  async signedGet(path) {
+    return this.signedRequest('GET', path);
+  }
+
+  async signedPost(path, bodyObject) {
+    return this.signedRequest('POST', path, JSON.stringify(bodyObject));
   }
 
   async refresh() {
