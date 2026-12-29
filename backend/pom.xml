@@ -18,6 +18,7 @@
     <maven.compiler.release>21</maven.compiler.release>
     <maven.compiler.proc>none</maven.compiler.proc>
     <archunit.version>1.5.1</archunit.version>
+    <bouncycastle.version>1.87</bouncycastle.version>
   </properties>
   <dependencies>
     <dependency>
@@ -47,7 +48,7 @@
     <dependency>
       <groupId>org.bouncycastle</groupId>
       <artifactId>bcpkix-jdk18on</artifactId>
-      <version>1.81</version>
+      <version>${bouncycastle.version}</version>
     </dependency>
     <dependency>
       <groupId>org.postgresql</groupId>
