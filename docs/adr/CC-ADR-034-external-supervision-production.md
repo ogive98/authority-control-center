@@ -7,7 +7,7 @@
 ## Contexte et choix de périmètre
 
 - La tranche est livrée dans le Control Center (sonde hors processus, unités systemd, backend, console, contrat, preuves Gate 6, runbook), sans modifier `authority-pro` ni le legacy.
-- **Aucune migration** : la chaîne Flyway reste à **V1–V19** au lot L24 (portée à **V1–V20** par le lot L26, CC-ADR-036, table `cc_agent_certificate`). Les relevés de sonde sont des fichiers JSON non secrets `external-probe-<stamp>-<pid>.json` déposés dans `CC_EXTERNAL_STATUS_DIR` (repli `CC_SLO_STATUS_DIR`), lus à la demande par le backend.
+- **Aucune migration** : la chaîne Flyway reste à **V1–V19** au lot L24 (portée à **V1–V20** par le lot L26, CC-ADR-036, table `cc_agent_certificate`, puis à **V1–V21** par le lot L27, CC-ADR-037, tables `cc_billing_credit_note`/`cc_billing_reminder` et colonne `cgv_version`). Les relevés de sonde sont des fichiers JSON non secrets `external-probe-<stamp>-<pid>.json` déposés dans `CC_EXTERNAL_STATUS_DIR` (repli `CC_SLO_STATUS_DIR`), lus à la demande par le backend.
 - **Sonde sur un hôte distinct recommandé** : le script fourni peut s'exécuter sur l'hôte de production via systemd, mais une interruption complète de l'hôte impose de déployer la sonde ailleurs (autre hôte, sonde réseau/promoteur externe) ou de s'appuyer sur un service de chien de garde externe ; le choix de l'hébergement et le réseau restent à la charge du propriétaire.
 
 ## Décisions
@@ -55,7 +55,7 @@
 
 - Un arrêt complet du service ou une panne de la sonde est visible par `DOWN`, `STALE` ou `MISSING` avec alertes SLO et jauges Prometheus, sans dépendre du trafic reçu par le backend.
 - Les URLs complètes, requêtes et jetons de chien de garde ne sont ni journalisés ni persistés ; la sonde s'exécute avec un utilisateur dédié et un durcissement systemd.
-- La chaîne Flyway reste à V1–V19 au lot L24 (V1–V20 depuis L26, CC-ADR-036) ; les suites Gate 6 existantes restent compatibles grâce au mode requis désactivé par défaut.
+- La chaîne Flyway reste à V1–V19 au lot L24 (V1–V20 depuis L26, CC-ADR-036 ; V1–V21 depuis L27, CC-ADR-037) ; les suites Gate 6 existantes restent compatibles grâce au mode requis désactivé par défaut.
 
 ## Preuves (2026-12-28, base jetable `cc-gate6-pg`, port 5441)
 

@@ -7,6 +7,8 @@ import com.authority.cc.billing.domain.BillingPayment;
 import com.authority.cc.billing.domain.BillingPlan;
 import com.authority.cc.billing.domain.BillingSubscription;
 import com.authority.cc.billing.domain.InvoiceStatus;
+import com.authority.cc.billing.domain.MultiCurrencyRules;
+import com.authority.cc.billing.domain.VatRules;
 import com.authority.cc.billing.infrastructure.persistence.BillingStore;
 import com.authority.cc.billing.infrastructure.persistence.BillingStore.CurrencyAmount;
 import com.authority.cc.billing.infrastructure.persistence.BillingStore.InvoiceCounts;
@@ -81,6 +83,7 @@ public class BillingService {
     private final OperationService operations;
     private final AuditService audit;
     private final int defaultDueDays;
+    private final String defaultCgvVersion;
 
     public BillingService(
             BillingStore store,
@@ -89,7 +92,8 @@ public class BillingService {
             StepUpService stepUp,
             OperationService operations,
             AuditService audit,
-            @Value("${cc.billing.default-due-days:30}") int defaultDueDays) {
+            @Value("${cc.billing.default-due-days:30}") int defaultDueDays,
+            @Value("${cc.billing.cgv-version:2026.1}") String defaultCgvVersion) {
         this.store = store;
         this.customers = customers;
         this.editions = editions;
@@ -97,6 +101,11 @@ public class BillingService {
         this.operations = operations;
         this.audit = audit;
         this.defaultDueDays = defaultDueDays;
+        String normalizedCgv = VatRules.normalizeCgvVersion(defaultCgvVersion);
+        if (!VatRules.isValidCgvVersion(normalizedCgv)) {
+            throw new IllegalStateException("cc.billing.cgv-version is invalid");
+        }
+        this.defaultCgvVersion = normalizedCgv;
     }
 
     // ---- Synthèse ----
@@ -672,6 +681,7 @@ public class BillingService {
             OperatorPrincipal principal,
             UUID id,
             LocalDate dueDate,
+            String rawCgvVersion,
             String rawReason,
             String stepUpCode,
             String idempotencyKey) {
@@ -694,7 +704,8 @@ public class BillingService {
         if (due.isBefore(today)) {
             throw invalid("dueDate must not be in the past");
         }
-        if (store.markInvoiceIssued(id, now, due) != 1) {
+        String cgvVersion = resolveCgvVersion(rawCgvVersion);
+        if (store.markInvoiceIssued(id, now, due, cgvVersion) != 1) {
             throw new ApiException(HttpStatus.CONFLICT, "CC.CONFLICT", "Invoice cannot be issued from status " + row.invoice().status());
         }
         InvoiceView view = invoice(id);
@@ -716,7 +727,8 @@ public class BillingService {
                 Map.of(
                         "operationId", operation.id().toString(),
                         "number", row.invoice().number(),
-                        "dueDate", due.toString()));
+                        "dueDate", due.toString(),
+                        "cgvVersion", cgvVersion));
         return view;
     }
 
@@ -743,6 +755,10 @@ public class BillingService {
         if (row.paidMinor() > 0) {
             throw new ApiException(
                     HttpStatus.CONFLICT, "CC.CONFLICT", "Invoice with recorded payments cannot be voided");
+        }
+        if (row.creditedMinor() > 0) {
+            throw new ApiException(
+                    HttpStatus.CONFLICT, "CC.CONFLICT", "Invoice with issued credit notes cannot be voided");
         }
         Instant now = now();
         if (store.markInvoiceVoid(id, now, reason) != 1) {
@@ -783,6 +799,7 @@ public class BillingService {
             LocalDate receivedOn,
             String rawNote,
             String rawReason,
+            String rawCurrency,
             String stepUpCode,
             String idempotencyKey) {
         OperatorGuard.requireWrite(principal);
@@ -808,6 +825,13 @@ public class BillingService {
         if (note != null && note.length() > 300) {
             throw invalid("Payment note is too long");
         }
+        String paymentCurrency = null;
+        if (rawCurrency != null && !rawCurrency.isBlank()) {
+            paymentCurrency = BillingMath.normalizeCurrency(rawCurrency);
+            if (!BillingMath.isValidCurrency(paymentCurrency)) {
+                throw invalid("Payment currency is invalid");
+            }
+        }
         LocalDate today = LocalDate.now(ZoneOffset.UTC);
         LocalDate received = receivedOn == null ? today : receivedOn;
         if (received.isAfter(today)) {
@@ -825,7 +849,14 @@ public class BillingService {
         if (invoice.status() == InvoiceStatus.PAID) {
             throw new ApiException(HttpStatus.CONFLICT, "CC.CONFLICT", "Invoice is already paid");
         }
-        long balance = invoice.balanceMinor(row.paidMinor());
+        if (paymentCurrency != null) {
+            try {
+                MultiCurrencyRules.requireSameCurrency(invoice.currency(), paymentCurrency, "Payment");
+            } catch (IllegalArgumentException e) {
+                throw invalid(e.getMessage());
+            }
+        }
+        long balance = invoice.balanceMinor(row.paidMinor(), row.creditedMinor());
         if (amountMinor > balance) {
             throw new ApiException(
                     HttpStatus.CONFLICT,
@@ -847,7 +878,7 @@ public class BillingService {
                 principal.operatorId());
         store.insertPayment(payment);
         long paid = store.paidMinor(invoiceId);
-        boolean fullyPaid = paid >= invoice.totalMinor();
+        boolean fullyPaid = paid >= invoice.totalMinor() - row.creditedMinor();
         if (fullyPaid) {
             if (store.markInvoicePaid(invoiceId, now) != 1) {
                 throw new ApiException(HttpStatus.CONFLICT, "CC.CONFLICT", "Invoice could not be marked paid");
@@ -1071,7 +1102,7 @@ public class BillingService {
         if (due.isBefore(today)) {
             throw invalid("dueDate must not be in the past");
         }
-        if (store.markInvoiceIssued(id, now, due) != 1) {
+        if (store.markInvoiceIssued(id, now, due, defaultCgvVersion) != 1) {
             throw new ApiException(
                     HttpStatus.CONFLICT, "CC.CONFLICT", "Invoice cannot be issued from status " + row.invoice().status());
         }
@@ -1095,6 +1126,7 @@ public class BillingService {
                         "operationId", operation.id().toString(),
                         "number", row.invoice().number(),
                         "dueDate", due.toString(),
+                        "cgvVersion", defaultCgvVersion,
                         "source", "PORTAL"));
         return view;
     }
@@ -1148,7 +1180,7 @@ public class BillingService {
         if (invoice.status() == InvoiceStatus.PAID) {
             throw new ApiException(HttpStatus.CONFLICT, "CC.CONFLICT", "Invoice is already paid");
         }
-        long balance = invoice.balanceMinor(row.paidMinor());
+        long balance = invoice.balanceMinor(row.paidMinor(), row.creditedMinor());
         if (amountMinor > balance) {
             throw new ApiException(
                     HttpStatus.CONFLICT,
@@ -1170,7 +1202,7 @@ public class BillingService {
                 actorId);
         store.insertPayment(payment);
         long paid = store.paidMinor(invoiceId);
-        boolean fullyPaid = paid >= invoice.totalMinor();
+        boolean fullyPaid = paid >= invoice.totalMinor() - row.creditedMinor();
         if (fullyPaid) {
             if (store.markInvoicePaid(invoiceId, now) != 1) {
                 throw new ApiException(HttpStatus.CONFLICT, "CC.CONFLICT", "Invoice could not be marked paid");
@@ -1289,7 +1321,8 @@ public class BillingService {
                 i.taxMinor(),
                 i.totalMinor(),
                 row.paidMinor(),
-                i.balanceMinor(row.paidMinor()),
+                row.creditedMinor(),
+                i.balanceMinor(row.paidMinor(), row.creditedMinor()),
                 i.periodStart(),
                 i.periodEnd(),
                 i.status().name(),
@@ -1300,7 +1333,9 @@ public class BillingService {
                 i.createdBy(),
                 i.voidedAt(),
                 i.voidedReason(),
-                i.overdueOn(today, row.paidMinor()),
+                row.cgvVersion(),
+                VatRules.vatMention(i.taxRateBp(), i.taxMinor(), i.currency()),
+                i.overdueOn(today, row.paidMinor(), row.creditedMinor()),
                 payments);
     }
 
@@ -1357,6 +1392,15 @@ public class BillingService {
             throw invalid("Unknown invoice status");
         }
         return status.name();
+    }
+
+    private String resolveCgvVersion(String raw) {
+        String candidate = raw == null ? defaultCgvVersion : raw;
+        try {
+            return VatRules.requireCgvVersion(candidate);
+        } catch (IllegalArgumentException e) {
+            throw invalid(e.getMessage());
+        }
     }
 
     private static String requireReason(String raw) {
@@ -1521,6 +1565,7 @@ public class BillingService {
             long taxMinor,
             long totalMinor,
             long paidMinor,
+            long creditedMinor,
             long balanceMinor,
             LocalDate periodStart,
             LocalDate periodEnd,
@@ -1532,6 +1577,8 @@ public class BillingService {
             UUID createdBy,
             Instant voidedAt,
             String voidedReason,
+            String cgvVersion,
+            String vatMention,
             boolean overdue,
             List<PaymentView> payments) {}
 

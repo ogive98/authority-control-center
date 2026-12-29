@@ -498,6 +498,7 @@ export interface BillingInvoiceView {
   taxMinor: number;
   totalMinor: number;
   paidMinor: number;
+  creditedMinor: number;
   balanceMinor: number;
   periodStart: string;
   periodEnd: string;
@@ -509,8 +510,44 @@ export interface BillingInvoiceView {
   createdBy: string;
   voidedAt?: string | null;
   voidedReason?: string | null;
+  cgvVersion?: string | null;
+  vatMention?: string | null;
   overdue: boolean;
   payments?: BillingPaymentView[] | null;
+}
+
+export interface BillingCreditNoteView {
+  id: string;
+  number: string;
+  invoiceId: string;
+  invoiceNumber: string;
+  customerId: string;
+  customerName: string;
+  editionCode?: string | null;
+  currency: string;
+  subtotalMinor: number;
+  taxRateBp: number;
+  taxMinor: number;
+  totalMinor: number;
+  reason: string;
+  issuedAt: string;
+  issuedBy: string;
+}
+
+export interface BillingCreditNotesPage {
+  items: BillingCreditNoteView[];
+  nextCursor?: string | null;
+}
+
+export interface BillingReminderView {
+  id: string;
+  invoiceId: string;
+  invoiceNumber: string;
+  level: number;
+  trigger: string;
+  reason: string;
+  createdAt: string;
+  createdBy?: string | null;
 }
 
 export interface BillingPlansPage {
@@ -1560,7 +1597,7 @@ export class ControlApi {
 
   issueBillingInvoice(
     id: string,
-    body: { dueDate?: string | null; reason: string },
+    body: { dueDate?: string | null; cgvVersion?: string | null; reason: string },
     stepUp: string,
     idempotencyKey: string,
   ): Observable<BillingInvoiceView> {
@@ -1579,12 +1616,68 @@ export class ControlApi {
       reference?: string | null;
       receivedOn?: string | null;
       note?: string | null;
+      currency?: string | null;
       reason: string;
     },
     stepUp: string,
     idempotencyKey: string,
   ): Observable<BillingInvoiceView> {
     return this.post<BillingInvoiceView>(`/billing/invoices/${id}/payments`, body, { stepUp, idempotencyKey });
+  }
+
+  issueBillingCreditNote(
+    invoiceId: string,
+    body: { subtotalMinor: number; reason: string },
+    stepUp: string,
+    idempotencyKey: string,
+  ): Observable<BillingCreditNoteView> {
+    return this.post<BillingCreditNoteView>(`/billing/invoices/${invoiceId}/credit-notes`, body, {
+      stepUp,
+      idempotencyKey,
+    });
+  }
+
+  listBillingCreditNotes(
+    filters: { edition?: string | null; invoiceId?: string | null; customerId?: string | null } = {},
+    cursor?: string | null,
+    limit = 50,
+  ): Observable<BillingCreditNotesPage> {
+    return this.get<BillingCreditNotesPage>('/billing/credit-notes', {
+      edition: filters.edition ?? null,
+      invoiceId: filters.invoiceId ?? null,
+      customerId: filters.customerId ?? null,
+      cursor,
+      limit,
+    });
+  }
+
+  getBillingCreditNote(id: string): Observable<BillingCreditNoteView> {
+    return this.get<BillingCreditNoteView>(`/billing/credit-notes/${id}`);
+  }
+
+  sendBillingReminder(
+    invoiceId: string,
+    reason: string,
+    stepUp: string,
+    idempotencyKey: string,
+  ): Observable<BillingReminderView> {
+    return this.post<BillingReminderView>(
+      `/billing/invoices/${invoiceId}/reminders`,
+      { reason },
+      { stepUp, idempotencyKey },
+    );
+  }
+
+  listBillingReminders(invoiceId: string): Observable<BillingReminderView[]> {
+    return this.get<BillingReminderView[]>(`/billing/invoices/${invoiceId}/reminders`);
+  }
+
+  exportBillingAccounting(from: string, to: string, currency?: string | null): Observable<string> {
+    let params = new HttpParams().set('from', from).set('to', to);
+    if (currency) {
+      params = params.set('currency', currency);
+    }
+    return this.http.get(BASE + '/billing/accounting-export', { params, responseType: 'text' });
   }
 
   listOperators(): Observable<OperatorAdminView[]> {

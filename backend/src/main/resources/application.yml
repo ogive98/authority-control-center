@@ -106,6 +106,15 @@ cc:
     command-expiring-window: ${CC_SUPERVISION_COMMAND_EXPIRING:PT5M}
   billing:
     default-due-days: ${CC_BILLING_DEFAULT_DUE_DAYS:30}
+    cgv-version: ${CC_BILLING_CGV_VERSION:2026.1}
+    dunning:
+      enabled: ${CC_BILLING_DUNNING_ENABLED:true}
+      interval-ms: ${CC_BILLING_DUNNING_INTERVAL_MS:3600000}
+      initial-delay-ms: ${CC_BILLING_DUNNING_INITIAL_DELAY_MS:60000}
+      days: ${CC_BILLING_DUNNING_DAYS:7,14,30}
+      batch-size: ${CC_BILLING_DUNNING_BATCH_SIZE:500}
+    accounting-export:
+      max-rows: ${CC_BILLING_ACCOUNTING_EXPORT_MAX_ROWS:10000}
   portal:
     # URL publique du site marchand (Stripe redirige vers /portail?checkout=success)
     public-url: ${CC_PORTAL_PUBLIC_URL:http://localhost:4200}

@@ -130,7 +130,7 @@ console.log(`E2E coffre de secrets L22 — base jetable ${database}`);
 recreateDatabase(database);
 applyRoles(database);
 
-await t.run('provisionnement (migrations V1–V20 inchangées, aucune migration L22)', async () => {
+await t.run('provisionnement (migrations V1–V21 inchangées, aucune migration L22)', async () => {
   applyRoles(database);
   const provisioned = provisionOperator({ env: primaryEnv, email, password });
   applyRoles(database);
@@ -140,14 +140,14 @@ await t.run('provisionnement (migrations V1–V20 inchangées, aucune migration 
     "select string_agg(version, ',' order by installed_rank) from flyway_schema_history where success",
   );
   t.check(
-    'migrations V1 à V20 appliquées',
-    versions === '1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20',
+    'migrations V1 à V21 appliquées',
+    versions === '1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21',
     versions,
   );
   const count = psql(database, 'select count(*) from flyway_schema_history where success');
-  t.check('20 migrations réussies', count === '20', count);
-  const v21 = psql(database, "select count(*) from flyway_schema_history where version = '21'");
-  t.check('aucune migration V21 (V20 = PKI agents L26, L22 sans migration)', v21 === '0', v21);
+  t.check('21 migrations réussies', count === '21', count);
+  const v22 = psql(database, "select count(*) from flyway_schema_history where version = '22'");
+  t.check('aucune migration V22 (V21 = facturation avancée L27, L22 sans migration)', v22 === '0', v22);
 });
 
 let server;

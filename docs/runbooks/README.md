@@ -21,3 +21,4 @@ Conventions communes :
 - Aucun mot de passe ni phrase secrète ne s'écrit en argument de ligne de commande : les procédures utilisent une saisie masquée (`read -rs`) rangée dans une variable d'environnement.
 - Les bases et conteneurs de test sont jetables ; aucune procédure de test ne s'exécute sur la production.
 - Les cibles de service à respecter sont dans [`../hardening/SLO-SLI.md`](../hardening/SLO-SLI.md).
+| [BILLING.md](BILLING.md) | Facturation avancée : TVA/CGV, avoirs, relances, multi-devise, export comptable (L27, CC-ADR-037) |

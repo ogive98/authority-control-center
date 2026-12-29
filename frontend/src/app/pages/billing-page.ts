@@ -2,11 +2,13 @@ import { Component, computed, effect, inject, signal, untracked, ChangeDetection
 import { FormsModule } from '@angular/forms';
 import { Router } from '@angular/router';
 import {
+  BillingCreditNoteView,
   BillingCurrencyBalance,
   BillingInvoiceView,
   BillingMonthlyActivity,
   BillingOverview,
   BillingPlanView,
+  BillingReminderView,
   BillingSubscriptionView,
   ControlApi,
   Customer,
@@ -62,8 +64,21 @@ interface SecureForm {
 
 interface IssueForm {
   dueDate: string;
+  cgvVersion: string;
   reason: string;
   stepUp: string;
+}
+
+interface CreditNoteForm {
+  amount: string;
+  reason: string;
+  stepUp: string;
+}
+
+interface ExportForm {
+  from: string;
+  to: string;
+  currency: string;
 }
 
 interface PaymentForm {
@@ -103,7 +118,8 @@ const EMPTY_INVOICE_FORM: InvoiceForm = {
   stepUp: '',
 };
 const EMPTY_SECURE: SecureForm = { reason: '', stepUp: '' };
-const EMPTY_ISSUE: IssueForm = { dueDate: '', reason: '', stepUp: '' };
+const EMPTY_ISSUE: IssueForm = { dueDate: '', cgvVersion: '', reason: '', stepUp: '' };
+const EMPTY_CREDIT_NOTE: CreditNoteForm = { amount: '', reason: '', stepUp: '' };
 const EMPTY_PAYMENT: PaymentForm = {
   amount: '',
   method: 'BANK_TRANSFER',
@@ -136,6 +152,14 @@ function todayIso(): string {
   return new Date().toISOString().slice(0, 10);
 }
 
+function daysAgoIso(days: number): string {
+  const d = new Date();
+  d.setUTCDate(d.getUTCDate() - days);
+  return d.toISOString().slice(0, 10);
+}
+
+const EMPTY_EXPORT: ExportForm = { from: daysAgoIso(30), to: todayIso(), currency: '' };
+
 @Component({
   selector: 'cc-billing-page',
   changeDetection: ChangeDetectionStrategy.OnPush,
@@ -148,8 +172,9 @@ function todayIso(): string {
           Périmètre :
           <span class="badge edition">{{ scopeLabel() }}</span>
           — domaine commercial autonome, séparé du métier ERP (DEC-014). Offres, abonnements et
-          factures du Control Center ; encaissements saisis manuellement, sans connecteur de paiement
-          ni donnée comptable client.
+          factures du Control Center ; TVA et version CGV à l’émission, avoirs, relances manuelles et
+          planifiées, multi-devise cohérent et export comptable CSV ; encaissements saisis
+          manuellement, sans connecteur de paiement.
         </p>
       </div>
       <div class="ops-actions">
@@ -817,9 +842,10 @@ function todayIso(): string {
         </div>
       </div>
       <p class="hint">
-        Génération explicite d’un brouillon par période (aucune facturation automatique ni relance
-        planifiée dans ce lot). Une seule facture non annulée par abonnement et par début de période.
-        L’émission fige la facture et fixe l’échéance (30 jours par défaut).
+        Génération explicite d’un brouillon par période (aucune facturation automatique). Une seule
+        facture non annulée par abonnement et par début de période. L’émission fige la facture, fixe
+        l’échéance (30 jours par défaut) et enregistre la version CGV acceptée. Les relances
+        planifiées (niveaux 1 à 3) sont déclenchées par le planificateur sur factures échues.
       </p>
       <form class="ops-form" (ngSubmit)="createInvoice()">
         <div class="field">
@@ -929,6 +955,9 @@ function todayIso(): string {
                   </td>
                   <td>
                     {{ fmtMoneyMinor(i.paidMinor, i.currency) }}
+                    @if (i.creditedMinor > 0) {
+                      <div class="small muted">avoirs {{ fmtMoneyMinor(i.creditedMinor, i.currency) }}</div>
+                    }
                     <div class="small muted">solde {{ fmtMoneyMinor(i.balanceMinor, i.currency) }}</div>
                   </td>
                   <td>
@@ -958,6 +987,58 @@ function todayIso(): string {
       }
     </section>
 
+    <section class="card" id="bil-export">
+      <div class="card-head">
+        <h2>Export comptable</h2>
+      </div>
+      <p class="hint">
+        Export CSV déterministe des factures émises, avoirs et paiements sur une période (366 jours
+        maximum), ventilé par devise et trié par devise, date, type et numéro. Plafond explicite avec
+        troncature signalée, empreinte SHA-256 de l’export et audit ACCOUNTING_EXPORT_GENERATED.
+        Aucun agrégat inter-devises.
+      </p>
+      <form class="ops-form" (ngSubmit)="exportAccounting()">
+        <div class="field">
+          <label for="bil-export-from">Du *</label>
+          <input
+            id="bil-export-from"
+            name="exportFrom"
+            type="date"
+            required
+            [ngModel]="exportForm().from"
+            (ngModelChange)="patchExport({ from: $event })"
+          />
+        </div>
+        <div class="field">
+          <label for="bil-export-to">Au *</label>
+          <input
+            id="bil-export-to"
+            name="exportTo"
+            type="date"
+            required
+            [ngModel]="exportForm().to"
+            (ngModelChange)="patchExport({ to: $event })"
+          />
+        </div>
+        <div class="field">
+          <label for="bil-export-currency">Devise (optionnelle)</label>
+          <input
+            id="bil-export-currency"
+            name="exportCurrency"
+            maxlength="3"
+            placeholder="EUR"
+            [ngModel]="exportForm().currency"
+            (ngModelChange)="patchExport({ currency: $event })"
+          />
+        </div>
+        <div class="form-actions">
+          <button class="btn" id="bil-export-submit" type="submit" [disabled]="exporting()">
+            {{ exporting() ? 'Export…' : 'Télécharger l’export CSV' }}
+          </button>
+        </div>
+      </form>
+    </section>
+
     @if (detail(); as inv) {
       <section class="card" id="bil-detail">
         <div class="card-head">
@@ -967,7 +1048,7 @@ function todayIso(): string {
             @if (inv.overdue) {
               <span class="badge danger">EN RETARD</span>
             }
-            <button class="btn ghost small" type="button" (click)="detail.set(null)">Fermer</button>
+            <button class="btn ghost small" type="button" (click)="closeDetail()">Fermer</button>
           </div>
         </div>
         <div class="metric-rows">
@@ -996,8 +1077,20 @@ function todayIso(): string {
             </span>
           </div>
           <div class="metric-row">
-            <span>Encaissé / solde</span>
-            <span>{{ fmtMoneyMinor(inv.paidMinor, inv.currency) }} / <strong>{{ fmtMoneyMinor(inv.balanceMinor, inv.currency) }}</strong></span>
+            <span>TVA / mention légale</span>
+            <span>{{ inv.vatMention || ('TVA ' + (inv.taxRateBp / 100) + ' %') }}</span>
+          </div>
+          <div class="metric-row">
+            <span>Version CGV</span>
+            <span>{{ inv.cgvVersion || 'Non émise — version fixée à l’émission' }}</span>
+          </div>
+          <div class="metric-row">
+            <span>Encaissé / avoirs / solde</span>
+            <span>
+              {{ fmtMoneyMinor(inv.paidMinor, inv.currency) }} /
+              {{ fmtMoneyMinor(inv.creditedMinor ?? 0, inv.currency) }} /
+              <strong>{{ fmtMoneyMinor(inv.balanceMinor, inv.currency) }}</strong>
+            </span>
           </div>
           <div class="metric-row">
             <span>Émission / échéance / paiement</span>
@@ -1047,14 +1140,190 @@ function todayIso(): string {
           </div>
         }
 
+        <h3>Avoirs ({{ creditNotes().length }})</h3>
+        <p class="hint">
+          Avoirs émis sur facture émise (numérotation AV-AAAA-XXXXXX). Un avoir réduit le solde sans
+          modifier la facture ; il est refusé sur brouillon, facture annulée ou au-delà du solde
+          restant. La TVA est ventilée au centime selon le taux de la facture.
+        </p>
+        @if (creditNotes().length === 0) {
+          <p class="empty">{{ loadingCreditNotes() ? 'Chargement…' : 'Aucun avoir émis pour cette facture.' }}</p>
+        } @else {
+          <div class="table-wrap">
+            <table class="ops-table">
+              <thead>
+                <tr>
+                  <th>Numéro</th>
+                  <th>Émis le</th>
+                  <th>Sous-total HT</th>
+                  <th>TVA</th>
+                  <th>Total avoir</th>
+                  <th>Motif</th>
+                </tr>
+              </thead>
+              <tbody>
+                @for (cn of creditNotes(); track cn.id) {
+                  <tr>
+                    <td><strong class="mono">{{ cn.number }}</strong></td>
+                    <td>{{ fmtDateTime(cn.issuedAt) }}</td>
+                    <td>{{ fmtMoneyMinor(cn.subtotalMinor, cn.currency) }}</td>
+                    <td>
+                      {{ fmtMoneyMinor(cn.taxMinor, cn.currency) }}
+                      <span class="small muted">({{ cn.taxRateBp / 100 }} %)</span>
+                    </td>
+                    <td><strong>{{ fmtMoneyMinor(cn.totalMinor, cn.currency) }}</strong></td>
+                    <td class="small">{{ cn.reason }}</td>
+                  </tr>
+                }
+              </tbody>
+            </table>
+          </div>
+        }
+        @if (inv.status === 'ISSUED' && inv.balanceMinor > 0) {
+          <div class="action-box">
+            <h3>Émettre un avoir</h3>
+            <p class="hint">
+              Montant HT en {{ inv.currency }} ; la TVA ({{ inv.taxRateBp / 100 }} %) est calculée au
+              centime et le total doit rester dans le solde de
+              {{ fmtMoneyMinor(inv.balanceMinor, inv.currency) }}. Opération L2 idempotente avec
+              step-up et audit CREDIT_NOTE_ISSUED.
+            </p>
+            <form class="ops-form" (ngSubmit)="issueCreditNote()">
+              <div class="field">
+                <label for="inv-cn-amount">Montant HT * ({{ inv.currency }})</label>
+                <input
+                  id="inv-cn-amount"
+                  name="cnAmount"
+                  inputmode="decimal"
+                  required
+                  [ngModel]="creditNoteForm().amount"
+                  (ngModelChange)="patchCreditNote({ amount: $event })"
+                />
+              </div>
+              <div class="field">
+                <label for="inv-cn-reason">Motif * (8 caractères min.)</label>
+                <input
+                  id="inv-cn-reason"
+                  name="cnReason"
+                  maxlength="500"
+                  required
+                  [ngModel]="creditNoteForm().reason"
+                  (ngModelChange)="patchCreditNote({ reason: $event })"
+                />
+              </div>
+              <div class="field">
+                <label for="inv-cn-stepup">Code TOTP *</label>
+                <input
+                  id="inv-cn-stepup"
+                  name="cnStepUp"
+                  inputmode="numeric"
+                  maxlength="6"
+                  autocomplete="one-time-code"
+                  required
+                  [ngModel]="creditNoteForm().stepUp"
+                  (ngModelChange)="patchCreditNote({ stepUp: $event })"
+                />
+              </div>
+              <div class="form-actions">
+                <button class="btn" id="inv-cn-submit" type="submit" [disabled]="busy()">Émettre l’avoir</button>
+              </div>
+            </form>
+          </div>
+        }
+
+        <h3>Relances ({{ reminders().length }})</h3>
+        <p class="hint">
+          Relances planifiées automatiques par niveau (1 à 3, cadence configurée) et relances
+          manuelles idempotentes. Aucune relance sur facture soldée, annulée ou ayant un avoir total.
+          Chaque envoi est audité INVOICE_REMINDER_SENT.
+        </p>
+        @if (reminders().length === 0) {
+          <p class="empty">{{ loadingReminders() ? 'Chargement…' : 'Aucune relance envoyée pour cette facture.' }}</p>
+        } @else {
+          <div class="table-wrap">
+            <table class="ops-table">
+              <thead>
+                <tr>
+                  <th>Niveau</th>
+                  <th>Déclencheur</th>
+                  <th>Envoyée le</th>
+                  <th>Motif</th>
+                </tr>
+              </thead>
+              <tbody>
+                @for (r of reminders(); track r.id) {
+                  <tr>
+                    <td><strong>N{{ r.level }}</strong></td>
+                    <td><span class="badge">{{ r.trigger === 'AUTOMATIC' ? 'Automatique' : 'Manuelle' }}</span></td>
+                    <td>{{ fmtDateTime(r.createdAt) }}</td>
+                    <td class="small">{{ r.reason }}</td>
+                  </tr>
+                }
+              </tbody>
+            </table>
+          </div>
+        }
+        @if (inv.status === 'ISSUED' && inv.overdue && inv.balanceMinor > 0) {
+          <div class="action-box">
+            <h3>Envoyer une relance manuelle</h3>
+            <p class="hint">
+              Relance manuelle idempotente (step-up TOTP), limitée à 3 niveaux par facture ; le
+              niveau suivant est attribué automatiquement. Refusée si la facture n’est pas en retard
+              ou déjà relancée au niveau maximal.
+            </p>
+            <form class="ops-form" (ngSubmit)="sendReminder()">
+              <div class="field">
+                <label for="inv-rem-reason">Motif * (8 caractères min.)</label>
+                <input
+                  id="inv-rem-reason"
+                  name="remReason"
+                  maxlength="500"
+                  required
+                  [ngModel]="reminderForm().reason"
+                  (ngModelChange)="patchReminder({ reason: $event })"
+                />
+              </div>
+              <div class="field">
+                <label for="inv-rem-stepup">Code TOTP *</label>
+                <input
+                  id="inv-rem-stepup"
+                  name="remStepUp"
+                  inputmode="numeric"
+                  maxlength="6"
+                  autocomplete="one-time-code"
+                  required
+                  [ngModel]="reminderForm().stepUp"
+                  (ngModelChange)="patchReminder({ stepUp: $event })"
+                />
+              </div>
+              <div class="form-actions">
+                <button class="btn" id="inv-rem-submit" type="submit" [disabled]="busy()">Envoyer la relance</button>
+              </div>
+            </form>
+          </div>
+        }
+
         @if (inv.status === 'DRAFT') {
           <div class="action-box">
             <h3>Émettre la facture</h3>
             <p class="hint">
               Opération L2 idempotente : motif, code TOTP et clé d’idempotence requis. Sans échéance
-              explicite, l’échéance est fixée à 30 jours. Une facture émise ne peut plus être modifiée.
+              explicite, l’échéance est fixée à 30 jours. La version CGV est enregistrée à l’émission
+              (version par défaut configurée si omise ; version invalide refusée). Une facture émise
+              ne peut plus être modifiée.
             </p>
             <form class="ops-form" (ngSubmit)="issueInvoice()">
+              <div class="field">
+                <label for="inv-issue-cgv">Version CGV (optionnelle, défaut configuré)</label>
+                <input
+                  id="inv-issue-cgv"
+                  name="cgvVersion"
+                  maxlength="20"
+                  placeholder="2026.1"
+                  [ngModel]="issueForm().cgvVersion"
+                  (ngModelChange)="patchIssue({ cgvVersion: $event })"
+                />
+              </div>
               <div class="field">
                 <label for="inv-issue-due">Échéance (optionnelle, défaut +30 j)</label>
                 <input
@@ -1100,10 +1369,11 @@ function todayIso(): string {
           <div class="action-box">
             <h3>Encaisser un paiement</h3>
             <p class="hint">
-              Encaissement manuel (virement, chèque, espèces ou autre) : aucun connecteur de paiement
-              et aucune donnée de carte. Opération L2 idempotente ; le montant ne peut pas dépasser le
-              solde de {{ fmtMoneyMinor(inv.balanceMinor, inv.currency) }}. Un paiement total passe la
-              facture en PAYÉ.
+              Encaissement manuel (virement, chèque, espèces ou autre) en devise de la facture
+              ({{ inv.currency }}) : aucun connecteur de paiement et aucune donnée de carte. Opération
+              L2 idempotente ; le montant ne peut pas dépasser le solde de
+              {{ fmtMoneyMinor(inv.balanceMinor, inv.currency) }} (avoirs déduits). Un paiement total
+              passe la facture en PAYÉ.
             </p>
             <form class="ops-form" (ngSubmit)="recordPayment()">
               <div class="field">
@@ -1192,12 +1462,13 @@ function todayIso(): string {
           </div>
         }
 
-        @if (inv.status === 'DRAFT' || (inv.status === 'ISSUED' && inv.paidMinor === 0)) {
+        @if (inv.status === 'DRAFT' || (inv.status === 'ISSUED' && inv.paidMinor === 0 && (inv.creditedMinor ?? 0) === 0)) {
           <div class="action-box">
             <h3>Annuler la facture</h3>
             <p class="hint">
-              Opération L2 idempotente. Autorisée sur brouillon ou facture émise sans aucun paiement ;
-              refusée sur facture payée ou partiellement encaissée. Une facture annulée libère la période.
+              Opération L2 idempotente. Autorisée sur brouillon ou facture émise sans aucun paiement ni
+              avoir ; refusée sur facture payée, partiellement encaissée ou ayant un avoir. Une
+              facture annulée libère la période.
             </p>
             <form class="ops-form" (ngSubmit)="voidInvoice()">
               <div class="field">
@@ -1249,6 +1520,8 @@ export class BillingPage {
   readonly invoicesCursor = signal<string | null>(null);
   readonly customers = signal<Customer[]>([]);
   readonly detail = signal<BillingInvoiceView | null>(null);
+  readonly creditNotes = signal<BillingCreditNoteView[]>([]);
+  readonly reminders = signal<BillingReminderView[]>([]);
 
   readonly planStatus = signal('');
   readonly subStatus = signal('');
@@ -1261,6 +1534,9 @@ export class BillingPage {
   readonly loadingSubs = signal(false);
   readonly loadingInvoices = signal(false);
   readonly loadingDetail = signal(false);
+  readonly loadingCreditNotes = signal(false);
+  readonly loadingReminders = signal(false);
+  readonly exporting = signal(false);
   readonly busy = signal(false);
   readonly error = signal('');
   readonly info = signal('');
@@ -1276,6 +1552,9 @@ export class BillingPage {
   readonly issueForm = signal<IssueForm>({ ...EMPTY_ISSUE });
   readonly paymentForm = signal<PaymentForm>({ ...EMPTY_PAYMENT });
   readonly voidForm = signal<SecureForm>({ ...EMPTY_SECURE });
+  readonly creditNoteForm = signal<CreditNoteForm>({ ...EMPTY_CREDIT_NOTE });
+  readonly reminderForm = signal<SecureForm>({ ...EMPTY_SECURE });
+  readonly exportForm = signal<ExportForm>({ ...EMPTY_EXPORT });
 
   private planCreateKey = '';
   private planRetireKey = '';
@@ -1285,6 +1564,8 @@ export class BillingPage {
   private invoiceIssueKey = '';
   private invoiceVoidKey = '';
   private paymentKey = '';
+  private creditNoteKey = '';
+  private reminderKey = '';
 
   protected readonly fmtDateTime = fmtDateTime;
   protected readonly fmtIsoDate = fmtIsoDate;
@@ -1329,6 +1610,8 @@ export class BillingPage {
         this.retirePlanTarget.set(null);
         this.endSubTarget.set(null);
         this.detail.set(null);
+        this.creditNotes.set([]);
+        this.reminders.set([]);
         this.error.set('');
         this.info.set('');
         this.reloadAll(selected);
@@ -1430,6 +1713,18 @@ export class BillingPage {
     this.voidForm.update((f) => ({ ...f, ...patch }));
   }
 
+  patchCreditNote(patch: Partial<CreditNoteForm>): void {
+    this.creditNoteForm.update((f) => ({ ...f, ...patch }));
+  }
+
+  patchReminder(patch: Partial<SecureForm>): void {
+    this.reminderForm.update((f) => ({ ...f, ...patch }));
+  }
+
+  patchExport(patch: Partial<ExportForm>): void {
+    this.exportForm.update((f) => ({ ...f, ...patch }));
+  }
+
   // ---- Chargements ----
 
   reloadAll(edition: string | null = this.editions.selected() || null): void {
@@ -1444,7 +1739,47 @@ export class BillingPage {
         next: (inv) => this.detail.set(inv),
         error: () => this.detail.set(null),
       });
+      this.loadInvoiceExtras(current.id);
     }
+  }
+
+  private loadInvoiceExtras(invoiceId: string): void {
+    this.loadingCreditNotes.set(true);
+    this.api.listBillingCreditNotes({ invoiceId }, null, 100).subscribe({
+      next: (page) => {
+        if (this.detail()?.id === invoiceId) {
+          this.creditNotes.set(page.items);
+        }
+        this.loadingCreditNotes.set(false);
+      },
+      error: (err) => {
+        this.loadingCreditNotes.set(false);
+        this.fail(err);
+      },
+    });
+    this.loadingReminders.set(true);
+    this.api.listBillingReminders(invoiceId).subscribe({
+      next: (rows) => {
+        if (this.detail()?.id === invoiceId) {
+          this.reminders.set(rows);
+        }
+        this.loadingReminders.set(false);
+      },
+      error: (err) => {
+        this.loadingReminders.set(false);
+        this.fail(err);
+      },
+    });
+  }
+
+  closeDetail(): void {
+    this.detail.set(null);
+    this.creditNotes.set([]);
+    this.reminders.set([]);
+    this.creditNoteKey = '';
+    this.reminderKey = '';
+    this.creditNoteForm.set({ ...EMPTY_CREDIT_NOTE });
+    this.reminderForm.set({ ...EMPTY_SECURE });
   }
 
   private overviewSeq = 0;
@@ -1673,15 +2008,22 @@ export class BillingPage {
           this.invoiceIssueKey = '';
           this.invoiceVoidKey = '';
           this.paymentKey = '';
+          this.creditNoteKey = '';
+          this.reminderKey = '';
+          this.creditNotes.set([]);
+          this.reminders.set([]);
         }
         this.detail.set(inv);
         this.issueForm.set({ ...EMPTY_ISSUE });
         this.voidForm.set({ ...EMPTY_SECURE });
+        this.creditNoteForm.set({ ...EMPTY_CREDIT_NOTE });
+        this.reminderForm.set({ ...EMPTY_SECURE });
         this.paymentForm.set({
           ...EMPTY_PAYMENT,
           amount: inv.balanceMinor > 0 ? (inv.balanceMinor / 100).toFixed(2) : '',
           receivedOn: todayIso(),
         });
+        this.loadInvoiceExtras(inv.id);
         this.loadingDetail.set(false);
       },
       error: (err) => {
@@ -1904,9 +2246,15 @@ export class BillingPage {
           this.invoiceIssueKey = '';
           this.invoiceVoidKey = '';
           this.paymentKey = '';
+          this.creditNoteKey = '';
+          this.reminderKey = '';
+          this.creditNotes.set([]);
+          this.reminders.set([]);
           this.detail.set(inv);
           this.issueForm.set({ ...EMPTY_ISSUE });
           this.voidForm.set({ ...EMPTY_SECURE });
+          this.creditNoteForm.set({ ...EMPTY_CREDIT_NOTE });
+          this.reminderForm.set({ ...EMPTY_SECURE });
           this.paymentForm.set({
             ...EMPTY_PAYMENT,
             amount: inv.balanceMinor > 0 ? (inv.balanceMinor / 100).toFixed(2) : '',
@@ -1932,13 +2280,20 @@ export class BillingPage {
     }
     this.start();
     this.api
-      .issueBillingInvoice(inv.id, { dueDate: f.dueDate || null, reason: f.reason.trim() }, f.stepUp.trim(), this.invoiceIssueKey)
+      .issueBillingInvoice(
+        inv.id,
+        { dueDate: f.dueDate || null, cgvVersion: f.cgvVersion.trim() || null, reason: f.reason.trim() },
+        f.stepUp.trim(),
+        this.invoiceIssueKey,
+      )
       .subscribe({
         next: (updated) => {
           this.busy.set(false);
           this.invoiceIssueKey = '';
           this.issueForm.set({ ...EMPTY_ISSUE });
-          this.info.set(`Facture ${updated.number} émise (échéance ${fmtIsoDate(updated.dueDate)}).`);
+          this.info.set(
+            `Facture ${updated.number} émise (échéance ${fmtIsoDate(updated.dueDate)}, CGV ${updated.cgvVersion || '—'}).`,
+          );
           this.detail.set(updated);
           this.reloadAll();
         },
@@ -1976,6 +2331,7 @@ export class BillingPage {
           reference: f.reference.trim() || null,
           receivedOn: f.receivedOn || null,
           note: f.note.trim() || null,
+          currency: inv.currency,
           reason: f.reason.trim(),
         },
         f.stepUp.trim(),
@@ -2026,6 +2382,115 @@ export class BillingPage {
       },
       error: (err) => {
         this.busy.set(false);
+        this.fail(err);
+      },
+    });
+  }
+
+  issueCreditNote(): void {
+    const inv = this.detail();
+    const f = this.creditNoteForm();
+    const subtotalMinor = parseMajorToMinor(f.amount);
+    if (!inv) {
+      return;
+    }
+    if (subtotalMinor === null || subtotalMinor <= 0) {
+      this.error.set('Montant HT de l’avoir invalide (unités avec 2 décimales maximum).');
+      return;
+    }
+    if (!this.secureOk(f.reason, f.stepUp)) {
+      return;
+    }
+    if (!this.creditNoteKey) {
+      this.creditNoteKey = newIdempotencyKey();
+    }
+    this.start();
+    this.api
+      .issueBillingCreditNote(
+        inv.id,
+        { subtotalMinor, reason: f.reason.trim() },
+        f.stepUp.trim(),
+        this.creditNoteKey,
+      )
+      .subscribe({
+        next: (cn) => {
+          this.busy.set(false);
+          this.creditNoteKey = '';
+          this.creditNoteForm.set({ ...EMPTY_CREDIT_NOTE });
+          this.info.set(
+            `Avoir ${cn.number} émis (${fmtMoneyMinor(cn.totalMinor, cn.currency)} TTC sur ${inv.number}).`,
+          );
+          this.reloadAll();
+        },
+        error: (err) => {
+          this.busy.set(false);
+          this.fail(err);
+        },
+      });
+  }
+
+  sendReminder(): void {
+    const inv = this.detail();
+    const f = this.reminderForm();
+    if (!inv || !this.secureOk(f.reason, f.stepUp)) {
+      return;
+    }
+    if (!this.reminderKey) {
+      this.reminderKey = newIdempotencyKey();
+    }
+    this.start();
+    this.api.sendBillingReminder(inv.id, f.reason.trim(), f.stepUp.trim(), this.reminderKey).subscribe({
+      next: (reminder) => {
+        this.busy.set(false);
+        this.reminderKey = '';
+        this.reminderForm.set({ ...EMPTY_SECURE });
+        this.info.set(`Relance manuelle niveau ${reminder.level} envoyée pour ${reminder.invoiceNumber}.`);
+        this.loadInvoiceExtras(inv.id);
+      },
+      error: (err) => {
+        this.busy.set(false);
+        this.fail(err);
+      },
+    });
+  }
+
+  exportAccounting(): void {
+    const f = this.exportForm();
+    if (!f.from || !f.to) {
+      this.error.set('Renseignez la période d’export (du / au).');
+      return;
+    }
+    if (f.to < f.from) {
+      this.error.set('La fin de période doit être postérieure ou égale au début.');
+      return;
+    }
+    const currency = f.currency.trim().toUpperCase() || null;
+    if (currency && !/^[A-Z]{3}$/.test(currency)) {
+      this.error.set('Devise invalide (code ISO à 3 lettres, ex. EUR).');
+      return;
+    }
+    this.error.set('');
+    this.info.set('');
+    this.exporting.set(true);
+    this.api.exportBillingAccounting(f.from, f.to, currency).subscribe({
+      next: (csv) => {
+        this.exporting.set(false);
+        const lines = csv.split('\r\n').filter((l) => l.length > 0);
+        const rowCount = Math.max(0, lines.length - 1);
+        const filename = `billing-accounting-${f.from}-${f.to}.csv`;
+        const blob = new Blob([csv], { type: 'text/csv;charset=utf-8' });
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = filename;
+        a.click();
+        URL.revokeObjectURL(url);
+        this.info.set(
+          `Export comptable ${f.from} → ${f.to}${currency ? ' (' + currency + ')' : ''} généré : ${rowCount} ligne(s), fichier ${filename} téléchargé.`,
+        );
+      },
+      error: (err) => {
+        this.exporting.set(false);
         this.fail(err);
       },
     });

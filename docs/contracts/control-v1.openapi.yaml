@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: AUTHORITY PRO Control Center — Control API (draft Gate 1)
-  version: 0.26.0-draft
+  version: 0.27.0-draft
   description: >
     Contrat brouillon de la verticale pilote (gate 1). Endpoints agent et opérateur
     autour de la licence, des entitlements séparés, de l'enrôlement et du heartbeat.
@@ -2289,6 +2289,186 @@ paths:
         '403': { $ref: '#/components/responses/Problem' }
         '404': { $ref: '#/components/responses/Problem' }
         '409': { $ref: '#/components/responses/Problem' }
+  /operator/billing/invoices/{id}/credit-notes:
+    post:
+      summary: Émet un avoir partiel ou total plafonné au solde restant (L2, step-up + Idempotency-Key)
+      operationId: issueBillingCreditNote
+      security:
+        - operatorSession: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+        - name: Idempotency-Key
+          in: header
+          required: true
+          schema: { type: string }
+        - name: X-Step-Up-Code
+          in: header
+          required: true
+          schema: { type: string, pattern: '^\d{6}$' }
+        - name: X-CSRF-Token
+          in: header
+          required: true
+          schema: { type: string }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/CreditNoteRequest' }
+      responses:
+        '200':
+          description: Avoir émis (numéro AV-AAAA-%06d)
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/BillingCreditNote' }
+        '400': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
+  /operator/billing/credit-notes:
+    get:
+      summary: Avoirs paginés (filtres edition, invoiceId, customerId)
+      operationId: listBillingCreditNotes
+      security:
+        - operatorSession: []
+      parameters:
+        - name: edition
+          in: query
+          schema: { type: string }
+        - name: invoiceId
+          in: query
+          schema: { type: string, format: uuid }
+        - name: customerId
+          in: query
+          schema: { type: string, format: uuid }
+        - name: cursor
+          in: query
+          schema: { type: string }
+        - name: limit
+          in: query
+          schema: { type: integer, minimum: 1, maximum: 100, default: 25 }
+      responses:
+        '200':
+          description: Avoirs paginés
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/BillingCreditNotesPage' }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+  /operator/billing/credit-notes/{id}:
+    get:
+      summary: Détail d'un avoir
+      operationId: getBillingCreditNote
+      security:
+        - operatorSession: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        '200':
+          description: Avoir
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/BillingCreditNote' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+  /operator/billing/invoices/{id}/reminders:
+    post:
+      summary: Envoie une relance manuelle (L2, step-up + Idempotency-Key)
+      operationId: sendBillingReminder
+      security:
+        - operatorSession: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+        - name: Idempotency-Key
+          in: header
+          required: true
+          schema: { type: string }
+        - name: X-Step-Up-Code
+          in: header
+          required: true
+          schema: { type: string, pattern: '^\d{6}$' }
+        - name: X-CSRF-Token
+          in: header
+          required: true
+          schema: { type: string }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ReasonRequest' }
+      responses:
+        '200':
+          description: Relance enregistrée (niveau 1..3)
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/BillingReminder' }
+        '400': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
+    get:
+      summary: Historique des relances d'une facture
+      operationId: listBillingReminders
+      security:
+        - operatorSession: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        '200':
+          description: Relances (ordre chronologique puis niveau)
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/BillingReminder' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+  /operator/billing/accounting-export:
+    get:
+      summary: Export comptable CSV déterministe (plafond, troncature, empreinte SHA-256, audit)
+      operationId: exportBillingAccounting
+      security:
+        - operatorSession: []
+      parameters:
+        - name: from
+          in: query
+          required: true
+          schema: { type: string, format: date }
+        - name: to
+          in: query
+          required: true
+          schema: { type: string, format: date }
+        - name: currency
+          in: query
+          schema: { type: string, pattern: '^[A-Za-z]{3}$' }
+      responses:
+        '200':
+          description: CSV (text/csv; charset=UTF-8)
+          headers:
+            Content-Disposition:
+              schema: { type: string }
+            X-Report-Row-Count:
+              schema: { type: integer }
+            X-Report-Truncated:
+              schema: { type: boolean }
+            X-Export-SHA256:
+              schema: { type: string }
+          content:
+            text/csv:
+              schema: { type: string }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
   /operator/operators:
     get:
       summary: Liste des opérateurs (rôle ADMIN)
@@ -6399,7 +6579,7 @@ components:
         recordedBy: { type: string, format: uuid }
     BillingInvoice:
       type: object
-      required: [id, number, subscriptionId, customerId, customerName, planCode, planName, currency, interval, unitAmountMinor, quantity, subtotalMinor, taxRateBp, taxMinor, totalMinor, paidMinor, balanceMinor, periodStart, periodEnd, status, createdAt, createdBy, overdue]
+      required: [id, number, subscriptionId, customerId, customerName, planCode, planName, currency, interval, unitAmountMinor, quantity, subtotalMinor, taxRateBp, taxMinor, totalMinor, paidMinor, creditedMinor, balanceMinor, periodStart, periodEnd, status, createdAt, createdBy, overdue]
       properties:
         id: { type: string, format: uuid }
         number: { type: string, pattern: '^INV-\d{4}-\d{6}$' }
@@ -6418,7 +6598,8 @@ components:
         taxMinor: { type: integer, format: int64 }
         totalMinor: { type: integer, format: int64 }
         paidMinor: { type: integer, format: int64 }
-        balanceMinor: { type: integer, format: int64 }
+        creditedMinor: { type: integer, format: int64 }
+        balanceMinor: { type: integer, format: int64, description: 'Solde net des paiements et avoirs' }
         periodStart: { type: string, format: date }
         periodEnd: { type: string, format: date }
         status: { type: string, enum: [DRAFT, ISSUED, PAID, VOID] }
@@ -6429,7 +6610,9 @@ components:
         createdBy: { type: string, format: uuid }
         voidedAt: { type: string, format: date-time, nullable: true }
         voidedReason: { type: string, nullable: true }
-        overdue: { type: boolean, description: 'Dérivé : ISSUED, échéance strictement passée, solde > 0' }
+        cgvVersion: { type: string, nullable: true, description: "Version des CGV acceptée à l'émission (L27)" }
+        vatMention: { type: string, nullable: true, description: 'Mention TVA, ex. TVA 20 % : 6.67 EUR (L27)' }
+        overdue: { type: boolean, description: 'Dérivé : ISSUED, échéance strictement passée, solde net > 0' }
         payments:
           type: array
           nullable: true
@@ -6477,6 +6660,7 @@ components:
       required: [reason]
       properties:
         dueDate: { type: string, format: date, nullable: true }
+        cgvVersion: { type: string, maxLength: 20, nullable: true, description: 'Version des CGV (défaut CC_BILLING_CGV_VERSION)' }
         reason: { type: string, minLength: 8, maxLength: 500 }
     RecordBillingPaymentRequest:
       type: object
@@ -6487,7 +6671,53 @@ components:
         reference: { type: string, maxLength: 120, nullable: true }
         receivedOn: { type: string, format: date, nullable: true }
         note: { type: string, maxLength: 300, nullable: true }
+        currency: { type: string, maxLength: 10, nullable: true, description: 'Doit correspondre à la devise de la facture (L27)' }
         reason: { type: string, minLength: 8, maxLength: 500 }
+    CreditNoteRequest:
+      type: object
+      required: [subtotalMinor, reason]
+      properties:
+        subtotalMinor: { type: integer, format: int64, minimum: 1 }
+        reason: { type: string, minLength: 8, maxLength: 500 }
+    BillingCreditNote:
+      type: object
+      required: [id, number, invoiceId, invoiceNumber, customerId, customerName, currency, subtotalMinor, taxRateBp, taxMinor, totalMinor, reason, issuedAt, issuedBy]
+      properties:
+        id: { type: string, format: uuid }
+        number: { type: string, pattern: '^AV-\d{4}-\d{6}$' }
+        invoiceId: { type: string, format: uuid }
+        invoiceNumber: { type: string }
+        customerId: { type: string, format: uuid }
+        customerName: { type: string }
+        editionCode: { type: string, nullable: true }
+        currency: { type: string, pattern: '^[A-Z]{3}$' }
+        subtotalMinor: { type: integer, format: int64 }
+        taxRateBp: { type: integer }
+        taxMinor: { type: integer, format: int64 }
+        totalMinor: { type: integer, format: int64 }
+        reason: { type: string }
+        issuedAt: { type: string, format: date-time }
+        issuedBy: { type: string, format: uuid }
+    BillingCreditNotesPage:
+      type: object
+      required: [items]
+      properties:
+        items:
+          type: array
+          items: { $ref: '#/components/schemas/BillingCreditNote' }
+        nextCursor: { type: string, nullable: true }
+    BillingReminder:
+      type: object
+      required: [id, invoiceId, invoiceNumber, level, trigger, reason, createdAt]
+      properties:
+        id: { type: string, format: uuid }
+        invoiceId: { type: string, format: uuid }
+        invoiceNumber: { type: string }
+        level: { type: integer, minimum: 1, maximum: 3 }
+        trigger: { type: string, enum: [AUTOMATIC, MANUAL] }
+        reason: { type: string }
+        createdAt: { type: string, format: date-time }
+        createdBy: { type: string, format: uuid, nullable: true }
     ChangePasswordRequest:
       type: object
       required: [currentPassword, newPassword]

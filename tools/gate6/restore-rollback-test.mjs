@@ -41,7 +41,7 @@ const reason = 'Exercice de restauration Gate 6';
 const t = assertions();
 const secrets = disposableSecrets();
 const currentJar = jarPath();
-const currentSchemaVersion = process.env.CC_GATE6_CURRENT_SCHEMA_VERSION ?? '20';
+const currentSchemaVersion = process.env.CC_GATE6_CURRENT_SCHEMA_VERSION ?? '21';
 const state = { totpSecret: '', installation: '', keys: null, license: '' };
 const stamp = Date.now();
 
@@ -171,7 +171,7 @@ await t.run('retour arrière sans restauration : refus', async () => {
   const issued = await client.post('/control/v1/operator/licenses', {
     instanceId: instance.body.id, plan: 'pro', expiresAt: new Date(Date.now() + 86_400_000 * 30).toISOString(), graceDays: 0, reason,
   }, { stepUp: true, idempotencyKey: randomUUID() });
-  t.check('N-1 sur une base migrée reste fonctionnel (schéma V20 additif rétrocompatible) ; le retour arrière par restauration reste la procédure de référence',
+  t.check('N-1 sur une base migrée reste fonctionnel (schéma V21 additif rétrocompatible) ; le retour arrière par restauration reste la procédure de référence',
     issued.status < 300 && Boolean(issued.body?.document?.signature), `statut ${issued.status} ${code(issued.body)}`);
   naive.stop();
 });

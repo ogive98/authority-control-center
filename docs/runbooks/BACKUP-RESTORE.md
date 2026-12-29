@@ -76,7 +76,7 @@ cat <nom>.pgpa.json
 cat /var/lib/authority-cc/ops-status/backup-run-*.json
 ```
 
-L'empreinte doit être identique et le manifeste doit indiquer la version de schéma attendue (chaîne Flyway **V1–V20** ; V18 = `cc_signing_key.overlap_until`, CC-ADR-029 ; V19 = `cc_audit_anchor`, CC-ADR-031 ; V20 = `cc_agent_certificate`, CC-ADR-036 ; les lots L23, L24 et L25 n'ajoutent aucune migration). Une vérification complète consiste à restaurer l'archive dans une base de test vide (§4) puis à exécuter `--verify-audit`.
+L'empreinte doit être identique et le manifeste doit indiquer la version de schéma attendue (chaîne Flyway **V1–V21** ; V18 = `cc_signing_key.overlap_until`, CC-ADR-029 ; V19 = `cc_audit_anchor`, CC-ADR-031 ; V20 = `cc_agent_certificate`, CC-ADR-036 ; V21 = `cc_billing_credit_note`, `cc_billing_reminder` et `cc_billing_invoice.cgv_version`, CC-ADR-037 ; les lots L23, L24 et L25 n'ajoutent aucune migration). Une vérification complète consiste à restaurer l'archive dans une base de test vide (§4) puis à exécuter `--verify-audit`.
 
 ## 4. Restaurer
 

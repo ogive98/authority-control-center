@@ -154,15 +154,15 @@ applyRoles(database);
 const pkiEnv = initPki();
 const env = backendEnv({ database, secrets, port: httpPort, extra: pkiEnv });
 
-await t.run('provisionnement et migrations V1–V20', async () => {
+await t.run('provisionnement et migrations V1–V21', async () => {
   applyRoles(database);
   const provisioned = provisionOperator({ env, email, password });
   applyRoles(database);
   state.totpSecret = provisioned.totpSecret;
   const versions = psql(database,
     'select string_agg(version, \',\' order by installed_rank) from flyway_schema_history where success');
-  t.check('migrations V1 à V20 appliquées (V20 PKI agents)',
-    versions === '1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20', versions);
+  t.check('migrations V1 à V21 appliquées (V21 facturation avancée)',
+    versions === '1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21', versions);
   const table = psql(database,
     "select count(*) from information_schema.tables where table_name = 'cc_agent_certificate'");
   t.check('table cc_agent_certificate créée', table === '1', table);

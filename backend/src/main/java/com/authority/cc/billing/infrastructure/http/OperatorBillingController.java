@@ -1,5 +1,10 @@
 package com.authority.cc.billing.infrastructure.http;
 
+import com.authority.cc.billing.application.BillingAdvancedService;
+import com.authority.cc.billing.application.BillingAdvancedService.CreditNoteView;
+import com.authority.cc.billing.application.BillingAdvancedService.CreditNotesPage;
+import com.authority.cc.billing.application.BillingAdvancedService.ExportedAccounting;
+import com.authority.cc.billing.application.BillingAdvancedService.ReminderView;
 import com.authority.cc.billing.application.BillingService;
 import com.authority.cc.billing.application.BillingService.InvoiceView;
 import com.authority.cc.billing.application.BillingService.InvoicesPage;
@@ -21,7 +26,12 @@ import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Positive;
 import jakarta.validation.constraints.Size;
 import java.time.LocalDate;
+import java.time.ZoneOffset;
+import java.util.List;
 import java.util.UUID;
+import org.springframework.http.HttpHeaders;
+import org.springframework.http.MediaType;
+import org.springframework.http.ResponseEntity;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
@@ -37,10 +47,13 @@ import org.springframework.web.bind.annotation.RestController;
 public class OperatorBillingController {
 
     private final BillingService billing;
+    private final BillingAdvancedService advanced;
     private final SessionService sessions;
 
-    public OperatorBillingController(BillingService billing, SessionService sessions) {
+    public OperatorBillingController(
+            BillingService billing, BillingAdvancedService advanced, SessionService sessions) {
         this.billing = billing;
+        this.advanced = advanced;
         this.sessions = sessions;
     }
 
@@ -186,7 +199,7 @@ public class OperatorBillingController {
             HttpServletRequest http) {
         sessions.requireCsrf(http, SessionContext.require(http));
         return billing.issueInvoice(
-                principal, id, request.dueDate(), request.reason(), stepUpCode, idempotencyKey);
+                principal, id, request.dueDate(), request.cgvVersion(), request.reason(), stepUpCode, idempotencyKey);
     }
 
     @PostMapping("/invoices/{id}/void")
@@ -219,8 +232,76 @@ public class OperatorBillingController {
                 request.receivedOn(),
                 request.note(),
                 request.reason(),
+                request.currency(),
                 stepUpCode,
                 idempotencyKey);
+    }
+
+    @PostMapping("/invoices/{id}/credit-notes")
+    public CreditNoteView issueCreditNote(
+            @PathVariable UUID id,
+            @Valid @RequestBody CreditNoteRequest request,
+            @RequestHeader(value = "X-Step-Up-Code", required = false) String stepUpCode,
+            @RequestHeader(value = "Idempotency-Key", required = false) String idempotencyKey,
+            @AuthenticationPrincipal OperatorPrincipal principal,
+            HttpServletRequest http) {
+        sessions.requireCsrf(http, SessionContext.require(http));
+        return advanced.issueCreditNote(
+                principal, id, request.subtotalMinor(), request.reason(), stepUpCode, idempotencyKey);
+    }
+
+    @GetMapping("/credit-notes")
+    public CreditNotesPage creditNotes(
+            @RequestParam(required = false) String edition,
+            @RequestParam(required = false) UUID invoiceId,
+            @RequestParam(required = false) UUID customerId,
+            @RequestParam(required = false) String cursor,
+            @RequestParam(defaultValue = "50") int limit,
+            @AuthenticationPrincipal OperatorPrincipal principal) {
+        OperatorGuard.requireRead(principal);
+        return advanced.creditNotes(edition, invoiceId, customerId, cursor, limit);
+    }
+
+    @GetMapping("/credit-notes/{id}")
+    public CreditNoteView creditNote(@PathVariable UUID id, @AuthenticationPrincipal OperatorPrincipal principal) {
+        OperatorGuard.requireRead(principal);
+        return advanced.creditNote(id);
+    }
+
+    @PostMapping("/invoices/{id}/reminders")
+    public ReminderView sendReminder(
+            @PathVariable UUID id,
+            @Valid @RequestBody ReasonRequest request,
+            @RequestHeader(value = "X-Step-Up-Code", required = false) String stepUpCode,
+            @RequestHeader(value = "Idempotency-Key", required = false) String idempotencyKey,
+            @AuthenticationPrincipal OperatorPrincipal principal,
+            HttpServletRequest http) {
+        sessions.requireCsrf(http, SessionContext.require(http));
+        return advanced.sendReminder(principal, id, request.reason(), stepUpCode, idempotencyKey);
+    }
+
+    @GetMapping("/invoices/{id}/reminders")
+    public List<ReminderView> reminders(@PathVariable UUID id, @AuthenticationPrincipal OperatorPrincipal principal) {
+        OperatorGuard.requireRead(principal);
+        return advanced.reminders(id);
+    }
+
+    @GetMapping("/accounting-export")
+    public ResponseEntity<String> accountingExport(
+            @RequestParam(required = false) LocalDate from,
+            @RequestParam(required = false) LocalDate to,
+            @RequestParam(required = false) String currency,
+            @AuthenticationPrincipal OperatorPrincipal principal) {
+        ExportedAccounting exported = advanced.exportAccounting(principal, from, to, currency);
+        String filename = "billing-accounting-" + from + "-" + to + ".csv";
+        return ResponseEntity.ok()
+                .contentType(MediaType.parseMediaType("text/csv; charset=UTF-8"))
+                .header(HttpHeaders.CONTENT_DISPOSITION, "attachment; filename=\"" + filename + "\"")
+                .header("X-Report-Row-Count", String.valueOf(exported.rowCount()))
+                .header("X-Report-Truncated", String.valueOf(exported.truncated()))
+                .header("X-Export-SHA256", exported.sha256())
+                .header(HttpHeaders.CACHE_CONTROL, "no-store")
+                .body(exported.csv());
     }
 
     public record CreatePlanRequest(
@@ -249,7 +330,9 @@ public class OperatorBillingController {
             @NotBlank @Size(min = 8, max = 500) String reason) {}
 
     public record IssueInvoiceRequest(
-            LocalDate dueDate, @NotBlank @Size(min = 8, max = 500) String reason) {}
+            LocalDate dueDate,
+            @Size(max = 20) String cgvVersion,
+            @NotBlank @Size(min = 8, max = 500) String reason) {}
 
     public record RecordPaymentRequest(
             @NotNull @Positive Long amountMinor,
@@ -257,5 +340,10 @@ public class OperatorBillingController {
             @Size(max = 120) String reference,
             LocalDate receivedOn,
             @Size(max = 300) String note,
+            @Size(max = 10) String currency,
+            @NotBlank @Size(min = 8, max = 500) String reason) {}
+
+    public record CreditNoteRequest(
+            @NotNull @Positive Long subtotalMinor,
             @NotBlank @Size(min = 8, max = 500) String reason) {}
 }

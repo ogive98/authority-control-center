@@ -151,7 +151,7 @@ console.log(`E2E exploitation des clés et rapport de flotte L19 — base jetabl
 recreateDatabase(database);
 applyRoles(database);
 
-await t.run('provisionnement (migrations V1–V20 par cc_migrator, colonne overlap_until)', async () => {
+await t.run('provisionnement (migrations V1–V21 par cc_migrator, colonne overlap_until)', async () => {
   applyRoles(database);
   const provisioned = provisionOperator({ env: primaryEnv, email, password });
   applyRoles(database);
@@ -161,12 +161,12 @@ await t.run('provisionnement (migrations V1–V20 par cc_migrator, colonne overl
     "select string_agg(version, ',' order by installed_rank) from flyway_schema_history where success",
   );
   t.check(
-    'migrations V1 à V20 appliquées',
-    versions === '1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20',
+    'migrations V1 à V21 appliquées',
+    versions === '1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21',
     versions,
   );
   const count = psql(database, 'select count(*) from flyway_schema_history where success');
-  t.check('20 migrations réussies, y compris V20', count === '20', count);
+  t.check('21 migrations réussies, y compris V21', count === '21', count);
   const column = psql(
     database,
     "select data_type from information_schema.columns where table_name = 'cc_signing_key' and column_name = 'overlap_until'",

@@ -151,7 +151,7 @@ console.log(`E2E ancrage signé du journal d'audit L21 — base jetable ${databa
 recreateDatabase(database);
 applyRoles(database);
 
-await t.run('provisionnement (migrations V1–V20 par cc_migrator, table cc_audit_anchor)', async () => {
+await t.run('provisionnement (migrations V1–V21 par cc_migrator, table cc_audit_anchor)', async () => {
   applyRoles(database);
   const provisioned = provisionOperator({ env: primaryEnv, email, password });
   applyRoles(database);
@@ -161,12 +161,12 @@ await t.run('provisionnement (migrations V1–V20 par cc_migrator, table cc_audi
     "select string_agg(version, ',' order by installed_rank) from flyway_schema_history where success",
   );
   t.check(
-    'migrations V1 à V20 appliquées',
-    versions === '1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20',
+    'migrations V1 à V21 appliquées',
+    versions === '1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21',
     versions,
   );
   const count = psql(database, 'select count(*) from flyway_schema_history where success');
-  t.check('20 migrations réussies, y compris V20', count === '20', count);
+  t.check('21 migrations réussies, y compris V21', count === '21', count);
   const table = psql(database, "select to_regclass('public.cc_audit_anchor')::text");
   t.check('table cc_audit_anchor créée', table === 'cc_audit_anchor', table);
   const v19 = psql(database, "select description from flyway_schema_history where version = '19' and success");

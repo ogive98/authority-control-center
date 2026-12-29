@@ -217,7 +217,7 @@ console.log(`E2E rétention et archivage d'exploitation L20 — base jetable ${d
 recreateDatabase(database);
 applyRoles(database);
 
-await t.run('provisionnement (migrations V1–V20 par cc_migrator, aucune migration L20)', async () => {
+await t.run('provisionnement (migrations V1–V21 par cc_migrator, aucune migration L20)', async () => {
   applyRoles(database);
   const provisioned = provisionOperator({ env: primaryEnv, email, password });
   applyRoles(database);
@@ -226,9 +226,9 @@ await t.run('provisionnement (migrations V1–V20 par cc_migrator, aucune migrat
     database,
     "select string_agg(version, ',' order by installed_rank) from flyway_schema_history where success",
   );
-  t.check('migrations V1 à V20 appliquées (L20 sans migration)', versions === '1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20', versions);
+  t.check('migrations V1 à V21 appliquées (L20 sans migration)', versions === '1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21', versions);
   const count = psql(database, 'select count(*) from flyway_schema_history where success');
-  t.check('20 migrations réussies', count === '20', count);
+  t.check('21 migrations réussies', count === '21', count);
 });
 
 await t.run('démarrage du backend sous cc_app', async () => {

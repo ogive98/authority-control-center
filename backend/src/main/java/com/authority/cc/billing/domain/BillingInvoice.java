@@ -32,13 +32,21 @@ public record BillingInvoice(
         String voidedReason) {
 
     public long balanceMinor(long paidMinor) {
-        return Math.max(0, totalMinor - Math.max(0, paidMinor));
+        return balanceMinor(paidMinor, 0);
+    }
+
+    public long balanceMinor(long paidMinor, long creditedMinor) {
+        return Math.max(0, totalMinor - Math.max(0, paidMinor) - Math.max(0, creditedMinor));
     }
 
     public boolean overdueOn(LocalDate today, long paidMinor) {
+        return overdueOn(today, paidMinor, 0);
+    }
+
+    public boolean overdueOn(LocalDate today, long paidMinor, long creditedMinor) {
         return status == InvoiceStatus.ISSUED
                 && dueDate != null
                 && dueDate.isBefore(today)
-                && balanceMinor(paidMinor) > 0;
+                && balanceMinor(paidMinor, creditedMinor) > 0;
     }
 }

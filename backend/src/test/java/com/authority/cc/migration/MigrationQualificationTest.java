@@ -70,6 +70,8 @@ class MigrationQualificationTest {
                 "cc_billing_subscription",
                 "cc_billing_invoice",
                 "cc_billing_payment",
+                "cc_billing_credit_note",
+                "cc_billing_reminder",
                 "cc_slo_minute",
                 "cc_portal_account",
                 "cc_portal_session",

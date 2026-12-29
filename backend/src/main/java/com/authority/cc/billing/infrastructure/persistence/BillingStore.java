@@ -1,7 +1,9 @@
 package com.authority.cc.billing.infrastructure.persistence;
 
+import com.authority.cc.billing.domain.BillingCreditNote;
 import com.authority.cc.billing.domain.BillingInterval;
 import com.authority.cc.billing.domain.BillingInvoice;
+import com.authority.cc.billing.domain.BillingReminder;
 import com.authority.cc.billing.domain.BillingPayment;
 import com.authority.cc.billing.domain.BillingPlan;
 import com.authority.cc.billing.domain.BillingSubscription;
@@ -37,11 +39,15 @@ public class BillingStore {
                     + " i.currency, i.interval, i.unit_amount_minor, i.quantity, i.subtotal_minor,"
                     + " i.tax_rate_bp, i.tax_minor, i.total_minor, i.period_start, i.period_end, i.status,"
                     + " i.due_date, i.issued_at, i.paid_at, i.created_at, i.created_by, i.voided_at,"
-                    + " i.voided_reason, c.name as customer_name, coalesce(p.paid, 0)::bigint as paid_minor";
+                    + " i.voided_reason, i.cgv_version, c.name as customer_name,"
+                    + " coalesce(p.paid, 0)::bigint as paid_minor,"
+                    + " coalesce(cn.credited, 0)::bigint as credited_minor";
     private static final String INVOICE_JOINS =
             " join cc_platform_customer c on c.id = i.customer_id"
                     + " left join (select invoice_id, sum(amount_minor) as paid"
-                    + " from cc_billing_payment group by invoice_id) p on p.invoice_id = i.id";
+                    + " from cc_billing_payment group by invoice_id) p on p.invoice_id = i.id"
+                    + " left join (select invoice_id, sum(total_minor) as credited"
+                    + " from cc_billing_credit_note group by invoice_id) cn on cn.invoice_id = i.id";
 
     private static final String PLAN_EDITION_FILTER = " and (edition_code = ? or edition_code is null)";
     private static final String SUB_EDITION_FILTER = " and (s.edition_code = ? or s.edition_code is null)";
@@ -327,7 +333,7 @@ public class BillingStore {
                        count(*) filter (where i.status = 'PAID')::int as paid,
                        count(*) filter (where i.status = 'VOID')::int as void_count,
                        count(*) filter (where i.status = 'ISSUED' and i.due_date < ?
-                                          and i.total_minor > coalesce(p.paid, 0))::int as overdue
+                                          and i.total_minor > coalesce(p.paid, 0) + coalesce(cn.credited, 0))::int as overdue
                 from cc_billing_invoice i
                 """);
         List<Object> params = new ArrayList<>();
@@ -352,8 +358,11 @@ public class BillingStore {
 
     public List<CurrencyAmount> invoicedByCurrency(String editionCode) {
         StringBuilder sql = new StringBuilder("""
-                select i.currency, sum(i.total_minor)::bigint as amount
+                select i.currency,
+                       sum(i.total_minor - coalesce(cn.credited, 0))::bigint as amount
                 from cc_billing_invoice i
+                left join (select invoice_id, sum(total_minor) as credited
+                           from cc_billing_credit_note group by invoice_id) cn on cn.invoice_id = i.id
                 where i.status in ('ISSUED', 'PAID')
                 """);
         List<Object> params = new ArrayList<>();
@@ -384,12 +393,15 @@ public class BillingStore {
     public List<OutstandingRow> outstandingByCurrency(String editionCode, LocalDate today) {
         StringBuilder sql = new StringBuilder("""
                 select i.currency,
-                       sum(i.total_minor - coalesce(p.paid, 0))::bigint as outstanding,
-                       coalesce(sum(case when i.due_date < ? then i.total_minor - coalesce(p.paid, 0)
+                       sum(i.total_minor - coalesce(p.paid, 0) - coalesce(cn.credited, 0))::bigint as outstanding,
+                       coalesce(sum(case when i.due_date < ?
+                                         then i.total_minor - coalesce(p.paid, 0) - coalesce(cn.credited, 0)
                                          else 0 end), 0)::bigint as overdue
                 from cc_billing_invoice i
                 left join (select invoice_id, sum(amount_minor) as paid
                            from cc_billing_payment group by invoice_id) p on p.invoice_id = i.id
+                left join (select invoice_id, sum(total_minor) as credited
+                           from cc_billing_credit_note group by invoice_id) cn on cn.invoice_id = i.id
                 where i.status = 'ISSUED'
                 """);
         List<Object> params = new ArrayList<>();
@@ -471,8 +483,11 @@ public class BillingStore {
     public List<MonthlyInvoicedRow> monthlyInvoiced(String editionCode, LocalDate sinceDate) {
         StringBuilder sql = new StringBuilder("""
                 select to_char(i.issued_at at time zone 'UTC', 'YYYY-MM') as month, i.currency,
-                       count(*)::int as invoice_count, sum(i.total_minor)::bigint as invoiced
+                       count(*)::int as invoice_count,
+                       sum(i.total_minor - coalesce(cn.credited, 0))::bigint as invoiced
                 from cc_billing_invoice i
+                left join (select invoice_id, sum(total_minor) as credited
+                           from cc_billing_credit_note group by invoice_id) cn on cn.invoice_id = i.id
                 where i.status in ('ISSUED', 'PAID') and i.issued_at >= ?
                 """);
         List<Object> params = new ArrayList<>();
@@ -615,13 +630,13 @@ public class BillingStore {
         if (Boolean.TRUE.equals(overdue)) {
             sql.append("""
                      and i.status = 'ISSUED' and i.due_date < ?
-                     and i.total_minor > coalesce(p.paid, 0)
+                     and i.total_minor > coalesce(p.paid, 0) + coalesce(cn.credited, 0)
                     """);
             params.add(today);
         } else if (Boolean.FALSE.equals(overdue)) {
             sql.append("""
                      and not (i.status = 'ISSUED' and i.due_date is not null and i.due_date < ?
-                              and i.total_minor > coalesce(p.paid, 0))
+                              and i.total_minor > coalesce(p.paid, 0) + coalesce(cn.credited, 0))
                     """);
             params.add(today);
         }
@@ -646,12 +661,12 @@ public class BillingStore {
                 .optional();
     }
 
-    public int markInvoiceIssued(UUID id, Instant issuedAt, LocalDate dueDate) {
+    public int markInvoiceIssued(UUID id, Instant issuedAt, LocalDate dueDate, String cgvVersion) {
         return jdbc.sql("""
-                update cc_billing_invoice set status = 'ISSUED', issued_at = ?, due_date = ?
+                update cc_billing_invoice set status = 'ISSUED', issued_at = ?, due_date = ?, cgv_version = ?
                 where id = ? and status = 'DRAFT'
                 """)
-                .params(Timestamp.from(issuedAt), dueDate, id)
+                .params(Timestamp.from(issuedAt), dueDate, cgvVersion, id)
                 .update();
     }
 
@@ -700,7 +715,12 @@ public class BillingStore {
                 rs.getObject("created_by", UUID.class),
                 instant(rs.getTimestamp("voided_at")),
                 rs.getString("voided_reason"));
-        return new InvoiceRow(invoice, rs.getString("customer_name"), rs.getLong("paid_minor"));
+        return new InvoiceRow(
+                invoice,
+                rs.getString("customer_name"),
+                rs.getLong("paid_minor"),
+                rs.getLong("credited_minor"),
+                rs.getString("cgv_version"));
     }
 
     // ---- Payments ----
@@ -756,6 +776,305 @@ public class BillingStore {
                 .list();
     }
 
+    // ---- Avoirs (L27) ----
+
+    private static final String CREDIT_NOTE_COLUMNS =
+            "cn.id, cn.number, cn.invoice_id, cn.customer_id, cn.edition_code, cn.currency,"
+                    + " cn.subtotal_minor, cn.tax_rate_bp, cn.tax_minor, cn.total_minor, cn.reason,"
+                    + " cn.issued_at, cn.issued_by, i.number as invoice_number, c.name as customer_name";
+    private static final String CREDIT_NOTE_JOINS =
+            " join cc_billing_invoice i on i.id = cn.invoice_id"
+                    + " join cc_platform_customer c on c.id = cn.customer_id";
+
+    public String nextCreditNoteNumber(int year) {
+        jdbc.sql("select pg_advisory_xact_lock(hashtext('cc_billing_credit_note_number'))")
+                .query()
+                .listOfRows();
+        String prefix = "AV-" + year + "-";
+        int max = jdbc.sql("""
+                select coalesce(max(right(number, 6)::int), 0) from cc_billing_credit_note where number like ?
+                """)
+                .param(prefix + "%")
+                .query((rs, rowNum) -> rs.getInt(1))
+                .single();
+        return prefix + String.format("%06d", max + 1);
+    }
+
+    public void insertCreditNote(BillingCreditNote note) {
+        jdbc.sql("""
+                insert into cc_billing_credit_note
+                  (id, number, invoice_id, customer_id, edition_code, currency, subtotal_minor,
+                   tax_rate_bp, tax_minor, total_minor, reason, issued_at, issued_by)
+                values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """)
+                .params(
+                        note.id(),
+                        note.number(),
+                        note.invoiceId(),
+                        note.customerId(),
+                        note.editionCode(),
+                        note.currency(),
+                        note.subtotalMinor(),
+                        note.taxRateBp(),
+                        note.taxMinor(),
+                        note.totalMinor(),
+                        note.reason(),
+                        Timestamp.from(note.issuedAt()),
+                        note.issuedBy())
+                .update();
+    }
+
+    public Optional<CreditNoteRow> findCreditNoteById(UUID id) {
+        return jdbc.sql("select " + CREDIT_NOTE_COLUMNS + " from cc_billing_credit_note cn"
+                        + CREDIT_NOTE_JOINS
+                        + " where cn.id = ?")
+                .param(id)
+                .query((rs, rowNum) -> mapCreditNoteRow(rs))
+                .optional();
+    }
+
+    public List<CreditNoteRow> listCreditNotes(
+            String editionCode,
+            UUID invoiceId,
+            UUID customerId,
+            Instant cursorAt,
+            UUID cursorId,
+            int limit) {
+        StringBuilder sql = new StringBuilder("select " + CREDIT_NOTE_COLUMNS
+                + " from cc_billing_credit_note cn"
+                + CREDIT_NOTE_JOINS
+                + " where 1 = 1");
+        List<Object> params = new ArrayList<>();
+        if (editionCode != null) {
+            sql.append(" and (cn.edition_code = ? or cn.edition_code is null)");
+            params.add(editionCode);
+        }
+        if (invoiceId != null) {
+            sql.append(" and cn.invoice_id = ?");
+            params.add(invoiceId);
+        }
+        if (customerId != null) {
+            sql.append(" and cn.customer_id = ?");
+            params.add(customerId);
+        }
+        if (cursorAt != null && cursorId != null) {
+            sql.append(" and (cn.issued_at < ? or (cn.issued_at = ? and cn.id < ?))");
+            params.add(Timestamp.from(cursorAt));
+            params.add(Timestamp.from(cursorAt));
+            params.add(cursorId);
+        }
+        sql.append(" order by cn.issued_at desc, cn.id desc limit ?");
+        params.add(limit);
+        return jdbc.sql(sql.toString())
+                .params(params)
+                .query((rs, rowNum) -> mapCreditNoteRow(rs))
+                .list();
+    }
+
+    public long creditedMinor(UUID invoiceId) {
+        return jdbc.sql("""
+                select coalesce(sum(total_minor), 0)::bigint from cc_billing_credit_note where invoice_id = ?
+                """)
+                .param(invoiceId)
+                .query((rs, rowNum) -> rs.getLong(1))
+                .single();
+    }
+
+    private static CreditNoteRow mapCreditNoteRow(ResultSet rs) throws SQLException {
+        BillingCreditNote note = new BillingCreditNote(
+                rs.getObject("id", UUID.class),
+                rs.getString("number"),
+                rs.getObject("invoice_id", UUID.class),
+                rs.getObject("customer_id", UUID.class),
+                rs.getString("edition_code"),
+                rs.getString("currency").trim(),
+                rs.getLong("subtotal_minor"),
+                rs.getInt("tax_rate_bp"),
+                rs.getLong("tax_minor"),
+                rs.getLong("total_minor"),
+                rs.getString("reason"),
+                instant(rs.getTimestamp("issued_at")),
+                rs.getObject("issued_by", UUID.class));
+        return new CreditNoteRow(note, rs.getString("invoice_number"), rs.getString("customer_name"));
+    }
+
+    // ---- Relances (L27) ----
+
+    public int insertReminder(BillingReminder reminder) {
+        return jdbc.sql("""
+                insert into cc_billing_reminder
+                  (id, invoice_id, level, trigger_type, reason, created_at, created_by)
+                values (?, ?, ?, ?, ?, ?, ?)
+                on conflict (invoice_id, level) do nothing
+                """)
+                .params(
+                        reminder.id(),
+                        reminder.invoiceId(),
+                        reminder.level(),
+                        reminder.triggerType(),
+                        reminder.reason(),
+                        Timestamp.from(reminder.createdAt()),
+                        reminder.createdBy())
+                .update();
+    }
+
+    public Optional<ReminderRow> findReminderById(UUID id) {
+        return jdbc.sql("""
+                select r.id, r.invoice_id, r.level, r.trigger_type, r.reason, r.created_at, r.created_by,
+                       i.number as invoice_number
+                from cc_billing_reminder r
+                join cc_billing_invoice i on i.id = r.invoice_id
+                where r.id = ?
+                """)
+                .param(id)
+                .query((rs, rowNum) -> mapReminderRow(rs))
+                .optional();
+    }
+
+    public List<ReminderRow> listReminders(UUID invoiceId) {
+        return jdbc.sql("""
+                select r.id, r.invoice_id, r.level, r.trigger_type, r.reason, r.created_at, r.created_by,
+                       i.number as invoice_number
+                from cc_billing_reminder r
+                join cc_billing_invoice i on i.id = r.invoice_id
+                where r.invoice_id = ?
+                order by r.created_at asc, r.level asc
+                """)
+                .param(invoiceId)
+                .query((rs, rowNum) -> mapReminderRow(rs))
+                .list();
+    }
+
+    public int maxReminderLevel(UUID invoiceId) {
+        return jdbc.sql("""
+                select coalesce(max(level), 0)::int from cc_billing_reminder where invoice_id = ?
+                """)
+                .param(invoiceId)
+                .query((rs, rowNum) -> rs.getInt(1))
+                .single();
+    }
+
+    public List<InvoiceRow> listDunningCandidates(LocalDate today, int limit) {
+        return jdbc.sql("select " + INVOICE_COLUMNS + " from cc_billing_invoice i" + INVOICE_JOINS
+                        + " where i.status = 'ISSUED' and i.due_date is not null and i.due_date < ?"
+                        + " and i.total_minor > coalesce(p.paid, 0) + coalesce(cn.credited, 0)"
+                        + " order by i.due_date asc, i.id asc limit ?")
+                .params(today, limit)
+                .query((rs, rowNum) -> mapInvoiceRow(rs))
+                .list();
+    }
+
+    private static ReminderRow mapReminderRow(ResultSet rs) throws SQLException {
+        BillingReminder reminder = new BillingReminder(
+                rs.getObject("id", UUID.class),
+                rs.getObject("invoice_id", UUID.class),
+                rs.getInt("level"),
+                rs.getString("trigger_type"),
+                rs.getString("reason"),
+                instant(rs.getTimestamp("created_at")),
+                rs.getObject("created_by", UUID.class));
+        return new ReminderRow(reminder, rs.getString("invoice_number"));
+    }
+
+    // ---- Export comptable (L27) ----
+
+    public List<AccountingEntryRow> listInvoiceEntriesForExport(
+            LocalDate from, LocalDate to, String currency, int limit) {
+        StringBuilder sql = new StringBuilder("""
+                select (i.issued_at at time zone 'UTC')::date as entry_date, 'INVOICE' as type,
+                       i.number as number, i.number as invoice_number, c.name as customer_name,
+                       i.currency, i.subtotal_minor, i.tax_rate_bp, i.tax_minor, i.total_minor,
+                       coalesce(i.cgv_version, '') as reference
+                from cc_billing_invoice i
+                join cc_platform_customer c on c.id = i.customer_id
+                where i.status in ('ISSUED', 'PAID')
+                  and (i.issued_at at time zone 'UTC')::date between ? and ?
+                """);
+        List<Object> params = new ArrayList<>();
+        params.add(from);
+        params.add(to);
+        if (currency != null) {
+            sql.append(" and i.currency = ?");
+            params.add(currency);
+        }
+        sql.append(" order by i.currency, entry_date, i.number limit ?");
+        params.add(limit);
+        return jdbc.sql(sql.toString())
+                .params(params)
+                .query((rs, rowNum) -> mapAccountingRow(rs))
+                .list();
+    }
+
+    public List<AccountingEntryRow> listCreditNoteEntriesForExport(
+            LocalDate from, LocalDate to, String currency, int limit) {
+        StringBuilder sql = new StringBuilder("""
+                select (cn.issued_at at time zone 'UTC')::date as entry_date, 'CREDIT_NOTE' as type,
+                       cn.number as number, i.number as invoice_number, c.name as customer_name,
+                       cn.currency, -cn.subtotal_minor as subtotal_minor, cn.tax_rate_bp,
+                       -cn.tax_minor as tax_minor, -cn.total_minor as total_minor, cn.reason as reference
+                from cc_billing_credit_note cn
+                join cc_billing_invoice i on i.id = cn.invoice_id
+                join cc_platform_customer c on c.id = cn.customer_id
+                where (cn.issued_at at time zone 'UTC')::date between ? and ?
+                """);
+        List<Object> params = new ArrayList<>();
+        params.add(from);
+        params.add(to);
+        if (currency != null) {
+            sql.append(" and cn.currency = ?");
+            params.add(currency);
+        }
+        sql.append(" order by cn.currency, entry_date, cn.number limit ?");
+        params.add(limit);
+        return jdbc.sql(sql.toString())
+                .params(params)
+                .query((rs, rowNum) -> mapAccountingRow(rs))
+                .list();
+    }
+
+    public List<AccountingEntryRow> listPaymentEntriesForExport(
+            LocalDate from, LocalDate to, String currency, int limit) {
+        StringBuilder sql = new StringBuilder("""
+                select p.received_on as entry_date, 'PAYMENT' as type, p.id::text as number,
+                       i.number as invoice_number, c.name as customer_name, p.currency,
+                       0::bigint as subtotal_minor, 0 as tax_rate_bp, 0::bigint as tax_minor,
+                       p.amount_minor as total_minor,
+                       p.method || coalesce(':' || nullif(p.reference, ''), '') as reference
+                from cc_billing_payment p
+                join cc_billing_invoice i on i.id = p.invoice_id
+                join cc_platform_customer c on c.id = i.customer_id
+                where p.received_on between ? and ?
+                """);
+        List<Object> params = new ArrayList<>();
+        params.add(from);
+        params.add(to);
+        if (currency != null) {
+            sql.append(" and p.currency = ?");
+            params.add(currency);
+        }
+        sql.append(" order by p.currency, entry_date, p.id limit ?");
+        params.add(limit);
+        return jdbc.sql(sql.toString())
+                .params(params)
+                .query((rs, rowNum) -> mapAccountingRow(rs))
+                .list();
+    }
+
+    private static AccountingEntryRow mapAccountingRow(ResultSet rs) throws SQLException {
+        return new AccountingEntryRow(
+                rs.getObject("entry_date", LocalDate.class),
+                rs.getString("type"),
+                rs.getString("number"),
+                rs.getString("invoice_number"),
+                rs.getString("customer_name"),
+                rs.getString("currency").trim(),
+                rs.getLong("subtotal_minor"),
+                rs.getInt("tax_rate_bp"),
+                rs.getLong("tax_minor"),
+                rs.getLong("total_minor"),
+                rs.getString("reference"));
+    }
+
     private static Instant instant(Timestamp timestamp) {
         return timestamp == null ? null : timestamp.toInstant();
     }
@@ -770,7 +1089,12 @@ public class BillingStore {
             long unitAmountMinor,
             int taxRateBp) {}
 
-    public record InvoiceRow(BillingInvoice invoice, String customerName, long paidMinor) {}
+    public record InvoiceRow(
+            BillingInvoice invoice, String customerName, long paidMinor, long creditedMinor, String cgvVersion) {
+        public long balanceMinor() {
+            return invoice.balanceMinor(paidMinor, creditedMinor);
+        }
+    }
 
     public record RevenueInput(String currency, BillingInterval interval, long unitAmountMinor, int quantity) {}
 
@@ -800,4 +1124,21 @@ public class BillingStore {
     public record MonthlyInvoicedRow(String month, String currency, int invoiceCount, long invoicedMinor) {}
 
     public record MonthlyPaidRow(String month, String currency, long paidMinor) {}
+
+    public record CreditNoteRow(BillingCreditNote creditNote, String invoiceNumber, String customerName) {}
+
+    public record ReminderRow(BillingReminder reminder, String invoiceNumber) {}
+
+    public record AccountingEntryRow(
+            LocalDate entryDate,
+            String type,
+            String number,
+            String invoiceNumber,
+            String customerName,
+            String currency,
+            long subtotalMinor,
+            int taxRateBp,
+            long taxMinor,
+            long totalMinor,
+            String reference) {}
 }
