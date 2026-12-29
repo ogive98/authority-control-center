@@ -342,10 +342,28 @@ export class PortalService {
 }
 
 export function safePortalRedirect(raw: string | null | undefined, fallback = '/portail'): string {
-  if (!raw || !raw.startsWith('/') || raw.startsWith('//')) {
+  const candidate = raw?.trim();
+  if (!candidate || candidate.startsWith('//') || candidate.startsWith('/\\') || /[\u0000-\u001f\u007f]/.test(candidate)) {
     return fallback;
   }
-  return raw;
+  if (candidate.startsWith('/')) {
+    return candidate;
+  }
+  if (!/^https?:\/\//i.test(candidate)) {
+    return fallback;
+  }
+  try {
+    const url = new URL(candidate);
+    if (url.origin === window.location.origin) {
+      const normalized = `${url.pathname}${url.search}${url.hash}`;
+      if (!normalized.startsWith('//') && !normalized.includes('\\')) {
+        return normalized;
+      }
+    }
+  } catch {
+    return fallback;
+  }
+  return fallback;
 }
 
 export function portalErrorMessage(error: unknown, fallback = 'Une erreur est survenue.'): string {

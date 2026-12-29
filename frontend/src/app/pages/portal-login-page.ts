@@ -158,6 +158,10 @@ export class PortalLoginPage {
 
   private navigateAfterLogin(): void {
     const redirect = safePortalRedirect(this.route.snapshot.queryParamMap.get('redirect'), '/portail');
+    if (redirect.startsWith('/control/')) {
+      window.location.assign(redirect);
+      return;
+    }
     void this.router.navigateByUrl(redirect);
   }
 }
